@@ -109,6 +109,6 @@ When requested, widgets render 100% full-bleed per MiniApp (zero wrapper margins
    bridge?.updateWidgetCanvas?.(canvas.toDataURL("image/png"), "app_folder_name");
    // Or bridge.captureCanvasToWidget("#widgetCanvas", "app_folder_name");
    ```
-2. **File/Broadcast (`canvas.png`)**: Save image into `<app_folder>/canvas.png`, reference `"canvasPath"` in `widget.json`, and broadcast `com.omer.miniapprunner.UPDATE_WIDGET`.
+2. **File/Broadcast (`canvas.png`)**: Save image into `<app_folder>/canvas.png`, reference `"canvasPath"` in `widget.json`, and broadcast `com.omerkurdi.miniapprunner.UPDATE_WIDGET`.
 3. **`widget.json` Minimal / `drawWidget` JSON Elements**: `{ title, line1, line2, status, statusColor, bgColor, targetApp, buttonText, termuxCommand }` or declarative `bridge.drawWidget(elementsJsonArray)`.
 - **Pinning & Hotspots**: `bridge.pinWidget("app_folder_name", isCompact?)` (`""` for current app). Interactive multi-button widgets pass percentage hitboxes (`hotspots: [{ id, label, x, y, w, h, mode: "headless" }]`) to `bridge.updateWidget(JSON.stringify({ title, canvasData, fullBleed: true, hotspots }))`. Also `bridge.createShortcut(name?, appPath?, iconPath?)`.

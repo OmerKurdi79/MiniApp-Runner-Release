@@ -16,7 +16,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.miniapprunner.qvxtpl"
+    applicationId = "com.omerkurdi.miniapprunner"
     minSdk = 24
     targetSdk = 36
     versionCode = 1

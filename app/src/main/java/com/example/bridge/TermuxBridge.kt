@@ -30,7 +30,7 @@ object TermuxBridge {
     const val EXTRA_RUN_COMMAND_SESSION_ACTION = "com.termux.RUN_COMMAND_SESSION_ACTION"
     const val EXTRA_PENDING_INTENT = "com.termux.RUN_COMMAND_PENDING_INTENT"
 
-    const val ACTION_TERMUX_RESULT = "com.aistudio.miniapprunner.TERMUX_RESULT"
+    const val ACTION_TERMUX_RESULT = "com.omerkurdi.miniapprunner.TERMUX_RESULT"
     const val EXTRA_COMMAND_ID = "extra_command_id"
     const val EXTRA_CALLBACK_NAME = "extra_callback_name"
 

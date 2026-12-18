@@ -111,8 +111,8 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
         const val PREFS_NAME = "miniapp_widget_prefs"
         private const val KEY_CACHED_CONFIG = "cached_widget_config_json"
 
-        const val ACTION_UPDATE_WIDGET = "com.omer.miniapprunner.UPDATE_WIDGET"
-        const val ACTION_UPDATE_WIDGET_ALT1 = "com.aistudio.miniapprunner.UPDATE_WIDGET"
+        const val ACTION_UPDATE_WIDGET = "com.omerkurdi.miniapprunner.UPDATE_WIDGET"
+        const val ACTION_UPDATE_WIDGET_ALT1 = "com.omer.miniapprunner.UPDATE_WIDGET"
         const val ACTION_UPDATE_WIDGET_ALT2 = "com.example.miniapprunner.UPDATE_WIDGET"
         const val ACTION_WIDGET_BUTTON = "com.omer.miniapprunner.WIDGET_BUTTON_ACTION"
         const val ACTION_WIDGET_HOTSPOT = "com.omer.miniapprunner.WIDGET_HOTSPOT_ACTION"

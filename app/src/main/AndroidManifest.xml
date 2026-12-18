@@ -135,7 +135,7 @@
             android:exported="true"
             android:permission="com.termux.permission.RUN_COMMAND">
             <intent-filter>
-                <action android:name="com.aistudio.miniapprunner.TERMUX_RESULT" />
+                <action android:name="com.omerkurdi.miniapprunner.TERMUX_RESULT" />
             </intent-filter>
         </receiver>
 
@@ -221,7 +221,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.omer.miniapprunner.UPDATE_WIDGET" />
-                <action android:name="com.aistudio.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.omerkurdi.miniapprunner.UPDATE_WIDGET" />
                 <action android:name="com.example.miniapprunner.UPDATE_WIDGET" />
                 <action android:name="com.omer.miniapprunner.WIDGET_BUTTON_ACTION" />
                 <action android:name="com.omer.miniapprunner.WIDGET_HOTSPOT_ACTION" />
@@ -240,7 +240,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.omer.miniapprunner.UPDATE_WIDGET" />
-                <action android:name="com.aistudio.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.omerkurdi.miniapprunner.UPDATE_WIDGET" />
                 <action android:name="com.example.miniapprunner.UPDATE_WIDGET" />
                 <action android:name="com.omer.miniapprunner.WIDGET_HOTSPOT_ACTION" />
                 <action android:name="com.omer.miniapprunner.WIDGET_PINNED" />
