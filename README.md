@@ -1,0 +1,121 @@
+# MiniApp Runner (Android)
+
+> **Build a native-powered Android app in 1 minute. Weigh ~100 KB. Edit it in 3 seconds.**
+
+**MiniApp Runner** is an offline-first Android host engine that runs standalone HTML/CSS/JS apps ("MiniApps") from a folder on your device — backed by a deep native Android bridge (`window.Android` / `window.MiniApp`).
+
+No Gradle builds. No 50 MB APKs. No app store gates. No ads. Just drop an `index.html` into `/sdcard/Download/MiniApps/APPs/<name>/`, open it instantly, and tap into Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, Termux, and Shizuku.
+
+> **Status & Philosophy (Read First):**
+> I built this for myself and I'm open-sourcing it **as-is**. I don't have the bandwidth to actively maintain it around feature requests or issues — **forks, PRs, redesigns, and co-maintainers are warmly welcome!** Take the idea, improve it, and make it yours.
+
+---
+
+## Why MiniApp Runner?
+
+WeChat Mini Programs and Telegram Mini Apps proved that tiny "apps inside an app" are insanely fast — but both are locked inside a company's servers, rules, and sandbox.
+
+**MiniApp Runner** flips the model into **personal, local-first software**:
+
+| | Traditional APK | WeChat / Telegram Mini Apps | MiniApp Runner |
+| :--- | :--- | :--- | :--- |
+| **App size** | 10–100+ MB | Small, server-hosted | **~50–150 KB HTML/JS/CSS** |
+| **Build / Edit cycle** | Compile + install | Deploy to remote server | **Edit file → reload in seconds** |
+| **Works offline** | Yes | Usually no | **100% local & offline-first** |
+| **Native power** | Full | Sandboxed / limited | **ExoPlayer, FFmpeg, Files, MediaStore, Notifications, Widgets, Termux, Shizuku** |
+| **Ownership** | App store rules | Platform rules | **100% yours, zero lock-in** |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    AI["AI Agent or Editor\n(+ skills/miniapp-builder)"] -->|"Writes ~100KB\nindex.html"| Folder["/sdcard/Download/\nMiniApps/APPs/<app>/"]
+    Folder --> Runner["MiniApp Runner\n(Kotlin + Compose + WebView)"]
+    Runner <-->|"window.Android\nwindow.MiniApp"| Bridge["Native JS Bridge"]
+    Bridge --> Media["Media3 ExoPlayer\n+ FFmpeg + Offline Cache"]
+    Bridge --> Tor["Embedded TorrServer\n(arm64-v8a)"]
+    Bridge --> OS["Files • MediaStore\nDownloads • Widgets\nNotifications • Sniffer"]
+    Bridge --> Shell["Optional Termux\n& Shizuku CLI"]
+```
+
+---
+
+## What's Inside This Repo
+
+```text
+MiniApp-Runner/
+├── app/                     # Android app source (Kotlin, Jetpack Compose, Material 3)
+├── docs/
+│   └── BRIDGE_API.md        # Full JavaScript Bridge reference (window.Android / window.MiniApp)
+├── examples/
+│   ├── hello-bridge/        # Minimal ~8 KB interactive demo of the native bridge
+│   ├── calculator/          # Clean offline calculator MiniApp (~61 KB)
+│   └── quick-notes/         # Clean offline notes MiniApp with folders & search (~128 KB)
+├── skills/
+│   └── miniapp-builder/     # Reusable SKILL.md + reference guides for AI coding agents
+├── .github/workflows/       # GitHub Actions APK build & release workflow
+└── LICENSE                  # GPL-3.0
+```
+
+---
+
+## Key Capabilities
+
+- **Instant Local Execution**: Folder-based MiniApps discovered automatically from `/sdcard/Download/MiniApps/APPs/<name>/index.html` with optional `miniapp.json` manifest and `icon.png`.
+- **Native Video & Audio (Media3 ExoPlayer + NextLib FFmpeg)**: Fullscreen and inline/underlay player synced with your custom HTML/CSS UI, EAC3/AC3/DTS/TrueHD software decoding, subtitles, Audio DSP, and persistent offline range caching (`SimpleCache`).
+- **Embedded TorrServer (arm64-v8a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) fetched automatically during Release CI builds.
+- **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
+- **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
+- **Power-User Hooks**: Optional silent `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands.
+- **Storage & Backup Console**: Built-in cache inspector and scoped per-app storage management.
+
+For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_API.md).
+
+---
+
+## Quick Start
+
+### 1. Build or Install the Runner
+- **From source (Android Studio / Gradle):**
+  ```bash
+  ./gradlew assembleDebug
+  ```
+  *(Note: `debug` builds are universal across ABIs; `release` builds target `arm64-v8a` and expect `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` if you want embedded TorrServer. See [`.github/workflows/build.yml`](.github/workflows/build.yml) for the exact CI fetch step.)*
+- **GitHub Actions:** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets to auto-build signed APKs and publish GitHub Releases on push.
+
+### 2. Run an Example MiniApp
+Copy any folder from `examples/` into your phone's storage:
+```text
+/sdcard/Download/MiniApps/APPs/hello-bridge/index.html
+/sdcard/Download/MiniApps/APPs/calculator/index.html
+/sdcard/Download/MiniApps/APPs/quick-notes/index.html
+```
+Open **MiniApp Runner** — it discovers them immediately.
+
+### 3. Build Your Own With an AI Agent (The Fun Part)
+Point your favorite AI coding agent (Claude Code, Gemini CLI, OpenCode, Codex, Cursor, etc.) at [`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md) and ask:
+
+> *"Read `skills/miniapp-builder/SKILL.md` and build me a clean dark-mode habit tracker MiniApp with rich reminder notifications."*
+
+In about a minute, you'll have a tailored, ad-free ~100 KB app running natively on your phone.
+
+---
+
+## Security & Trust Model
+
+MiniApp Runner exposes powerful native bridges (filesystem, network, notifications, and optional Termux/Shizuku execution). **Only run MiniApps you wrote yourself or thoroughly reviewed.** It is designed primarily as a personal software engine rather than a sandbox for untrusted third-party code.
+
+---
+
+## License
+
+Released under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).
+You are free to use, study, modify, and share it, as long as derivative works stay open source under GPL-3.0 and preserve copyright attribution.
+
+---
+
+## Contributing / Forks
+
+As noted above, this project is shared **as-is**. See [CONTRIBUTING.md](CONTRIBUTING.md) if you want to submit clean PRs, build a community fork, or step up as a co-maintainer!

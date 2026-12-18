@@ -1,0 +1,2452 @@
+package com.example.bridge
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.widget.Toast
+import com.example.download.NativeDownloadHelper
+import com.example.keepalive.MiniAppKeepAliveService
+import com.example.media.MiniAppMediaService
+import com.example.player.ExoPlayerActivity
+import com.example.player.InlineExoPlayerController
+import com.example.player.VideoOfflineCacheManager
+import com.example.player.VideoPlayerRequest
+import com.example.scanner.DirectoryScanner
+import com.example.sniffer.MediaSnifferEngine
+import com.example.sniffer.SnifferBrowserController
+import com.example.storage.AppStorageIdentity
+import com.example.storage.MiniAppStorageManager
+import com.example.torrent.TorrServerManager
+import com.example.util.NotificationEngine
+import com.example.util.ShortcutHelper
+import com.example.widget.MiniAppWidgetProvider
+import com.example.widget.WidgetCanvasEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class NativeJsBridge(
+    private val context: Context,
+    private val webViewProvider: () -> WebView?,
+    private val coroutineScope: CoroutineScope,
+    private val currentAppPathProvider: () -> String = { "" },
+    private val currentAppTitleProvider: () -> String = { "MiniApp" },
+    private val sharedTextProvider: () -> String = { "" },
+    private val sharedSubjectProvider: () -> String = { "" },
+    private val onClearSharedText: () -> Unit = {},
+    private val isHeadlessMode: Boolean = false,
+    private val pendingActionProvider: () -> String = { "" },
+    private val onClearPendingAction: () -> Unit = {},
+    private val onFinishHeadlessAction: () -> Unit = {},
+    private val onEnterPip: (Int, Int) -> Boolean = { _, _ -> false },
+    private val onSetAutoPip: (Boolean) -> Unit = {},
+    private val isInPipProvider: () -> Boolean = { false },
+    private val onCloseApp: () -> Unit = {},
+    private val browserControllerProvider: () -> SnifferBrowserController? = { null },
+    private val inlinePlayerControllerProvider: () -> InlineExoPlayerController? = { null },
+    private val onSetFullscreen: (Boolean) -> Unit = {},
+    private val isFullscreenProvider: () -> Boolean = { false },
+    private val onSetOrientation: (String) -> Unit = {},
+    private val onSetScreenBrightness: (Float) -> Unit = {},
+    private val screenBrightnessProvider: () -> Float = { -1f }
+) {
+    companion object {
+        private const val TAG = "NativeJsBridge"
+        private val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun cleanup() {
+        TermuxResultReceiver.unregisterOwnerListeners(this)
+    }
+
+    internal fun resolveCurrentAppDir(): File? {
+        val rawAppPath = currentAppPathProvider().trim()
+        if (rawAppPath.isBlank()) return null
+        if (rawAppPath.startsWith("http://", ignoreCase = true) || rawAppPath.startsWith("https://", ignoreCase = true)) {
+            return null
+        }
+        val cleanApp = Uri.decode(
+            rawAppPath.removePrefix("file://").substringBefore("?").substringBefore("#")
+        ).trim()
+        if (cleanApp.isBlank()) return null
+        val targetFile = try {
+            File(cleanApp).canonicalFile
+        } catch (_: Exception) {
+            File(cleanApp).absoluteFile
+        }
+        return when {
+            targetFile.isDirectory -> targetFile
+            targetFile.isFile -> targetFile.parentFile
+            targetFile.name.endsWith(".html", ignoreCase = true) ||
+                targetFile.name.endsWith(".htm", ignoreCase = true) -> targetFile.parentFile
+            else -> targetFile
+        }
+    }
+
+    internal fun resolveBridgeFile(filePath: String): File {
+        val trimmed = filePath.trim()
+        val normalizedInput = if (trimmed.startsWith("file://", ignoreCase = true)) {
+            Uri.decode(trimmed.removePrefix("file://").substringBefore("?").substringBefore("#"))
+        } else {
+            trimmed
+        }
+
+        val resolved = if (normalizedInput.startsWith("/")) {
+            File(normalizedInput)
+        } else {
+            val baseDir = resolveCurrentAppDir()
+            if (baseDir != null) {
+                if (normalizedInput.isEmpty() || normalizedInput == ".") {
+                    baseDir
+                } else {
+                    File(baseDir, normalizedInput)
+                }
+            } else {
+                File(normalizedInput)
+            }
+        }
+
+        return try {
+            resolved.canonicalFile
+        } catch (_: Exception) {
+            resolved.absoluteFile
+        }
+    }
+
+    private fun resolveCurrentAppFolder(): String {
+        val appPath = currentAppPathProvider()
+        val cleanApp = Uri.decode(appPath.removePrefix("file://").substringBefore("?").substringBefore("#"))
+        if (cleanApp.isBlank()) return ""
+        val targetFile = File(cleanApp)
+        val rootPath = resolveWidgetRootDir().absolutePath
+        return if (targetFile.isFile) {
+            if (targetFile.name.equals("index.html", ignoreCase = true)) {
+                targetFile.parentFile?.name ?: ""
+            } else {
+                targetFile.parentFile?.takeIf {
+                    !it.absolutePath.equals(rootPath, ignoreCase = true)
+                }?.name ?: targetFile.nameWithoutExtension
+            }
+        } else {
+            targetFile.name
+        }
+    }
+
+    @JavascriptInterface
+    fun getAppDir(): String {
+        return resolveCurrentAppDir()?.absolutePath ?: ""
+    }
+
+    @JavascriptInterface
+    fun getDataDir(): String {
+        val folder = resolveCurrentAppFolder().ifBlank { return "" }
+        val appDir = resolveCurrentAppDir()
+        val dataRoot = if (appDir != null) {
+            DirectoryScanner.resolveDataRootDir(appDir.parentFile ?: DirectoryScanner.DEFAULT_DIR)
+        } else {
+            File(DirectoryScanner.DEFAULT_DIR, "Data")
+        }
+        val target = File(dataRoot, folder)
+        if (!target.exists()) {
+            try { target.mkdirs() } catch (_: Exception) {}
+        }
+        return target.absolutePath
+    }
+
+    // =========================================================================
+    // 1. TERMUX INTEGRATION
+    // =========================================================================
+
+    @JavascriptInterface
+    fun isTermuxInstalled(): Boolean {
+        return TermuxBridge.isTermuxInstalled(context)
+    }
+
+    @JavascriptInterface
+    fun runTermux(command: String): String {
+        return runTermuxInternal(command, null, null)
+    }
+
+    @JavascriptInterface
+    fun runTermux(command: String, secondArg: String?): String {
+        if (secondArg.isNullOrBlank()) {
+            return runTermuxInternal(command, null, null)
+        }
+
+        val trimmed = secondArg.trim()
+        val isLikelyArgs = trimmed.startsWith("[") ||
+            trimmed.startsWith("-") ||
+            trimmed.contains(" ") ||
+            trimmed.contains("/") ||
+            trimmed.contains("=")
+
+        return if (isLikelyArgs) {
+            runTermuxInternal(command, secondArg, null)
+        } else {
+            runTermuxInternal(command, null, secondArg)
+        }
+    }
+
+    @JavascriptInterface
+    fun runTermux(command: String, argsJsonOrString: String?, callbackName: String?): String {
+        return runTermuxInternal(command, argsJsonOrString, callbackName)
+    }
+
+    private fun runTermuxInternal(command: String, args: String?, callbackName: String?): String {
+        val fullBashCommand: String = if (!args.isNullOrBlank()) {
+            val parsedArgs = parseArgs(args)
+            if (parsedArgs.isNotEmpty()) {
+                "$command ${parsedArgs.joinToString(" ")}"
+            } else {
+                command
+            }
+        } else {
+            command
+        }
+
+        val executable = "/data/data/com.termux/files/usr/bin/bash"
+        val arguments = arrayOf("-c", fullBashCommand)
+
+        return TermuxBridge.executeSilent(
+            context = context,
+            executable = executable,
+            arguments = arguments,
+            callbackName = callbackName,
+            onResult = { cb, resultJson -> dispatchToJs(cb, resultJson) },
+            ownerToken = this
+        )
+    }
+
+    @JavascriptInterface
+    fun runTermuxAdvanced(
+        executable: String,
+        argsJson: String?,
+        workDir: String?,
+        background: Boolean,
+        callbackName: String?
+    ): String {
+        val argsList = parseArgs(argsJson)
+        return TermuxBridge.executeSilent(
+            context = context,
+            executable = executable,
+            arguments = argsList.toTypedArray(),
+            workDir = workDir,
+            callbackName = callbackName,
+            onResult = { cb, resultJson -> dispatchToJs(cb, resultJson) },
+            ownerToken = this
+        )
+    }
+
+    private fun parseArgs(argsInput: String?): List<String> {
+        if (argsInput.isNullOrBlank()) return emptyList()
+        val trimmed = argsInput.trim()
+        val list = mutableListOf<String>()
+
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            try {
+                val jsonArray = JSONArray(trimmed)
+                for (i in 0 until jsonArray.length()) {
+                    list.add(jsonArray.getString(i))
+                }
+                return list
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed parsing args JSON array: $trimmed", e)
+            }
+        }
+
+        list.add(trimmed)
+        return list
+    }
+
+    // =========================================================================
+    // 2. SHIZUKU INTEGRATION
+    // =========================================================================
+
+    @JavascriptInterface
+    fun isShizukuAvailable(): Boolean {
+        ShizukuBridge.initListeners(context)
+        return ShizukuBridge.isShizukuAvailable()
+    }
+
+    @JavascriptInterface
+    fun isShizukuPermissionGranted(): Boolean {
+        ShizukuBridge.initListeners(context)
+        return ShizukuBridge.isPermissionGranted()
+    }
+
+    @JavascriptInterface
+    fun requestShizukuPermission(callbackName: String?) {
+        mainHandler.post {
+            ShizukuBridge.initListeners(context)
+            ShizukuBridge.requestPermission { requestCode, grantResult ->
+                val granted = grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val res = JSONObject().apply {
+                    put("granted", granted)
+                    put("requestCode", requestCode)
+                }.toString()
+
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, res)
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun runShizuku(command: String, callbackName: String? = null) {
+        coroutineScope.launch {
+            ShizukuBridge.initListeners(context)
+            val resultJson = ShizukuBridge.executeCommand(command)
+            if (!callbackName.isNullOrBlank()) {
+                mainHandler.post {
+                    dispatchToJs(callbackName, resultJson)
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 3. HOME SCREEN SHORTCUTS (Custom Icons + Renaming + Deep Linking)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun createShortcut(): Boolean {
+        return createShortcut(currentAppTitleProvider(), currentAppPathProvider(), null)
+    }
+
+    @JavascriptInterface
+    fun createShortcut(name: String?): Boolean {
+        return createShortcut(
+            name?.ifBlank { currentAppTitleProvider() } ?: currentAppTitleProvider(),
+            currentAppPathProvider(),
+            null
+        )
+    }
+
+    @JavascriptInterface
+    fun createShortcut(name: String?, appPath: String?): Boolean {
+        return createShortcut(name, appPath, null)
+    }
+
+    @JavascriptInterface
+    fun createShortcut(name: String?, appPath: String?, iconPath: String?): Boolean {
+        val currentUrl = currentAppPathProvider()
+        val resolvedName = if (!name.isNullOrBlank()) name.trim() else currentAppTitleProvider()
+        val resolvedPath = if (!appPath.isNullOrBlank()) appPath.trim() else currentUrl
+
+        var result = false
+        val pinTask = Runnable {
+            result = ShortcutHelper.pinShortcut(
+                context = context,
+                name = resolvedName,
+                appPath = resolvedPath,
+                iconPath = iconPath,
+                currentAppUrl = currentUrl
+            )
+            if (result) {
+                Toast.makeText(context, "Added '$resolvedName' to Home screen", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not pin shortcut", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pinTask.run()
+        } else {
+            val latch = CountDownLatch(1)
+            mainHandler.post {
+                pinTask.run()
+                latch.countDown()
+            }
+            try {
+                latch.await(2000, TimeUnit.MILLISECONDS)
+            } catch (e: Exception) {
+                Log.w(TAG, "Timeout pinning shortcut", e)
+            }
+        }
+        return result
+    }
+
+    // =========================================================================
+    // 4. OPEN CANVAS WIDGET ENGINE & DYNAMIC MULTI-APP DOCK BRIDGE
+    // =========================================================================
+
+    private fun resolveWidgetRootDir(): File {
+        val prefs = context.getSharedPreferences("miniapp_runner_prefs", Context.MODE_PRIVATE)
+        val rootPath = prefs.getString("selected_dir", DirectoryScanner.DEFAULT_DIR.absolutePath)
+            ?: DirectoryScanner.DEFAULT_DIR.absolutePath
+        return File(rootPath)
+    }
+
+    @JavascriptInterface
+    fun updateWidget(jsonOrText: String): Boolean {
+        return try {
+            val trimmed = jsonOrText.trim()
+            val appFolder = resolveCurrentAppFolder()
+
+            // Support direct HTML5 <canvas>.toDataURL("image/png") passed into updateWidget()
+            if (trimmed.startsWith("data:image")) {
+                return renderWidgetCanvas(trimmed)
+            }
+
+            // Support declarative JSON array of draw elements `[...]`
+            if (trimmed.startsWith("[")) {
+                return drawWidget(trimmed)
+            }
+
+            var payloadForIntent = trimmed
+            if (trimmed.startsWith("{") && appFolder.isNotBlank()) {
+                val parsed = try { JSONObject(trimmed) } catch (_: Exception) { null }
+                if (parsed != null) {
+                    val rawCanvasData = parsed.optString("canvasData", parsed.optString("canvas", ""))
+                    if (rawCanvasData.startsWith("data:image") || rawCanvasData.length > 300) {
+                        val saved = WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, rawCanvasData)
+                        if (saved != null) {
+                            parsed.remove("canvasData")
+                            parsed.remove("canvas")
+                            parsed.put("canvasPath", saved.absolutePath)
+                            parsed.put("fullBleed", parsed.optBoolean("fullBleed", true))
+                        }
+                    }
+                    if (!parsed.has("targetApp") || parsed.optString("targetApp").isBlank()) {
+                        val currentPath = currentAppPathProvider()
+                        if (currentPath.isNotBlank()) parsed.put("targetApp", currentPath)
+                    }
+                    payloadForIntent = parsed.toString()
+                }
+                val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
+                widgetFile.parentFile?.mkdirs()
+                widgetFile.writeText(payloadForIntent, Charsets.UTF_8)
+                WidgetCanvasEngine.invalidateCachesForApp(appFolder)
+            }
+
+            val updateIntent = Intent(context, MiniAppWidgetProvider::class.java).apply {
+                action = MiniAppWidgetProvider.ACTION_UPDATE_WIDGET
+                if (payloadForIntent.startsWith("{")) {
+                    putExtra("json", payloadForIntent)
+                } else {
+                    putExtra("line1", payloadForIntent)
+                }
+                if (appFolder.isNotBlank()) {
+                    putExtra("targetApp", appFolder)
+                }
+            }
+            MiniAppWidgetProvider.updateAllWidgets(context, updateIntent)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "updateWidget failed", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun updateWidget(
+        title: String?,
+        line1: String?,
+        line2: String?,
+        imagePath: String?,
+        targetApp: String?
+    ): Boolean {
+        return try {
+            val resolvedTarget = targetApp?.takeIf { it.isNotBlank() } ?: resolveCurrentAppFolder()
+            val updateIntent = Intent(context, MiniAppWidgetProvider::class.java).apply {
+                action = MiniAppWidgetProvider.ACTION_UPDATE_WIDGET
+                if (!title.isNullOrBlank()) putExtra("title", title)
+                if (line1 != null) putExtra("line1", line1)
+                if (line2 != null) putExtra("line2", line2)
+                if (imagePath != null) putExtra("imagePath", imagePath)
+                if (resolvedTarget.isNotBlank()) putExtra("targetApp", resolvedTarget)
+            }
+            WidgetCanvasEngine.invalidateCachesForApp(resolvedTarget)
+            MiniAppWidgetProvider.updateAllWidgets(context, updateIntent)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "updateWidget 5-arg failed", e)
+            false
+        }
+    }
+
+    /**
+     * Open Canvas Rendering API: Accepts an HTML5 `<canvas>.toDataURL()` base64 string,
+     * a local PNG/WebP file path, or a JSON canvas specification, saves it to `<app_folder>/canvas.png`,
+     * and immediately repaints the Home Screen widget canvas.
+     */
+    @JavascriptInterface
+    fun renderWidgetCanvas(base64OrPathOrJson: String): Boolean {
+        return updateWidgetCanvas(base64OrPathOrJson, null)
+    }
+
+    @JavascriptInterface
+    fun updateWidgetCanvas(base64OrPathOrJson: String, targetApp: String? = null): Boolean {
+        return try {
+            val trimmed = base64OrPathOrJson.trim()
+            val appFolder = targetApp?.takeIf { it.isNotBlank() } ?: resolveCurrentAppFolder()
+
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                return if (trimmed.startsWith("[")) drawWidget(trimmed) else updateWidget(trimmed)
+            }
+
+            val savedFile = if (trimmed.startsWith("data:image") || trimmed.length > 300) {
+                WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, trimmed)
+            } else {
+                File(trimmed.removePrefix("file://"))
+            }
+
+            if (savedFile != null && appFolder.isNotBlank()) {
+                val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
+                val existingJson = if (widgetFile.exists() && widgetFile.canRead()) {
+                    try { JSONObject(widgetFile.readText(Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+                } else {
+                    JSONObject().apply {
+                        put("title", currentAppTitleProvider())
+                        put("targetApp", currentAppPathProvider())
+                    }
+                }
+                existingJson.put("canvasPath", savedFile.absolutePath)
+                existingJson.put("fullBleed", true)
+                widgetFile.parentFile?.mkdirs()
+                widgetFile.writeText(existingJson.toString(2), Charsets.UTF_8)
+            }
+
+            WidgetCanvasEngine.invalidateCachesForApp(appFolder)
+            val updateIntent = Intent(context, MiniAppWidgetProvider::class.java).apply {
+                action = MiniAppWidgetProvider.ACTION_UPDATE_WIDGET
+                if (savedFile != null) {
+                    putExtra("canvasPath", savedFile.absolutePath)
+                    putExtra("fullBleed", true)
+                }
+                if (appFolder.isNotBlank()) {
+                    putExtra("targetApp", appFolder)
+                }
+            }
+            MiniAppWidgetProvider.updateAllWidgets(context, updateIntent)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "updateWidgetCanvas failed", e)
+            false
+        }
+    }
+
+    /**
+     * Declarative KWGT-style JSON Canvas Painter:
+     * Accepts a JSON array of drawing layers (`rect`, `dial`, `chart`, `progressBar`, `text`, `badge`, `image`, `line`)
+     * and paints them directly onto the widget canvas.
+     */
+    @JavascriptInterface
+    fun drawWidget(elementsJsonArray: String): Boolean {
+        return try {
+            val appFolder = resolveCurrentAppFolder()
+            val arr = JSONArray(elementsJsonArray.trim())
+            if (appFolder.isNotBlank()) {
+                val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
+                val existingJson = if (widgetFile.exists() && widgetFile.canRead()) {
+                    try { JSONObject(widgetFile.readText(Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+                } else {
+                    JSONObject().apply {
+                        put("title", currentAppTitleProvider())
+                        put("targetApp", currentAppPathProvider())
+                    }
+                }
+                existingJson.put("elements", arr)
+                widgetFile.parentFile?.mkdirs()
+                widgetFile.writeText(existingJson.toString(2), Charsets.UTF_8)
+            }
+            WidgetCanvasEngine.invalidateCachesForApp(appFolder)
+            val updateIntent = Intent(context, MiniAppWidgetProvider::class.java).apply {
+                action = MiniAppWidgetProvider.ACTION_UPDATE_WIDGET
+                putExtra("elements", arr.toString())
+                if (appFolder.isNotBlank()) {
+                    putExtra("targetApp", appFolder)
+                }
+            }
+            MiniAppWidgetProvider.updateAllWidgets(context, updateIntent)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "drawWidget failed", e)
+            false
+        }
+    }
+
+
+    @JavascriptInterface
+    fun getWidgetConfig(): String {
+        return try {
+            val folder = resolveCurrentAppFolder()
+            if (folder.isNotBlank()) {
+                MiniAppWidgetProvider.getConfigForAppFolder(context, folder, null).toJson().toString()
+            } else {
+                MiniAppWidgetProvider.loadMergedConfig(context, null).toJson().toString()
+            }
+        } catch (e: Exception) {
+            "{}"
+        }
+    }
+
+    @JavascriptInterface
+    fun hasWidget(): Boolean {
+        return try {
+            val appFolder = resolveCurrentAppFolder()
+            val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
+            widgetFile.exists() && widgetFile.canRead()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun pinWidget(configJsonOrAppName: String? = null, isCompact: Boolean = false): Boolean {
+        val appPath = currentAppPathProvider()
+        val targetApp = if (!configJsonOrAppName.isNullOrBlank() && !configJsonOrAppName.startsWith("{")) {
+            configJsonOrAppName
+        } else {
+            appPath
+        }
+        val configJson = if (!configJsonOrAppName.isNullOrBlank() && configJsonOrAppName.startsWith("{")) {
+            configJsonOrAppName
+        } else null
+        return MiniAppWidgetProvider.pinAppWidget(context, targetApp, isCompact, configJson)
+    }
+
+    // =========================================================================
+    // 5. ANDROID SHARE SHEET RECEIVER & PAYLOAD ACCESS (ACTION_SEND)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun getSharedText(): String {
+        return sharedTextProvider()
+    }
+
+    @JavascriptInterface
+    fun getSharedSubject(): String {
+        return sharedSubjectProvider()
+    }
+
+    @JavascriptInterface
+    fun getSharedPayload(): String {
+        val text = sharedTextProvider()
+        val subject = sharedSubjectProvider()
+        return JSONObject().apply {
+            put("text", text)
+            put("subject", subject)
+            put("hasSharedText", text.isNotEmpty())
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun clearSharedText() {
+        onClearSharedText()
+    }
+
+    // =========================================================================
+    // 6. UNIVERSAL NOTIFICATION ENGINE BRIDGE
+    // =========================================================================
+
+    @JavascriptInterface
+    fun showNotification(title: String, message: String): Boolean {
+        val id = (System.currentTimeMillis() % 100000).toInt()
+        return showNotification(id, title, message)
+    }
+
+    @JavascriptInterface
+    fun showNotification(id: Int, title: String, message: String): Boolean {
+        return NotificationEngine.showNotification(
+            context = context,
+            id = id,
+            title = title,
+            message = message,
+            appPath = currentAppPathProvider(),
+            appTitle = currentAppTitleProvider()
+        )
+    }
+
+    @JavascriptInterface
+    fun showProgressNotification(
+        id: Int,
+        title: String,
+        message: String,
+        currentProgress: Int,
+        maxProgress: Int
+    ): Boolean {
+        return NotificationEngine.showProgressNotification(
+            context = context,
+            id = id,
+            title = title,
+            message = message,
+            currentProgress = currentProgress,
+            maxProgress = maxProgress,
+            indeterminate = false,
+            appPath = currentAppPathProvider(),
+            appTitle = currentAppTitleProvider()
+        )
+    }
+
+    @JavascriptInterface
+    fun showRichNotification(configJson: String): Boolean {
+        return NotificationEngine.showRichNotification(
+            context = context,
+            configJson = configJson,
+            defaultAppPath = currentAppPathProvider(),
+            defaultAppTitle = currentAppTitleProvider()
+        )
+    }
+
+    @JavascriptInterface
+    fun scheduleNotification(configJson: String): Boolean {
+        return NotificationEngine.scheduleNotification(
+            context = context,
+            configJson = configJson,
+            defaultAppPath = currentAppPathProvider(),
+            defaultAppTitle = currentAppTitleProvider()
+        )
+    }
+
+    @JavascriptInterface
+    fun cancelScheduledNotification(id: Int): Boolean {
+        return NotificationEngine.cancelScheduledNotification(context, id)
+    }
+
+    @JavascriptInterface
+    fun getScheduledNotifications(): String {
+        return NotificationEngine.getScheduledNotificationsJson(context)
+    }
+
+    @JavascriptInterface
+    fun dismissNotification(id: Int): Boolean {
+        return NotificationEngine.dismissNotification(context, id)
+    }
+
+    @JavascriptInterface
+    fun dismissNotification(tag: String, id: Int): Boolean {
+        return NotificationEngine.dismissNotification(context, tag, id)
+    }
+
+    @JavascriptInterface
+    fun dismissAllNotifications(): Boolean {
+        return NotificationEngine.dismissAllNotifications(context)
+    }
+
+    // =========================================================================
+    // 6B. HEADLESS ACTION RUNNER & PENDING ACTION BRIDGE
+    // =========================================================================
+
+    @JavascriptInterface
+    fun finishHeadlessAction() {
+        onFinishHeadlessAction()
+    }
+
+    @JavascriptInterface
+    fun isHeadless(): Boolean {
+        return isHeadlessMode
+    }
+
+    @JavascriptInterface
+    fun getPendingAction(): String {
+        return pendingActionProvider()
+    }
+
+    @JavascriptInterface
+    fun clearPendingAction() {
+        onClearPendingAction()
+    }
+
+    // =========================================================================
+    // 6C. NATIVE MEDIASESSIONCOMPAT + MEDIASTYLE BRIDGE (LOCKSCREEN / MAGIC CAPSULE)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun updateMediaSession(configJson: String): Boolean {
+        return MiniAppMediaService.updateFromBridge(
+            context = context,
+            configJson = configJson,
+            defaultAppPath = currentAppPathProvider(),
+            defaultAppTitle = currentAppTitleProvider()
+        )
+    }
+
+    @JavascriptInterface
+    fun clearMediaSession(): Boolean {
+        return MiniAppMediaService.stopSession(context)
+    }
+
+    // =========================================================================
+    // 6D. OPT-IN BACKGROUND KEEP ALIVE
+    // =========================================================================
+
+    @JavascriptInterface
+    fun setKeepAlive(enabled: Boolean): Boolean {
+        return MiniAppKeepAliveService.setAppKeepAliveEnabled(
+            context = context,
+            appPath = currentAppPathProvider(),
+            appTitle = currentAppTitleProvider(),
+            enabled = enabled
+        )
+    }
+
+    @JavascriptInterface
+    fun isKeepAliveEnabled(): Boolean {
+        return MiniAppKeepAliveService.isAppKeepAliveEnabled(context, currentAppPathProvider())
+    }
+
+    // =========================================================================
+    // 7. CLIPBOARD ACCESS (Read & Write)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun copyToClipboard(text: String): Boolean {
+        return writeClipboard(text)
+    }
+
+    @JavascriptInterface
+    fun writeClipboard(text: String): Boolean {
+        return try {
+            val writeTask = Runnable {
+                try {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clip = ClipData.newPlainText("MiniApp", text)
+                    clipboard?.setPrimaryClip(clip)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed writing to clipboard", e)
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                writeTask.run()
+            } else {
+                val latch = CountDownLatch(1)
+                mainHandler.post {
+                    writeTask.run()
+                    latch.countDown()
+                }
+                latch.await(1500, TimeUnit.MILLISECONDS)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in writeClipboard", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getClipboardText(): String {
+        return readClipboard()
+    }
+
+    @JavascriptInterface
+    fun readClipboard(): String {
+        var result = ""
+        val readTask = Runnable {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = clipboard?.primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    result = clip.getItemAt(0).coerceToText(context)?.toString() ?: ""
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed reading clipboard", e)
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            readTask.run()
+        } else {
+            val latch = CountDownLatch(1)
+            mainHandler.post {
+                readTask.run()
+                latch.countDown()
+            }
+            try {
+                latch.await(1500, TimeUnit.MILLISECONDS)
+            } catch (e: Exception) {
+                Log.w(TAG, "Timeout reading clipboard", e)
+            }
+        }
+        return result
+    }
+
+    // =========================================================================
+    // 8. DIRECT LOCAL FILE SYSTEM ACCESS
+    // =========================================================================
+
+    @JavascriptInterface
+    fun readFile(filePath: String): String {
+        return try {
+            val file = resolveBridgeFile(filePath)
+            if (file.exists() && file.canRead()) {
+                file.readText(Charsets.UTF_8)
+            } else {
+                ""
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "readFile error: $filePath", e)
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    fun writeFile(filePath: String, content: String): Boolean {
+        return try {
+            val file = resolveBridgeFile(filePath)
+            file.parentFile?.mkdirs()
+            file.writeText(content, Charsets.UTF_8)
+            if (NativeFileManagerBridge.isMediaFile(file)) {
+                NativeFileManagerBridge.scanMediaPaths(context, listOf(file.absolutePath))
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "writeFile error: $filePath", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun fileExists(filePath: String): Boolean {
+        return try {
+            resolveBridgeFile(filePath).exists()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun listFiles(dirPath: String): String {
+        return try {
+            val dir = resolveBridgeFile(dirPath)
+            val arr = JSONArray()
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.forEach { f ->
+                    arr.put(NativeFileManagerBridge.toEntryJson(f))
+                }
+            }
+            arr.toString()
+        } catch (e: Exception) {
+            "[]"
+        }
+    }
+
+    @JavascriptInterface
+    fun listDirectory(dirPath: String): String {
+        return listDirectory(dirPath, null)
+    }
+
+    @JavascriptInterface
+    fun listDirectory(dirPath: String, optionsJson: String?): String {
+        return NativeFileManagerBridge.listDirectory(resolveBridgeFile(dirPath), optionsJson).toString()
+    }
+
+    @JavascriptInterface
+    fun getFileInfo(filePath: String): String {
+        return NativeFileManagerBridge.getFileInfo(resolveBridgeFile(filePath)).toString()
+    }
+
+    @JavascriptInterface
+    fun getStorageStats(): String {
+        return NativeFileManagerBridge.getStorageStats(null).toString()
+    }
+
+    @JavascriptInterface
+    fun getStorageStats(path: String?): String {
+        val target = path?.trim()?.takeIf { it.isNotEmpty() }?.let { resolveBridgeFile(it) }
+        return NativeFileManagerBridge.getStorageStats(target).toString()
+    }
+
+    @JavascriptInterface
+    fun mkdir(dirPath: String): Boolean {
+        return NativeFileManagerBridge.mkdir(resolveBridgeFile(dirPath)).optBoolean("ok", false)
+    }
+
+    @JavascriptInterface
+    fun deleteFile(filePath: String): Boolean {
+        return NativeFileManagerBridge.deleteFile(context, resolveBridgeFile(filePath), recursive = false)
+            .optBoolean("ok", false)
+    }
+
+    @JavascriptInterface
+    fun deleteRecursive(filePath: String): Boolean {
+        return NativeFileManagerBridge.deleteFile(context, resolveBridgeFile(filePath), recursive = true)
+            .optBoolean("ok", false)
+    }
+
+    @JavascriptInterface
+    fun renameFile(srcPath: String, destPathOrNewName: String): Boolean {
+        val src = resolveBridgeFile(srcPath)
+        val dest = resolveRenameDestination(src, destPathOrNewName)
+        return NativeFileManagerBridge.renameOrMoveFile(context, src, dest).optBoolean("ok", false)
+    }
+
+    @JavascriptInterface
+    fun moveFile(srcPath: String, destPath: String): Boolean {
+        val src = resolveBridgeFile(srcPath)
+        val dest = resolveBridgeFile(destPath)
+        return NativeFileManagerBridge.renameOrMoveFile(context, src, dest).optBoolean("ok", false)
+    }
+
+    @JavascriptInterface
+    fun copyFile(srcPath: String, destPath: String): Boolean {
+        val src = resolveBridgeFile(srcPath)
+        val dest = resolveBridgeFile(destPath)
+        return NativeFileManagerBridge.copyFile(context, src, dest).optBoolean("ok", false)
+    }
+
+    @JavascriptInterface
+    fun scanMediaFile(filePath: String): Boolean {
+        return try {
+            val f = resolveBridgeFile(filePath)
+            NativeFileManagerBridge.scanMediaPaths(context, listOf(f.absolutePath))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "scanMediaFile failed: $filePath", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun fileOpNative(opName: String, argsJson: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = try {
+                val args = if (!argsJson.isNullOrBlank() && argsJson.trim().startsWith("{")) {
+                    JSONObject(argsJson)
+                } else {
+                    JSONObject()
+                }
+                when (opName.trim()) {
+                    "listDirectory" -> {
+                        val dirPath = args.optString("path", ".")
+                        val optionsStr = args.optJSONObject("options")?.toString()
+                            ?: args.optString("optionsJson", "").takeIf { it.isNotBlank() }
+                        NativeFileManagerBridge.listDirectory(resolveBridgeFile(dirPath), optionsStr)
+                    }
+                    "getStorageStats" -> {
+                        val p = args.optString("path", "").trim()
+                        val target = if (p.isNotEmpty()) resolveBridgeFile(p) else null
+                        NativeFileManagerBridge.getStorageStats(target)
+                    }
+                    "getFileInfo" -> {
+                        NativeFileManagerBridge.getFileInfo(resolveBridgeFile(args.optString("path", "")))
+                    }
+                    "mkdir" -> {
+                        NativeFileManagerBridge.mkdir(resolveBridgeFile(args.optString("path", "")))
+                    }
+                    "deleteFile" -> {
+                        NativeFileManagerBridge.deleteFile(
+                            context = context,
+                            target = resolveBridgeFile(args.optString("path", "")),
+                            recursive = args.optBoolean("recursive", false)
+                        )
+                    }
+                    "deleteRecursive" -> {
+                        NativeFileManagerBridge.deleteFile(
+                            context = context,
+                            target = resolveBridgeFile(args.optString("path", "")),
+                            recursive = true
+                        )
+                    }
+                    "renameFile" -> {
+                        val src = resolveBridgeFile(args.optString("srcPath", ""))
+                        val dest = resolveRenameDestination(src, args.optString("destPath", ""))
+                        NativeFileManagerBridge.renameOrMoveFile(context, src, dest)
+                    }
+                    "moveFile" -> {
+                        val src = resolveBridgeFile(args.optString("srcPath", ""))
+                        val dest = resolveBridgeFile(args.optString("destPath", ""))
+                        NativeFileManagerBridge.renameOrMoveFile(context, src, dest)
+                    }
+                    "copyFile" -> {
+                        val src = resolveBridgeFile(args.optString("srcPath", ""))
+                        val dest = resolveBridgeFile(args.optString("destPath", ""))
+                        NativeFileManagerBridge.copyFile(context, src, dest)
+                    }
+                    else -> JSONObject().put("ok", false).put("error", "Unknown fileOp: $opName")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "fileOpNative error ($opName)", e)
+                JSONObject().put("ok", false).put("error", e.message ?: "File operation failed")
+            }
+
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, result.toString())
+            }
+        }
+    }
+
+    private fun resolveRenameDestination(src: File, destPathOrNewName: String): File {
+        val trimmed = destPathOrNewName.trim()
+        return if (!trimmed.contains('/') && !trimmed.startsWith("file://", ignoreCase = true) && src.parentFile != null) {
+            File(src.parentFile, trimmed)
+        } else {
+            resolveBridgeFile(trimmed)
+        }
+    }
+
+    // =========================================================================
+    // 8B. NATIVE FILE OPEN & SHARE VIA FILEPROVIDER (content:// URIs)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun openFile(filePath: String): Boolean {
+        return openFile(filePath, null)
+    }
+
+    @JavascriptInterface
+    fun openFile(filePath: String, mimeType: String?): Boolean {
+        val intent = try {
+            NativeFileManagerBridge.buildOpenFileIntent(
+                context = context,
+                fileOrUriPath = filePath,
+                mimeTypeOverride = mimeType,
+                fileResolver = { resolveBridgeFile(it) }
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "openFile URI resolution failed: $filePath", e)
+            null
+        } ?: return false
+
+        mainHandler.post {
+            try {
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "openFile direct launch failed, trying chooser: $filePath", e)
+                try {
+                    val chooser = Intent.createChooser(intent, "Open with").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(chooser)
+                } catch (ce: Exception) {
+                    Log.e(TAG, "openFile failed: $filePath", ce)
+                    Toast.makeText(context, "No app found to open this file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        return true
+    }
+
+    @JavascriptInterface
+    fun shareFile(filePath: String): Boolean {
+        return shareFile(filePath, null, null)
+    }
+
+    @JavascriptInterface
+    fun shareFile(filePath: String, mimeType: String?): Boolean {
+        return shareFile(filePath, mimeType, null)
+    }
+
+    @JavascriptInterface
+    fun shareFile(filePath: String, mimeType: String?, title: String?): Boolean {
+        val chooser = try {
+            NativeFileManagerBridge.buildShareFileIntent(
+                context = context,
+                fileOrUriPath = filePath,
+                mimeTypeOverride = mimeType,
+                chooserTitle = title,
+                fileResolver = { resolveBridgeFile(it) }
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "shareFile URI resolution failed: $filePath", e)
+            null
+        } ?: return false
+
+        mainHandler.post {
+            try {
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                Log.e(TAG, "shareFile failed: $filePath", e)
+            }
+        }
+        return true
+    }
+
+    @JavascriptInterface
+    fun shareFiles(pathsJson: String): Boolean {
+        return shareFiles(pathsJson, null, null)
+    }
+
+    @JavascriptInterface
+    fun shareFiles(pathsJson: String, mimeType: String?, title: String?): Boolean {
+        val paths = try {
+            val arr = JSONArray(pathsJson)
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotBlank() } }
+        } catch (e: Exception) {
+            Log.w(TAG, "shareFiles invalid JSON array", e)
+            emptyList()
+        }
+        if (paths.isEmpty()) return false
+
+        val chooser = try {
+            NativeFileManagerBridge.buildShareMultipleFilesIntent(
+                context = context,
+                paths = paths,
+                mimeTypeOverride = mimeType,
+                chooserTitle = title,
+                fileResolver = { resolveBridgeFile(it) }
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "shareFiles failed", e)
+            null
+        } ?: return false
+
+        mainHandler.post {
+            try {
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                Log.e(TAG, "shareFiles startActivity failed", e)
+            }
+        }
+        return true
+    }
+
+    // =========================================================================
+    // 8C. NATIVE MEDIASTORE QUERY, VERSION CHECK & INSTANT THUMBNAILS
+    // =========================================================================
+
+    @JavascriptInterface
+    fun queryMedia(optionsJson: String?): String {
+        val opts = NativeMediaStoreBridge.parseQueryOptions(optionsJson)
+        return NativeMediaStoreBridge.queryMedia(context, opts).toString()
+    }
+
+    @JavascriptInterface
+    fun queryMedia(type: String, limit: Int, offset: Int): String {
+        val opts = NativeMediaStoreBridge.MediaQueryOptions(
+            type = NativeMediaStoreBridge.normalizeMediaType(type),
+            limit = limit.coerceIn(1, 2000),
+            offset = offset.coerceAtLeast(0)
+        )
+        return NativeMediaStoreBridge.queryMedia(context, opts).toString()
+    }
+
+    @JavascriptInterface
+    fun queryMediaNative(optionsJson: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val opts = NativeMediaStoreBridge.parseQueryOptions(optionsJson)
+            val result = NativeMediaStoreBridge.queryMedia(context, opts)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, result.toString())
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getMediaFolders(): String {
+        return NativeMediaStoreBridge.queryMediaFolders(context, "all").toString()
+    }
+
+    @JavascriptInterface
+    fun getMediaFolders(type: String?): String {
+        return NativeMediaStoreBridge.queryMediaFolders(context, type).toString()
+    }
+
+    @JavascriptInterface
+    fun getMediaFoldersNative(type: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = NativeMediaStoreBridge.queryMediaFolders(context, type)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, result.toString())
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getMediaStoreVersion(): String {
+        return NativeMediaStoreBridge.getMediaStoreVersion(context, "all").toString()
+    }
+
+    @JavascriptInterface
+    fun getMediaStoreVersion(type: String?): String {
+        return NativeMediaStoreBridge.getMediaStoreVersion(context, type).toString()
+    }
+
+    @JavascriptInterface
+    fun getMediaStoreVersionNative(type: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = NativeMediaStoreBridge.getMediaStoreVersion(context, type)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, result.toString())
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getThumbnailUrl(pathOrUri: String): String {
+        return getThumbnailUrl(pathOrUri, 320, "", 0L)
+    }
+
+    @JavascriptInterface
+    fun getThumbnailUrl(pathOrUri: String, size: Int): String {
+        return getThumbnailUrl(pathOrUri, size, "", 0L)
+    }
+
+    @JavascriptInterface
+    fun getThumbnailUrl(pathOrUri: String, size: Int, mediaType: String?, dateModifiedMs: Long): String {
+        val trimmed = pathOrUri.trim()
+        if (trimmed.isBlank()) return ""
+        val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
+            trimmed
+        } else {
+            resolveBridgeFile(trimmed).absolutePath
+        }
+        return NativeMediaStoreBridge.buildThumbnailUrl(
+            contentUriOrPath = resolvedArg,
+            size = size,
+            mediaType = mediaType.orEmpty(),
+            dateModifiedMs = dateModifiedMs
+        )
+    }
+
+    @JavascriptInterface
+    fun getMediaStreamUrl(pathOrUri: String): String {
+        val trimmed = pathOrUri.trim()
+        if (trimmed.isBlank()) return ""
+        val builder = Uri.parse("${com.example.WebAppActivity.VIRTUAL_ORIGIN}/__media__").buildUpon()
+        if (trimmed.startsWith("content://", ignoreCase = true)) {
+            builder.appendQueryParameter("uri", trimmed)
+        } else {
+            builder.appendQueryParameter("path", resolveBridgeFile(trimmed).absolutePath)
+        }
+        return builder.build().toString()
+    }
+
+    @JavascriptInterface
+    fun getThumbnailBase64(pathOrUri: String): String {
+        return getThumbnailBase64(pathOrUri, 320)
+    }
+
+    @JavascriptInterface
+    fun getThumbnailBase64(pathOrUri: String, size: Int): String {
+        val trimmed = pathOrUri.trim()
+        if (trimmed.isBlank()) return ""
+        val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
+            trimmed
+        } else {
+            resolveBridgeFile(trimmed).absolutePath
+        }
+        return NativeMediaStoreBridge.getThumbnailDataUrl(context, resolvedArg, size)
+    }
+
+    @JavascriptInterface
+    fun getThumbnailNative(pathOrUri: String, size: Int, mediaType: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val out = JSONObject()
+            try {
+                val trimmed = pathOrUri.trim()
+                val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
+                    trimmed
+                } else {
+                    resolveBridgeFile(trimmed).absolutePath
+                }
+                val dataUrl = NativeMediaStoreBridge.getThumbnailDataUrl(
+                    context = context,
+                    pathOrUri = resolvedArg,
+                    size = size,
+                    mediaTypeHint = mediaType.orEmpty()
+                )
+                val thumbUrl = NativeMediaStoreBridge.buildThumbnailUrl(
+                    contentUriOrPath = resolvedArg,
+                    size = size,
+                    mediaType = mediaType.orEmpty()
+                )
+                out.put("ok", dataUrl.isNotEmpty())
+                out.put("dataUrl", dataUrl)
+                out.put("thumbnailUrl", thumbUrl)
+            } catch (e: Exception) {
+                out.put("ok", false)
+                out.put("dataUrl", "")
+                out.put("error", e.message ?: "Thumbnail generation failed")
+            }
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, out.toString())
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun clearThumbnailCache(): Boolean {
+        return NativeMediaStoreBridge.clearThumbnailCache(context)
+    }
+
+    // =========================================================================
+    // 9. COMMON DEVICE UTILITIES (Toast, Vibrate, Share, External URL, Info)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun showToast(message: String) {
+        mainHandler.post {
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @JavascriptInterface
+    fun vibrate(durationMs: Long) {
+        try {
+            val ms = durationMs.coerceIn(10L, 5000L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(
+                    VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v?.vibrate(ms)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Vibrate failed", e)
+        }
+    }
+
+    @JavascriptInterface
+    fun shareText(text: String, title: String? = "Share") {
+        mainHandler.post {
+            try {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    type = "text/plain"
+                }
+                val chooser = Intent.createChooser(sendIntent, title ?: "Share").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                Log.e(TAG, "shareText failed", e)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {
+        mainHandler.post {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "openExternalUrl failed: $url", e)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun isTermuxReady(): Boolean {
+        return TermuxBridge.isReady(context)
+    }
+
+    @JavascriptInterface
+    fun isTermuxPermissionGranted(): Boolean {
+        return TermuxBridge.isPermissionGranted(context)
+    }
+
+    @JavascriptInterface
+    fun getDeviceInfo(): String {
+        return JSONObject().apply {
+            put("manufacturer", Build.MANUFACTURER)
+            put("model", Build.MODEL)
+            put("androidVersion", Build.VERSION.RELEASE)
+            put("sdkInt", Build.VERSION.SDK_INT)
+            put("termuxInstalled", isTermuxInstalled())
+            put("termuxPermissionGranted", isTermuxPermissionGranted())
+            put("termuxReady", isTermuxReady())
+            put("shizukuAvailable", isShizukuAvailable())
+            put("shizukuPermissionGranted", isShizukuPermissionGranted())
+            put("hasWidget", hasWidget())
+            put("widgetConfigPath", MiniAppWidgetProvider.DEFAULT_CONFIG_FILE.absolutePath)
+            put("widgetBroadcastAction", MiniAppWidgetProvider.ACTION_UPDATE_WIDGET)
+            put("browserSlotSupported", !isHeadlessMode)
+        }.toString()
+    }
+
+    // =========================================================================
+    // 10. PER-MINIAPP ISOLATED STORAGE BRIDGE (localStorage + IndexedDB + KV)
+    // =========================================================================
+
+    private fun resolveStorageIdentity(overrideAppId: String? = null): AppStorageIdentity {
+        val currentPath = currentAppPathProvider()
+        val currentTitle = currentAppTitleProvider()
+        val base = MiniAppStorageManager.resolveIdentity(context, currentPath, currentTitle)
+        return if (!overrideAppId.isNullOrBlank()) {
+            base.copy(storageId = MiniAppStorageManager.sanitizeStorageId(overrideAppId))
+        } else {
+            base
+        }
+    }
+
+    @JavascriptInterface
+    fun __storageLoadAll(appId: String): String {
+        return try {
+            MiniAppStorageManager.loadLocalStorageJson(context, MiniAppStorageManager.sanitizeStorageId(appId))
+        } catch (e: Exception) {
+            Log.w(TAG, "__storageLoadAll error", e)
+            "{}"
+        }
+    }
+
+    @JavascriptInterface
+    fun __storageSet(appId: String, key: String, value: String): Boolean {
+        return try {
+            val identity = resolveStorageIdentity(appId)
+            MiniAppStorageManager.setItem(context, identity, key, value)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "__storageSet error", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun __storageRemove(appId: String, key: String): Boolean {
+        return try {
+            MiniAppStorageManager.removeItem(context, MiniAppStorageManager.sanitizeStorageId(appId), key)
+        } catch (e: Exception) {
+            Log.w(TAG, "__storageRemove error", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun __storageClear(appId: String): Boolean {
+        return try {
+            val identity = resolveStorageIdentity(appId)
+            MiniAppStorageManager.clearAppData(context, identity.storageId, identity.displayName, identity.folderName)
+        } catch (e: Exception) {
+            Log.w(TAG, "__storageClear error", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun __idbRegister(appId: String, rawName: String, scopedName: String) {
+        try {
+            val identity = resolveStorageIdentity(appId)
+            MiniAppStorageManager.registerIdb(context, identity, rawName, scopedName)
+        } catch (e: Exception) {
+            Log.w(TAG, "__idbRegister error", e)
+        }
+    }
+
+    @JavascriptInterface
+    fun __idbUnregister(appId: String, rawName: String) {
+        try {
+            MiniAppStorageManager.unregisterIdb(context, MiniAppStorageManager.sanitizeStorageId(appId), rawName)
+        } catch (e: Exception) {
+            Log.w(TAG, "__idbUnregister error", e)
+        }
+    }
+
+    @JavascriptInterface
+    fun __idbReportSize(appId: String, rawName: String, sizeBytes: Long) {
+        try {
+            val identity = resolveStorageIdentity(appId)
+            MiniAppStorageManager.reportIdbSize(context, identity, rawName, sizeBytes)
+        } catch (e: Exception) {
+            Log.w(TAG, "__idbReportSize error", e)
+        }
+    }
+
+    @JavascriptInterface
+    fun __idbAckDeletes(appId: String) {
+        try {
+            MiniAppStorageManager.ackPendingIdbDeletes(context, MiniAppStorageManager.sanitizeStorageId(appId))
+        } catch (e: Exception) {
+            Log.w(TAG, "__idbAckDeletes error", e)
+        }
+    }
+
+    // Public Native Storage API for MiniApps (window.Android.storageGet / storageSet / etc.)
+    @JavascriptInterface
+    fun storageGet(key: String): String {
+        val identity = resolveStorageIdentity()
+        return MiniAppStorageManager.getItem(context, identity.storageId, key) ?: ""
+    }
+
+    @JavascriptInterface
+    fun storageSet(key: String, value: String): Boolean {
+        return try {
+            val identity = resolveStorageIdentity()
+            MiniAppStorageManager.setItem(context, identity, key, value)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun storageRemove(key: String): Boolean {
+        val identity = resolveStorageIdentity()
+        return MiniAppStorageManager.removeItem(context, identity.storageId, key)
+    }
+
+    @JavascriptInterface
+    fun storageClear(): Boolean {
+        val identity = resolveStorageIdentity()
+        return MiniAppStorageManager.clearAppData(context, identity.storageId, identity.displayName, identity.folderName)
+    }
+
+    @JavascriptInterface
+    fun storageGetAll(): String {
+        val identity = resolveStorageIdentity()
+        return MiniAppStorageManager.loadLocalStorageJson(context, identity.storageId)
+    }
+
+    @JavascriptInterface
+    fun getAppStorageInfo(): String {
+        return try {
+            val identity = resolveStorageIdentity()
+            val keys = MiniAppStorageManager.getStorageKeys(context, identity.storageId)
+            val totalLsBytes = keys.sumOf { it.sizeBytes }
+            JSONObject().apply {
+                put("storageId", identity.storageId)
+                put("folderName", identity.folderName)
+                put("localStorageKeyCount", keys.size)
+                put("localStorageBytes", totalLsBytes)
+            }.toString()
+        } catch (e: Exception) {
+            "{}"
+        }
+    }
+
+    // =========================================================================
+    // 11. NATIVE CORS-FREE FETCH & PICTURE-IN-PICTURE
+    // =========================================================================
+
+    @JavascriptInterface
+    fun fetchNative(url: String, optionsJson: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val out = JSONObject()
+            try {
+                val opts = if (!optionsJson.isNullOrBlank()) {
+                    try { JSONObject(optionsJson) } catch (_: Exception) { JSONObject() }
+                } else {
+                    JSONObject()
+                }
+                val method = opts.optString("method", "GET").uppercase().ifBlank { "GET" }
+                val timeoutMs = opts.optLong("timeoutMs", 0L)
+                val bodyStr = if (opts.has("body") && !opts.isNull("body")) opts.optString("body", "") else null
+                val headersObj = opts.optJSONObject("headers")
+                val contentType = headersObj?.optString("Content-Type")
+                    ?: headersObj?.optString("content-type")
+                    ?: "application/json; charset=utf-8"
+
+                val reqBuilder = Request.Builder().url(url)
+                if (headersObj != null) {
+                    val keys = headersObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        reqBuilder.header(k, headersObj.optString(k, ""))
+                    }
+                }
+
+                val reqBody = when (method) {
+                    "GET", "HEAD" -> null
+                    else -> (bodyStr ?: "").toRequestBody(contentType.toMediaTypeOrNull())
+                }
+                reqBuilder.method(method, reqBody)
+
+                val client = if (timeoutMs > 0L) {
+                    sharedHttpClient.newBuilder()
+                        .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                        .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                        .build()
+                } else {
+                    sharedHttpClient
+                }
+
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    val respHeaders = JSONObject()
+                    for (i in 0 until resp.headers.size) {
+                        respHeaders.put(resp.headers.name(i).lowercase(), resp.headers.value(i))
+                    }
+                    val maxBodyBytes = 16L * 1024L * 1024L // 16 MB safety guard
+                    val respText = resp.body?.let { body ->
+                        val src = body.source()
+                        src.request(maxBodyBytes + 1L)
+                        val buf = src.buffer
+                        val capped = buf.size > maxBodyBytes
+                        val readLen = minOf(buf.size, maxBodyBytes)
+                        val text = buf.clone().readString(readLen, Charsets.UTF_8)
+                        if (capped) out.put("truncated", true)
+                        text
+                    } ?: ""
+                    out.put("ok", resp.isSuccessful)
+                    out.put("status", resp.code)
+                    out.put("statusText", resp.message)
+                    out.put("url", resp.request.url.toString())
+                    out.put("headers", respHeaders)
+                    out.put("text", respText)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "fetchNative failed for $url", e)
+                out.put("ok", false)
+                out.put("status", 0)
+                out.put("statusText", "")
+                out.put("text", "")
+                out.put("error", e.message ?: "Request failed")
+            }
+
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, out.toString())
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun enterPiP(): Boolean {
+        return enterPiP(16, 9)
+    }
+
+    @JavascriptInterface
+    fun enterPiP(aspectW: Int, aspectH: Int): Boolean {
+        var entered = false
+        val task = Runnable { entered = onEnterPip(aspectW, aspectH) }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            val latch = CountDownLatch(1)
+            mainHandler.post {
+                task.run()
+                latch.countDown()
+            }
+            try { latch.await(1500, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+        }
+        return entered
+    }
+
+    @JavascriptInterface
+    fun setAutoPiP(enabled: Boolean) {
+        mainHandler.post { onSetAutoPip(enabled) }
+    }
+
+    @JavascriptInterface
+    fun isInPiP(): Boolean {
+        return isInPipProvider()
+    }
+
+    @JavascriptInterface
+    fun closeApp() {
+        mainHandler.post { onCloseApp() }
+    }
+
+    // =========================================================================
+    // 12. ZERO-UI WEBVIEW SLOT, MULTI-TAB, USERSCRIPT & MEDIA SNIFFER BRIDGE
+    // =========================================================================
+
+    private fun browserCtrl(): SnifferBrowserController? {
+        if (isHeadlessMode) return null
+        return browserControllerProvider()
+    }
+
+    @JavascriptInterface
+    fun browserSetViewport(topDp: Double, bottomDp: Double, visible: Boolean): Boolean {
+        return browserCtrl()?.setViewport(topDp, bottomDp, visible) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserCreateTab(): String {
+        return browserCtrl()?.createTab(null, null) ?: ""
+    }
+
+    @JavascriptInterface
+    fun browserCreateTab(url: String?): String {
+        return browserCtrl()?.createTab(url, null) ?: ""
+    }
+
+    @JavascriptInterface
+    fun browserCreateTab(url: String?, optionsJson: String?): String {
+        return browserCtrl()?.createTab(url, optionsJson) ?: ""
+    }
+
+    @JavascriptInterface
+    fun browserSwitchTab(tabId: String): Boolean {
+        return browserCtrl()?.switchTab(tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserCloseTab(tabId: String): Boolean {
+        return browserCtrl()?.closeTab(tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserCloseAllTabs(): Boolean {
+        return browserCtrl()?.closeAllTabs() ?: false
+    }
+
+    @JavascriptInterface
+    fun browserGetTabs(): String {
+        return browserCtrl()?.getTabsJson() ?: "[]"
+    }
+
+    @JavascriptInterface
+    fun browserNavigate(url: String): Boolean {
+        return browserCtrl()?.navigate(url, null, null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserNavigate(url: String, headersJson: String?): Boolean {
+        return browserCtrl()?.navigate(url, headersJson, null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserNavigate(url: String, headersJson: String?, tabId: String?): Boolean {
+        return browserCtrl()?.navigate(url, headersJson, tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserGoBack(): Boolean {
+        return browserCtrl()?.goBack(null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserGoBack(tabId: String?): Boolean {
+        return browserCtrl()?.goBack(tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserGoForward(): Boolean {
+        return browserCtrl()?.goForward(null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserGoForward(tabId: String?): Boolean {
+        return browserCtrl()?.goForward(tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserReloadOrStop(): Boolean {
+        return browserCtrl()?.reloadOrStop(null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserReloadOrStop(tabId: String?): Boolean {
+        return browserCtrl()?.reloadOrStop(tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetUserAgent(): Boolean {
+        return browserCtrl()?.setUserAgent(null, null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetUserAgent(uaString: String?): Boolean {
+        return browserCtrl()?.setUserAgent(uaString, null) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetUserAgent(uaString: String?, tabId: String?): Boolean {
+        return browserCtrl()?.setUserAgent(uaString, tabId) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetTextZoom(percent: Int): Boolean {
+        return browserCtrl()?.setTextZoom(percent) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserFindInPage(query: String): Boolean {
+        return browserCtrl()?.findInPage(query) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserFindNext(forward: Boolean): Boolean {
+        return browserCtrl()?.findNext(forward) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserClearFind(): Boolean {
+        return browserCtrl()?.clearFind() ?: false
+    }
+
+    @JavascriptInterface
+    fun browserClearSiteData(): Boolean {
+        return browserCtrl()?.clearSiteData() ?: false
+    }
+
+    @JavascriptInterface
+    fun browserClearCache(): Boolean {
+        return browserCtrl()?.clearCache() ?: false
+    }
+
+    @JavascriptInterface
+    fun browserClearCookies(): Boolean {
+        return browserCtrl()?.clearCookies() ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetSnifferEnabled(enabled: Boolean): Boolean {
+        return browserCtrl()?.setSnifferEnabled(enabled) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetAdBlockEnabled(enabled: Boolean): Boolean {
+        return browserCtrl()?.setAdBlockEnabled(enabled) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetPopupBlockEnabled(enabled: Boolean): Boolean {
+        return browserCtrl()?.setPopupBlockEnabled(enabled) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetAdBlockConfig(configJson: String?): Boolean {
+        return browserCtrl()?.setAdBlockConfig(configJson) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserSetAdBlockFilterFiles(pathsJson: String?): Boolean {
+        return browserCtrl()?.setAdBlockFilterFiles(pathsJson) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserUpdateAdBlockLists(urlsJson: String?, callbackName: String?) {
+        val ctrl = browserCtrl()
+        if (ctrl == null) {
+            if (!callbackName.isNullOrBlank()) {
+                val err = JSONObject().apply {
+                    put("ok", false)
+                    put("hostCount", 0)
+                    put("filesUpdated", 0)
+                    put("error", "Browser slot unavailable")
+                }.toString()
+                dispatchToJs(callbackName, err)
+            }
+            return
+        }
+        ctrl.updateAdBlockLists(urlsJson) { resultJson ->
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun browserUpdateAdBlockListsAsync(urlsJson: String?, callbackName: String?) {
+        browserUpdateAdBlockLists(urlsJson, callbackName)
+    }
+
+    @JavascriptInterface
+    fun browserSetUserscripts(scriptsJson: String?): Boolean {
+        return browserCtrl()?.setUserscripts(scriptsJson) ?: false
+    }
+
+    @JavascriptInterface
+    fun browserEvalJs(code: String) {
+        browserEvalJs(code, null, null)
+    }
+
+    @JavascriptInterface
+    fun browserEvalJs(code: String, tabId: String?) {
+        browserEvalJs(code, tabId, null)
+    }
+
+    @JavascriptInterface
+    fun browserEvalJs(code: String, tabId: String?, callbackName: String?) {
+        val ctrl = browserCtrl()
+        if (ctrl == null) {
+            if (!callbackName.isNullOrBlank()) {
+                val err = JSONObject().apply {
+                    put("ok", false)
+                    put("tabId", tabId.orEmpty())
+                    put("result", JSONObject.NULL)
+                    put("error", "Browser slot unavailable")
+                }.toString()
+                dispatchToJs(callbackName, err)
+            }
+            return
+        }
+        ctrl.evalJs(code, tabId) { resultJson ->
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getSniffedMedia(): String {
+        return browserCtrl()?.getSniffedMediaJson() ?: "[]"
+    }
+
+    @JavascriptInterface
+    fun clearSniffedMedia(): Boolean {
+        return browserCtrl()?.clearSniffedMedia() ?: false
+    }
+
+    @JavascriptInterface
+    fun getCookies(url: String): String {
+        return MediaSnifferEngine.getCookieForUrl(url)
+    }
+
+    // --- Isolated Native Video Player (Media3 ExoPlayer) Plugin Delegators ---
+
+    @JavascriptInterface
+    fun playVideo(url: String): Boolean = playVideo(url, null, null, null)
+
+    @JavascriptInterface
+    fun playVideo(url: String, titleOrOptionsJson: String?): Boolean {
+        val request = VideoPlayerRequest.fromOptionsJson(url, titleOrOptionsJson) ?: return false
+        return ExoPlayerActivity.launch(context, request)
+    }
+
+    @JavascriptInterface
+    fun playVideo(url: String, title: String?, subtitleUrl: String?): Boolean {
+        return playVideo(url, title, subtitleUrl, null)
+    }
+
+    @JavascriptInterface
+    fun playVideo(url: String, title: String?, subtitleUrl: String?, headersJson: String?): Boolean {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return false
+        val request = VideoPlayerRequest(
+            url = cleanUrl,
+            title = title?.trim().orEmpty(),
+            subtitleUrl = subtitleUrl?.trim()?.takeIf { it.isNotEmpty() },
+            headers = VideoPlayerRequest.parseHeadersJson(headersJson)
+        )
+        return ExoPlayerActivity.launch(context, request)
+    }
+
+    // --- Isolated Inline / Underlay Media3 ExoPlayer Delegators ---
+
+    private fun inlinePlayer(): InlineExoPlayerController? = inlinePlayerControllerProvider()
+
+    @JavascriptInterface
+    fun inlinePlayerStart(url: String): Boolean {
+        return inlinePlayer()?.start(url, null) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerStart(url: String, optionsJson: String?): Boolean {
+        return inlinePlayer()?.start(url, optionsJson) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerPlay(): Boolean {
+        return inlinePlayer()?.play() ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerPause(): Boolean {
+        return inlinePlayer()?.pause() ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSeek(ms: Long): Boolean {
+        return inlinePlayer()?.seekTo(ms) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetSpeed(speed: Float): Boolean {
+        return inlinePlayer()?.setSpeed(speed) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetVolume(volume: Float): Boolean {
+        return inlinePlayer()?.setVolume(volume) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetMuted(muted: Boolean): Boolean {
+        return inlinePlayer()?.setMuted(muted) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetResizeMode(mode: String?): Boolean {
+        return inlinePlayer()?.setResizeMode(mode) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetBounds(x: Double, y: Double, width: Double, height: Double): Boolean {
+        return inlinePlayer()?.setBounds(x, y, width, height) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetSubtitle(subtitleUrl: String?): Boolean {
+        return inlinePlayer()?.setSubtitle(subtitleUrl, null) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetSubtitle(subtitleUrl: String?, language: String?): Boolean {
+        return inlinePlayer()?.setSubtitle(subtitleUrl, language) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerGetTracks(): String {
+        return inlinePlayer()?.getTracksJson() ?: """{"audio":[],"subtitles":[]}"""
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSelectTrack(trackType: String, groupIndex: Int, trackIndex: Int): Boolean {
+        return inlinePlayer()?.selectTrack(trackType, groupIndex, trackIndex) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerGetState(): String {
+        return inlinePlayer()?.getStateJson() ?: """{"active":false}"""
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerStop(): Boolean {
+        return inlinePlayer()?.stop() ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerBufferRange(optionsJson: String?) {
+        inlinePlayerBufferRange(optionsJson, null)
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerBufferRange(optionsJson: String?, callbackName: String?) {
+        val ctrl = inlinePlayer()
+        if (ctrl == null) {
+            if (!callbackName.isNullOrBlank()) {
+                val err = JSONObject().apply {
+                    put("ok", false)
+                    put("error", "Inline player controller unavailable")
+                }.toString()
+                dispatchToJs(callbackName, err)
+            }
+            return
+        }
+        ctrl.bufferRange(optionsJson) { resultJson ->
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerCancelBuffer(): Boolean {
+        return inlinePlayer()?.cancelBuffer() ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetAudioPreset(preset: String?): Boolean {
+        return inlinePlayer()?.setAudioPreset(preset) ?: false
+    }
+
+    @JavascriptInterface
+    fun inlinePlayerSetAudioDsp(configJson: String?): Boolean {
+        return inlinePlayer()?.setAudioDsp(configJson) ?: false
+    }
+
+    // --- Native Fullscreen & Screen Orientation Controls ---
+
+    @JavascriptInterface
+    fun isFullscreen(): Boolean {
+        return isFullscreenProvider()
+    }
+
+    @JavascriptInterface
+    fun setFullscreen(enabled: Boolean): Boolean {
+        mainHandler.post { onSetFullscreen(enabled) }
+        return true
+    }
+
+    @JavascriptInterface
+    fun setOrientation(mode: String): Boolean {
+        mainHandler.post { onSetOrientation(mode) }
+        return true
+    }
+
+    // --- Native System Volume & Window Brightness ---
+
+    @JavascriptInterface
+    fun getSystemVolume(): Double {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 1.0
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            cur.toDouble() / max.toDouble()
+        } catch (_: Exception) {
+            1.0
+        }
+    }
+
+    @JavascriptInterface
+    fun setSystemVolume(level: Double): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val clamped = level.coerceIn(0.0, 1.0)
+            val idx = Math.round(clamped * max).toInt().coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getScreenBrightness(): Double {
+        val winBri = screenBrightnessProvider()
+        if (winBri >= 0f) return winBri.toDouble().coerceIn(0.0, 1.0)
+        return try {
+            val sys = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            (sys / 255.0).coerceIn(0.0, 1.0)
+        } catch (_: Exception) {
+            0.5
+        }
+    }
+
+    @JavascriptInterface
+    fun setScreenBrightness(level: Double): Boolean {
+        val target = if (level < 0.0) -1f else level.coerceIn(0.01, 1.0).toFloat()
+        mainHandler.post { onSetScreenBrightness(target) }
+        return true
+    }
+
+    // --- Persistent Offline Video Cache (Media3 SimpleCache) Delegators ---
+
+    @JavascriptInterface
+    fun videoCacheResolveKey(url: String): String {
+        return VideoOfflineCacheManager.resolveCacheKey(null, url)
+    }
+
+    @JavascriptInterface
+    fun videoCacheList(callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = VideoOfflineCacheManager.listCachedVideosJson(context)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun videoCacheInfo(cacheKey: String, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = VideoOfflineCacheManager.getCacheInfoJson(context, cacheKey)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun videoCacheDelete(cacheKey: String, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = VideoOfflineCacheManager.deleteCache(context, cacheKey)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun videoCacheClearAll(callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = VideoOfflineCacheManager.clearAllCache(context)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    // --- Isolated Native Android DownloadManager Plugin Delegators ---
+
+    @JavascriptInterface
+    fun downloadFile(url: String): String {
+        return NativeDownloadHelper.enqueueDownload(context, url, null, null)
+    }
+
+    @JavascriptInterface
+    fun downloadFile(url: String, fileName: String?): String {
+        return NativeDownloadHelper.enqueueDownload(context, url, fileName, null)
+    }
+
+    @JavascriptInterface
+    fun downloadFile(url: String, fileName: String?, headersJson: String?): String {
+        return NativeDownloadHelper.enqueueDownload(context, url, fileName, headersJson)
+    }
+
+    @JavascriptInterface
+    fun getDownloadStatus(downloadId: Long): String {
+        return NativeDownloadHelper.getDownloadStatusJson(context, downloadId)
+    }
+
+    @JavascriptInterface
+    fun cancelDownload(downloadId: Long): Boolean {
+        return NativeDownloadHelper.cancelDownload(context, downloadId)
+    }
+
+    // --- Isolated Embedded TorrServer (libtorrserver.so) Plugin Delegators ---
+
+    @JavascriptInterface
+    fun isTorrServerAvailable(): Boolean {
+        return TorrServerManager.isBinaryAvailable(context)
+    }
+
+    @JavascriptInterface
+    fun torrServerGetBaseUrl(): String {
+        return TorrServerManager.getBaseUrl()
+    }
+
+    @JavascriptInterface
+    fun torrServerGetStreamUrl(magnetOrHash: String, fileIndex: Int, fileName: String?): String {
+        val ownerId = resolveStorageIdentity().storageId
+        return TorrServerManager.buildStreamUrl(
+            magnetOrHash = magnetOrHash,
+            fileIndex = fileIndex,
+            fileName = fileName,
+            context = context,
+            ownerStorageId = ownerId
+        )
+    }
+
+    @JavascriptInterface
+    fun torrServerStart(optionsJson: String?, callbackName: String?) {
+        val clientKey = "webapp_${System.identityHashCode(context)}"
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = TorrServerManager.start(context, optionsJson, clientKey = clientKey)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun torrServerConfigure(settingsJson: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = TorrServerManager.configure(context, settingsJson)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun torrServerStatus(callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = TorrServerManager.getStatusJson(context)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun torrServerClearCache(hashOrNull: String?, callbackName: String?) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val resultJson = TorrServerManager.clearCache(context, hashOrNull)
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, resultJson)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun torrServerStop(): Boolean {
+        return TorrServerManager.stop()
+    }
+
+    // --- Built-in YouTube IFrame Embed Helper (avoids Error 153 on file:// MiniApps) ---
+
+    @JavascriptInterface
+    fun getYouTubeEmbedUrl(videoIdOrUrl: String): String {
+        return getYouTubeEmbedUrl(videoIdOrUrl, null)
+    }
+
+    @JavascriptInterface
+    fun getYouTubeEmbedUrl(videoIdOrUrl: String, optionsJson: String?): String {
+        val vid = extractYouTubeVideoId(videoIdOrUrl) ?: return ""
+        val opts = try {
+            val clean = optionsJson?.trim().orEmpty()
+            if (clean.isNotEmpty()) JSONObject(clean) else null
+        } catch (_: Exception) {
+            null
+        }
+        val sb = StringBuilder("https://appassets.androidplatform.net/__embed__/youtube?v=").append(vid)
+        if (opts != null) {
+            if (opts.optBoolean("autoplay", false)) sb.append("&autoplay=1")
+            if (opts.optBoolean("mute", false)) sb.append("&mute=1")
+            if (opts.has("controls") && !opts.optBoolean("controls", true)) sb.append("&controls=0")
+            if (opts.optBoolean("rel", false)) sb.append("&rel=1")
+            if (opts.has("nocookie") && !opts.optBoolean("nocookie", true)) sb.append("&nocookie=0")
+            val start = opts.optInt("start", 0)
+            if (start > 0) sb.append("&start=").append(start)
+        }
+        return sb.toString()
+    }
+
+    private fun extractYouTubeVideoId(raw: String): String? {
+        val trimmed = raw.trim()
+        val idRegex = Regex("^[A-Za-z0-9_-]{11}$")
+        if (idRegex.matches(trimmed)) return trimmed
+        val patterns = listOf(
+            Regex("[?&]v=([A-Za-z0-9_-]{11})"),
+            Regex("youtu\\.be/([A-Za-z0-9_-]{11})"),
+            Regex("youtube(?:-nocookie)?\\.com/(?:embed|shorts|live)/([A-Za-z0-9_-]{11})")
+        )
+        for (p in patterns) {
+            val match = p.find(trimmed)
+            if (match != null) return match.groupValues.getOrNull(1)
+        }
+        return null
+    }
+
+    fun dispatchToJs(callbackName: String?, resultJson: String) {
+        val wv = webViewProvider() ?: return
+        val escapedJson = JSONObject.quote(resultJson)
+        val escapedCb = JSONObject.quote(callbackName.orEmpty())
+
+        val script = """
+            (function() {
+                var rawResult = $escapedJson;
+                var cbName = $escapedCb;
+                var parsed = null;
+                try { parsed = JSON.parse(rawResult); } catch(e) { parsed = rawResult; }
+                if (cbName) {
+                    var target = window[cbName];
+                    if (typeof target === 'function') {
+                        target(parsed);
+                    } else if (typeof target === 'object' && target !== null && typeof target.resolve === 'function') {
+                        target.resolve(parsed);
+                    }
+                }
+                window.dispatchEvent(new CustomEvent('miniapp_output', {
+                    detail: { callback: cbName, result: parsed }
+                }));
+            })();
+        """.trimIndent()
+
+        mainHandler.post {
+            try {
+                wv.evaluateJavascript(script, null)
+            } catch (e: Exception) {
+                Log.w(TAG, "Skipped evaluateJavascript on detached WebView", e)
+            }
+        }
+    }
+}

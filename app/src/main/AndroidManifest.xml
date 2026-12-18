@@ -1,0 +1,274 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Network & Connectivity permissions for unrestricted WebView & API calls -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
+    <!-- Storage & Media permissions for scanning and accessing device files -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"
+        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+
+    <!-- Common Hardware & System permissions for Mini-Apps (Camera, Audio, Location, Notifications, Vibration, Bluetooth) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+
+    <!-- Home screen shortcut pinning support -->
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
+
+    <!-- Silent Termux Command Execution -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
+    <!-- Shizuku Elevated Shell API Permission -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <!-- Optional hardware features so app works on all devices -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.Camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+
+    <!-- Package Visibility Queries for Termux & Shizuku -->
+    <queries>
+        <package android:name="com.termux" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyApplication"
+        android:usesCleartextTraffic="true"
+        android:hardwareAccelerated="true"
+        android:requestLegacyExternalStorage="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MyApplication"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Android Share Sheet Receiver & App Router (ACTION_SEND text/plain) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".WebAppActivity"
+            android:exported="true"
+            android:documentLaunchMode="intoExisting"
+            android:persistableMode="persistNever"
+            android:label="@string/app_runner"
+            android:theme="@style/Theme.MyApplication"
+            android:hardwareAccelerated="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize|stateUnchanged">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="file" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity>
+
+        <!-- Standalone Fullscreen Media3 ExoPlayer Activity (Isolated Native Video Plugin) -->
+        <activity
+            android:name=".player.ExoPlayerActivity"
+            android:exported="false"
+            android:label="@string/video_player_title"
+            android:theme="@style/Theme.MyApplication"
+            android:hardwareAccelerated="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode" />
+
+        <!-- Receiver for Termux Command Execution Results -->
+        <receiver
+            android:name=".bridge.TermuxResultReceiver"
+            android:exported="true"
+            android:permission="com.termux.permission.RUN_COMMAND">
+            <intent-filter>
+                <action android:name="com.aistudio.miniapprunner.TERMUX_RESULT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Receiver for Notification Dynamic Actions & Inline Quick Reply -->
+        <receiver
+            android:name=".util.NotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.omer.miniapprunner.NOTIFICATION_ACTION_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Receiver for Scheduled & Recurring Notifications (AlarmManager) -->
+        <receiver
+            android:name=".util.ScheduledNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.omer.miniapprunner.FIRE_SCHEDULED_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Receiver to Restore Persisted Scheduled Notifications After Reboot / Update / Time Change -->
+        <receiver
+            android:name=".util.BootRestoreReceiver"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Silent Headless JS Action Runner Receiver -->
+        <receiver
+            android:name=".bridge.HeadlessActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.omer.miniapprunner.RUN_HEADLESS_ACTION" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Native MediaSessionCompat + MediaStyle Foreground Service (Lockscreen & Magic Capsule) -->
+        <service
+            android:name=".media.MiniAppMediaService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </service>
+
+        <!-- Opt-In Keep Alive Foreground Service for Backgrounded MiniApps -->
+        <service
+            android:name=".keepalive.MiniAppKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled background keep-alive for active MiniApp WebViews" />
+        </service>
+
+        <!-- Hardware / Bluetooth Media Button Receiver -->
+        <receiver
+            android:name=".storage.AutoBackupReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="androidx.media.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Script-Driven Full-Bleed Canvas Home Screen Widget (4x2 / Resizable) -->
+        <receiver
+            android:name=".widget.MiniAppWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_full">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.omer.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.aistudio.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.example.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.omer.miniapprunner.WIDGET_BUTTON_ACTION" />
+                <action android:name="com.omer.miniapprunner.WIDGET_HOTSPOT_ACTION" />
+                <action android:name="com.omer.miniapprunner.WIDGET_PINNED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/miniapp_widget_info" />
+        </receiver>
+
+        <!-- Script-Driven Compact Full-Bleed Canvas Home Screen Widget (1x1 / 2x2) -->
+        <receiver
+            android:name=".widget.MiniAppCompactWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_compact">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.omer.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.aistudio.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.example.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.omer.miniapprunner.WIDGET_HOTSPOT_ACTION" />
+                <action android:name="com.omer.miniapprunner.WIDGET_PINNED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/miniapp_widget_compact_info" />
+        </receiver>
+
+        <!-- FileProvider for native openFile / shareFile content:// URIs -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_provider_paths" />
+        </provider>
+
+        <!-- Shizuku Binder Provider: Required so Shizuku Manager can send binder to this app -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+
+</manifest>

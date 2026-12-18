@@ -1,0 +1,3657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Quick Notes</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface-top: #14171d;
+      --surface-bot: #07090c;
+      --well: #05070a;
+      --border: rgba(255, 255, 255, 0.16);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --sheen: rgba(255, 255, 255, 0.22);
+      --text: #f5f7fa;
+      --text-sec: #bec6d4;
+      --text-muted: #7b8494;
+      --accent: #e2b86b;
+      --accent-dim: rgba(226, 184, 107, 0.14);
+      --accent-top: #4b3c23;
+      --accent-bot: #241c0f;
+      --danger: #f07178;
+      --danger-dim: rgba(240, 113, 120, 0.14);
+      --ok: #6fcf97;
+      --radius-card: 22px;
+      --radius-well: 16px;
+      --radius-pill: 999px;
+      --spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    .app-shell {
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 16px 14px 128px;
+      overflow-x: clip;
+    }
+
+    .view-hidden {
+      display: none !important;
+    }
+
+    /* Browse View Header */
+    .top-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .app-title {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--text);
+    }
+
+    .count-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-sec);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .btn-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      border-top-color: var(--sheen);
+      background: linear-gradient(180deg, #161920 0%, #0a0c10 100%);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 140ms var(--spring);
+      user-select: none;
+    }
+
+    .btn-pill:active,
+    .fab:active,
+    .note-card:active,
+    .folder-pill:active,
+    .mini-btn:active,
+    .back-btn:active,
+    .bulk-chip:active {
+      transform: scale(0.95);
+    }
+
+    .btn-pill.accent {
+      background: linear-gradient(180deg, var(--accent-top) 0%, var(--accent-bot) 100%);
+      border-color: rgba(226, 184, 107, 0.36);
+      border-top-color: rgba(255, 224, 166, 0.38);
+      color: #f9e6c1;
+    }
+
+    .btn-pill.danger {
+      background: var(--danger-dim);
+      border-color: rgba(240, 113, 120, 0.42);
+      color: var(--danger);
+    }
+
+    /* Deep-Well Search */
+    .search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-well);
+      padding: 0 12px;
+      height: 44px;
+      margin-bottom: 12px;
+    }
+
+    .search-wrap:focus-within {
+      border-color: rgba(226, 184, 107, 0.5);
+    }
+
+    .search-icon {
+      width: 17px;
+      height: 17px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+      margin-right: 9px;
+    }
+
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-size: 15px;
+      font-family: inherit;
+    }
+
+    .search-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .search-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .filter-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-dim);
+      padding: 3px 8px;
+      border-radius: var(--radius-pill);
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    .icon-clear {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-sec);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    /* Folder Pills */
+    .folder-strip {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 7px;
+      margin-bottom: 14px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 2px;
+    }
+
+    .folder-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .folder-pill {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      gap: 6px;
+      height: 33px;
+      padding: 0 13px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      background: #0a0c10;
+      color: var(--text-sec);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 140ms var(--spring);
+      user-select: none;
+    }
+
+    .folder-pill.active {
+      background: linear-gradient(180deg, #1b1e26 0%, #0d0f14 100%);
+      border-color: var(--border-strong);
+      border-top-color: var(--sheen);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .folder-pill.active::after {
+      content: "";
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 2px;
+      height: 2.5px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .folder-count {
+      font-size: 11px;
+      color: var(--text-muted);
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    .folder-pill.active .folder-count {
+      color: var(--accent);
+    }
+
+    .folder-pill.add-folder {
+      border-style: dashed;
+      border-color: rgba(255, 255, 255, 0.2);
+      color: var(--text-muted);
+    }
+
+    .section-divider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 4px 0 12px;
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .fading-line {
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent);
+    }
+
+    .notes-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .note-card {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 13px 10px;
+      border-radius: var(--radius-card);
+      border: 1px solid var(--border);
+      border-top-color: var(--sheen);
+      background: linear-gradient(180deg, var(--surface-top) 0%, var(--surface-bot) 100%);
+      cursor: pointer;
+      transition: transform 140ms var(--spring);
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .note-card.pinned {
+      background: radial-gradient(rgba(226, 184, 107, 0.08) 1px, transparent 1px),
+                  linear-gradient(180deg, #17181d 0%, #090a0d 100%);
+      background-size: 16px 16px, 100% 100%;
+    }
+
+    .note-card.pinned::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 12px;
+      bottom: 12px;
+      width: 3.5px;
+      border-radius: 0 3px 3px 0;
+      background: var(--accent);
+    }
+
+    .note-card.selected {
+      background: linear-gradient(180deg, #211d15 0%, #0d0b08 100%);
+      border-color: rgba(226, 184, 107, 0.45);
+    }
+
+    .select-box {
+      width: 22px;
+      height: 22px;
+      margin-top: 2px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.28);
+      background: rgba(255, 255, 255, 0.04);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: #1b1407;
+    }
+
+    .note-card.selected .select-box {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .note-card-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .note-top-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .note-title {
+      flex: 1;
+      min-width: 0;
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      line-height: 1.32;
+      color: var(--text);
+      overflow-wrap: break-word;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+
+    .pin-indicator {
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .note-card.pinned .pin-indicator {
+      color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    .note-preview {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.42;
+      color: var(--text-sec);
+      overflow-wrap: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      white-space: pre-wrap;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+
+    .note-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .note-meta-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .tag-chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--text-sec);
+    }
+
+    .time-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    .note-quick-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .mini-btn {
+      height: 29px;
+      padding: 0 11px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: transform 140ms var(--spring);
+      text-decoration: none;
+    }
+
+    .mini-btn.copied {
+      color: var(--ok);
+      border-color: rgba(111, 207, 151, 0.4);
+      background: rgba(111, 207, 151, 0.12);
+    }
+
+    .mini-btn.del-icon-btn {
+      padding: 0 9px;
+      color: var(--danger);
+      border-color: rgba(240, 113, 120, 0.25);
+      background: rgba(240, 113, 120, 0.08);
+    }
+
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      border-radius: var(--radius-card);
+      border: 1px dashed rgba(255, 255, 255, 0.14);
+      background: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px), #05070a;
+      background-size: 18px 18px;
+    }
+
+    .empty-title {
+      margin: 0 0 6px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .empty-sub {
+      margin: 0 0 16px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+
+    .empty-actions {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .fab {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      width: 56px;
+      height: 56px;
+      border-radius: 19px;
+      border: 1px solid rgba(226, 184, 107, 0.45);
+      border-top-color: rgba(255, 229, 178, 0.55);
+      background: linear-gradient(180deg, #5c4928 0%, #2a2010 100%);
+      color: #fff2d6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 20;
+      transition: transform 140ms var(--spring);
+    }
+
+    /* Multi-Select Floating Action Bar */
+    .bulk-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      width: 100%;
+      max-width: 520px;
+      background: linear-gradient(180deg, #161922 0%, #080a0e 100%);
+      border-top: 1px solid var(--border-strong);
+      padding: 10px 14px 12px;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .bulk-folder-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .bulk-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
+    .bulk-chip {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 140ms var(--spring);
+    }
+
+    .bulk-chip:disabled {
+      opacity: 0.4;
+      pointer-events: none;
+    }
+
+    .bulk-actions-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Full-Page Note View / Editor */
+    .note-page {
+      min-height: 100vh;
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 10px 18px 86px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      overflow-x: clip;
+    }
+
+    .page-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 38px;
+      margin-bottom: 6px;
+    }
+
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 34px;
+      padding: 0 6px 0 2px;
+      border-radius: var(--radius-pill);
+      border: none;
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 140ms var(--spring), color 140ms ease;
+      flex-shrink: 0;
+    }
+
+    .back-btn:active {
+      transform: scale(0.94);
+      color: var(--text);
+    }
+
+    .nav-right-quiet {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .folder-trigger-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .save-dot-quiet {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      flex-shrink: 0;
+    }
+
+    .note-submeta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      direction: ltr;
+      unicode-bidi: isolate;
+      justify-content: flex-start;
+    }
+
+    .page-folder-row {
+      display: none;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .page-folder-row.open {
+      display: flex;
+    }
+
+    .sheet-folder-chip {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .sheet-folder-chip.selected {
+      background: var(--accent-dim);
+      border-color: rgba(226, 184, 107, 0.45);
+      color: var(--accent);
+    }
+
+    .full-title-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 21px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+      padding: 2px 0 4px;
+      margin-bottom: 2px;
+    }
+
+    .full-title-input::placeholder {
+      color: rgba(255, 255, 255, 0.2);
+      font-weight: 600;
+    }
+
+    .full-divider {
+      height: 1px;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.09), transparent);
+      margin-bottom: 12px;
+    }
+
+    .full-body-input {
+      width: 100%;
+      flex: 1;
+      min-height: 55vh;
+      background: transparent;
+      border: none;
+      outline: none;
+      resize: none;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 1.65;
+      padding: 0 0 24px;
+      unicode-bidi: plaintext;
+      text-align: start;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .full-body-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .page-bottom-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 5px 7px;
+      border-radius: 999px;
+      background: rgba(18, 20, 25, 0.88);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+      max-width: calc(100vw - 20px);
+    }
+
+    .page-bottom-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-wrap: nowrap;
+    }
+
+    .editor-dock-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      flex-shrink: 0;
+      transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+
+    .editor-dock-icon:active {
+      transform: scale(0.9);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .editor-dock-icon.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+    }
+
+    .editor-dock-icon:disabled {
+      opacity: 0.25;
+      pointer-events: none;
+    }
+
+    /* Minimal Floating Home Bottom Dock */
+    .home-bottom-dock {
+      position: fixed;
+      left: 50%;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: rgba(20, 21, 26, 0.86);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      max-width: calc(100vw - 24px);
+    }
+
+    .dock-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 120ms var(--spring), background 140ms ease;
+    }
+
+    .dock-btn:active {
+      transform: scale(0.94);
+    }
+
+    .dock-btn.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-color: rgba(226, 184, 107, 0.35);
+    }
+
+    .dock-btn.accent {
+      background: var(--accent);
+      color: #1a1306;
+    }
+
+    .dock-btn.icon-only {
+      width: 38px;
+      padding: 0;
+    }
+
+    .search-wrap.collapsed {
+      display: none;
+    }
+
+    .editor-scroll-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .find-highlight-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      color: transparent;
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 1.65;
+      padding: 0 0 24px;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      unicode-bidi: plaintext;
+      text-align: start;
+      overflow: hidden;
+    }
+
+    .find-highlight-layer .find-mark {
+      background: rgba(226, 184, 107, 0.24);
+      color: transparent;
+      border-radius: 4px;
+    }
+
+    .find-highlight-layer .find-mark.current {
+      background: rgba(226, 184, 107, 0.58);
+      box-shadow: 0 0 0 2px rgba(226, 184, 107, 0.45);
+    }
+
+    .find-highlight-layer .link-mark {
+      background: rgba(110, 168, 254, 0.08);
+      border-bottom: 1.5px solid rgba(110, 168, 254, 0.48);
+      border-radius: 3px;
+      color: transparent;
+      text-decoration: none;
+    }
+
+    .note-page.read-only-mode .find-highlight-layer {
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .note-page.read-only-mode .find-highlight-layer .link-mark {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+
+    .tap-link-pill {
+      position: fixed;
+      left: 50%;
+      bottom: 58px;
+      transform: translateX(-50%);
+      z-index: 26;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: rgba(20, 26, 38, 0.94);
+      border: 1px solid rgba(110, 168, 254, 0.35);
+      color: #9ec5fe;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+      cursor: pointer;
+      max-width: calc(100vw - 32px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tap-link-pill.show {
+      display: inline-flex;
+    }
+
+    .full-body-input {
+      position: relative;
+      z-index: 1;
+    }
+
+    .fast-scrubber-track {
+      position: fixed;
+      left: 3px;
+      top: 64px;
+      bottom: 74px;
+      width: 28px;
+      z-index: 35;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms ease;
+      touch-action: none;
+      display: flex;
+      justify-content: flex-start;
+    }
+
+    .fast-scrubber-track.ready {
+      pointer-events: auto;
+    }
+
+    .fast-scrubber-track.visible {
+      opacity: 0.34;
+      pointer-events: auto;
+    }
+
+    .fast-scrubber-track.dragging {
+      opacity: 0.94;
+      pointer-events: auto;
+    }
+
+    .fast-scrubber-rail {
+      position: relative;
+      width: 5px;
+      height: 100%;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      transition: width 150ms ease, background 150ms ease;
+    }
+
+    .fast-scrubber-track.dragging .fast-scrubber-rail {
+      width: 8px;
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    .fast-scrubber-thumb {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 44px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    .search-input,
+    .full-title-input {
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+
+    /* Note Color Accents */
+    .note-card[data-color="gold"] { border-left: 3.5px solid #e2b86b; }
+    .note-card[data-color="blue"] { border-left: 3.5px solid #60a5fa; }
+    .note-card[data-color="green"] { border-left: 3.5px solid #4ade80; }
+    .note-card[data-color="rose"] { border-left: 3.5px solid #fb7185; }
+    .note-card[data-color="purple"] { border-left: 3.5px solid #c084fc; }
+
+    .color-dots-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+    }
+
+    .color-dot-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      cursor: pointer;
+      padding: 0;
+      transition: transform 120ms ease, border-color 120ms ease;
+    }
+
+    .color-dot-btn.active {
+      border-color: #fff;
+      transform: scale(1.18);
+    }
+
+    /* Find & Replace Bar */
+    .find-bar {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .find-bar.open {
+      display: flex;
+    }
+
+    .find-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .find-input {
+      flex: 1;
+      min-width: 0;
+      height: 30px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(0, 0, 0, 0.35);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .word-count-pill {
+      font-size: 11px;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.05);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .mini-btn.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-color: rgba(226, 184, 107, 0.35);
+    }
+
+    /* Read-Only Mode: hide editing chrome and top header/title */
+    .note-page.read-only-mode {
+      padding-top: 16px;
+    }
+    .note-page.read-only-mode .page-nav,
+    .note-page.read-only-mode #editorTitle,
+    .note-page.read-only-mode .note-submeta,
+    .note-page.read-only-mode .full-divider,
+    .note-page.read-only-mode #folderToggleBtn,
+    .note-page.read-only-mode #editorFolderRow,
+    .note-page.read-only-mode #editorUndoBtn,
+    .note-page.read-only-mode #editorRedoBtn,
+    .note-page.read-only-mode #editorChecklistBtn,
+    .note-page.read-only-mode #editorMoreBtn,
+    .note-page.read-only-mode #editorDoneBtn {
+      display: none !important;
+    }
+
+    .mini-btn:disabled {
+      opacity: 0.32;
+      pointer-events: none;
+    }
+
+    .note-page.read-only-mode .full-title-input,
+    .note-page.read-only-mode .full-body-input {
+      cursor: default;
+    }
+
+    /* Folder Modal */
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.18);
+      backdrop-filter: blur(1.5px);
+      -webkit-backdrop-filter: blur(1.5px);
+      z-index: 40;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+    }
+
+    .sheet-backdrop.open {
+      display: flex;
+    }
+
+    .mini-modal {
+      width: 100%;
+      max-width: 420px;
+      border-radius: 24px;
+      border: 1px solid var(--border-strong);
+      border-top-color: var(--sheen);
+      background: linear-gradient(180deg, #151821 0%, #07090c 100%);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.78);
+      padding: 16px;
+    }
+
+    .mini-modal h3 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .modal-input-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .modal-input {
+      flex: 1;
+      min-width: 0;
+      height: 42px;
+      padding: 0 13px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      color: var(--text);
+      font-size: 15px;
+      outline: none;
+    }
+
+    .folder-manage-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .folder-manage-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13px;
+      color: var(--text-sec);
+    }
+
+    .folder-del-x {
+      background: none;
+      border: none;
+      color: var(--danger);
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0 2px;
+    }
+
+    /* Snackbar */
+    .snackbar {
+      position: fixed;
+      left: 50%;
+      top: 10px;
+      transform: translateX(-50%) translateY(-12px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      max-width: calc(100vw - 28px);
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-strong);
+      border-top-color: var(--sheen);
+      background: rgba(18, 21, 28, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      transition: transform 140ms var(--spring), opacity 140ms ease;
+    }
+
+    .snackbar.show {
+      opacity: 1;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .snackbar.show.has-action {
+      pointer-events: auto;
+    }
+
+    .snackbar-action {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 2px 4px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Main Browse View -->
+  <main class="app-shell" id="listView">
+    <header class="top-header" id="normalHeader">
+      <div class="title-group">
+        <h1 class="app-title">Notes</h1>
+        <span class="count-status">
+          <span class="status-dot"></span>
+          <span id="totalNotesLabel">0 notes</span>
+        </span>
+      </div>
+      <div class="header-actions">
+        <button class="btn-pill" id="homeMoreBtn" type="button" title="Backup & Settings" aria-label="Backup and Settings" style="padding:6px 11px;">⋯</button>
+      </div>
+    </header>
+
+    <header class="top-header view-hidden" id="selectHeader">
+      <div class="title-group">
+        <h1 class="app-title" id="selectedCountTitle" style="font-size:22px;">0 selected</h1>
+      </div>
+      <div class="header-actions">
+        <button class="btn-pill" id="selectAllBtn" type="button">Select All</button>
+        <button class="btn-pill accent" id="doneSelectBtn" type="button">Done</button>
+      </div>
+    </header>
+
+    <div class="search-wrap collapsed" id="searchWrap">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="8"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+      <input id="searchInput" class="search-input" type="search" dir="auto" placeholder="Find notes, links, ideas..." autocomplete="off" />
+      <div class="search-meta">
+        <span class="filter-badge" id="filterCountBadge" style="display:none;">0 of 0</span>
+        <button class="icon-clear" id="clearSearchBtn" type="button" style="display:none;" aria-label="Clear search">&times;</button>
+      </div>
+    </div>
+
+    <div class="folder-strip" id="folderStrip"></div>
+
+    <div id="notesContainer"></div>
+
+    <div class="home-bottom-dock" id="homeBottomDock">
+      <button class="dock-btn" id="bottomSearchBtn" type="button" aria-label="Search notes">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        Search
+      </button>
+      <button class="dock-btn" id="selectModeBtn" type="button">Select</button>
+      <button class="dock-btn" id="quickPasteBtn" type="button" title="Paste clipboard into a new note">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        Paste
+      </button>
+      <button class="dock-btn accent icon-only" id="newNoteFab" type="button" aria-label="New note">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Multi-Select Action Bar -->
+    <div class="bulk-bar view-hidden" id="bulkBar">
+      <div class="bulk-folder-row" id="bulkFolderRow"></div>
+      <div class="bulk-actions-row">
+        <button class="btn-pill" id="bulkPinBtn" type="button">Pin</button>
+        <button class="btn-pill danger" id="bulkDeleteBtn" type="button">Delete</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Full-Page Note View / Editor -->
+  <section class="note-page view-hidden" id="notePageView" aria-label="Full Page Note">
+    <nav class="page-nav">
+      <button class="back-btn" id="pageBackBtn" type="button">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+        Notes
+      </button>
+      <div class="nav-right-quiet">
+        <button class="folder-trigger-pill" id="folderToggleBtn" type="button">
+          <span id="folderToggleLabel">Quick</span>
+          <span style="opacity:0.6;font-size:10px;">▾</span>
+        </button>
+        <span class="save-dot-quiet" id="saveDotQuiet" title="Saved"></span>
+        <span id="saveStatusText" style="display:none;">Saved</span>
+      </div>
+    </nav>
+
+    <div class="page-folder-row" id="editorFolderRow"></div>
+
+    <input id="editorTitle" class="full-title-input" type="text" dir="auto" placeholder="Title" />
+    <div class="note-submeta">
+      <span id="wordCountPill">0w · 0c</span>
+      <span>·</span>
+      <span id="pageTimeLabel"></span>
+    </div>
+    <div class="full-divider"></div>
+    <div class="find-bar" id="findReplaceBar">
+      <div class="find-row">
+        <input id="findInput" class="find-input" type="text" dir="auto" placeholder="Find in note..." />
+        <span class="word-count-pill" id="findCountLabel">0 / 0</span>
+        <button class="mini-btn" id="findNextBtn" type="button">Next</button>
+        <button class="mini-btn" id="closeFindBtn" type="button" aria-label="Close find">&times;</button>
+      </div>
+      <div class="find-row">
+        <input id="replaceInput" class="find-input" type="text" dir="auto" placeholder="Replace with..." />
+        <button class="mini-btn" id="replaceAllBtn" type="button">Replace All</button>
+      </div>
+    </div>
+    <div class="editor-scroll-wrap">
+      <div class="find-highlight-layer" id="findHighlightLayer" dir="auto" aria-hidden="true"></div>
+      <textarea id="editorBody" class="full-body-input" dir="auto" placeholder="Start writing..."></textarea>
+    </div>
+
+    <a class="tap-link-pill" id="tapLinkPill" href="#" target="_blank" rel="noopener" style="text-decoration:none;"></a>
+
+    <div class="fast-scrubber-track" id="fastScrubberTrack" aria-hidden="true">
+      <div class="fast-scrubber-rail" id="fastScrubberRail">
+        <div class="fast-scrubber-thumb" id="fastScrubberThumb"></div>
+      </div>
+    </div>
+
+    <div class="page-bottom-bar">
+      <div class="page-bottom-actions">
+        <button class="editor-dock-icon" id="editorBottomBackBtn" type="button" title="Back to Notes" aria-label="Back to Notes" style="color:var(--text);background:rgba(255,255,255,0.07);margin-right:2px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+        <button class="editor-dock-icon" id="editorUndoBtn" type="button" title="Undo" aria-label="Undo">↶</button>
+        <button class="editor-dock-icon" id="editorRedoBtn" type="button" title="Redo" aria-label="Redo">↷</button>
+        <button class="editor-dock-icon" id="editorChecklistBtn" type="button" title="Checklist" aria-label="Toggle Checklist">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 11 12 14 22 4"></polyline>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+        </button>
+        <button class="editor-dock-icon" id="editorFindBtn" type="button" title="Find & Replace" aria-label="Find">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </button>
+        <button class="editor-dock-icon" id="editorCopyBtn" type="button" title="Copy note" aria-label="Copy">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+        </button>
+        <a class="editor-dock-icon" id="editorLinkBtn" href="#" target="_blank" rel="noopener" style="display:none;" title="Open Link" aria-label="Open Link">↗</a>
+        <button class="editor-dock-icon" id="editorReadOnlyBtn" type="button" title="Read-Only Mode" aria-label="Read Mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+        <button class="editor-dock-icon" id="editorMoreBtn" type="button" title="More options" aria-label="More options">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="5" cy="12" r="1.8"></circle>
+            <circle cx="12" cy="12" r="1.8"></circle>
+            <circle cx="19" cy="12" r="1.8"></circle>
+          </svg>
+        </button>
+      </div>
+      <button class="btn-pill accent" id="editorDoneBtn" type="button" style="height:32px;padding:0 13px;font-size:12.5px;margin-left:4px;">Done</button>
+    </div>
+  </section>
+
+  <!-- Folder Manager Modal -->
+  <div class="sheet-backdrop" id="folderBackdrop">
+    <section class="mini-modal" role="dialog" aria-modal="true" aria-label="Folders">
+      <h3>Folders</h3>
+      <div class="modal-input-row">
+        <input id="newFolderInput" class="modal-input" type="text" maxlength="22" placeholder="New folder name..." />
+        <button class="btn-pill accent" id="createFolderBtn" type="button">Add</button>
+      </div>
+      <div class="folder-manage-list" id="folderManageList"></div>
+      <div style="display:flex; justify-content:flex-end;">
+        <button class="btn-pill" id="closeFolderModalBtn" type="button">Close</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Snackbar -->
+  <!-- Note More Options Modal -->
+  <div class="sheet-backdrop" id="noteMoreBackdrop">
+    <section class="mini-modal" role="dialog" aria-modal="true" aria-label="Note Options">
+      <div class="modal-head">
+        <h3 class="modal-title">Note Options</h3>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Color</div>
+          <div class="color-dots-row" id="noteColorDots">
+            <button class="color-dot-btn" data-color="" style="background:#2a2d36;" title="Default" type="button"></button>
+            <button class="color-dot-btn" data-color="gold" style="background:#e2b86b;" title="Gold" type="button"></button>
+            <button class="color-dot-btn" data-color="blue" style="background:#60a5fa;" title="Blue" type="button"></button>
+            <button class="color-dot-btn" data-color="green" style="background:#4ade80;" title="Green" type="button"></button>
+            <button class="color-dot-btn" data-color="rose" style="background:#fb7185;" title="Rose" type="button"></button>
+            <button class="color-dot-btn" data-color="purple" style="background:#c084fc;" title="Purple" type="button"></button>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Reminder</div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input id="noteReminderInput" class="modal-input" type="datetime-local" style="flex:1;" />
+            <button class="btn-pill" id="clearReminderBtn" type="button">Clear</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;">
+          <button class="btn-pill" id="editorPinBtn" type="button">Pin</button>
+          <button class="btn-pill" id="editorPasteBtn" type="button">Paste</button>
+          <button class="btn-pill" id="noteArchiveBtn" type="button">Archive</button>
+          <button class="btn-pill" id="noteLockBtn" type="button">Lock</button>
+          <button class="btn-pill accent" id="noteExportMdBtn" type="button">Export .md</button>
+          <button class="btn-pill danger" id="editorDeleteBtn" type="button">Delete</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Home Backup & Settings Modal -->
+  <div class="sheet-backdrop" id="backupBackdrop">
+    <section class="mini-modal" role="dialog" aria-modal="true" aria-label="Backup and Settings">
+      <div class="modal-head">
+        <h3 class="modal-title">Backup &amp; Security</h3>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <button class="btn-pill accent" id="exportJsonBtn" type="button">Export All Notes (JSON)</button>
+        <label class="btn-pill" style="text-align:center;cursor:pointer;">
+          Import Backup (JSON)
+          <input id="importJsonInput" type="file" accept=".json,application/json" style="display:none;" />
+        </label>
+        <button class="btn-pill" id="setPinBtn" type="button">Set / Change Lock PIN</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- PIN Modal -->
+  <div class="sheet-backdrop" id="pinBackdrop">
+    <section class="mini-modal" role="dialog" aria-modal="true" aria-label="PIN Lock">
+      <div class="modal-head">
+        <h3 class="modal-title" id="pinModalTitle">Enter PIN</h3>
+        <button class="btn-pill" id="closePinModalBtn" type="button">Cancel</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <p id="pinModalHint" style="margin:0;font-size:13px;color:var(--text-sec);"></p>
+        <input id="pinModalInput" class="modal-input" type="password" inputmode="numeric" maxlength="12" placeholder="PIN (e.g. 1234)" autocomplete="off" />
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button class="btn-pill danger" id="removePinBtn" type="button" style="display:none;">Remove PIN</button>
+          <button class="btn-pill accent" id="confirmPinBtn" type="button">Confirm</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Export Output Modal -->
+  <div class="sheet-backdrop" id="exportBackdrop">
+    <section class="mini-modal" role="dialog" aria-modal="true" aria-label="Export">
+      <div class="modal-head">
+        <h3 class="modal-title" id="exportModalTitle">Export</h3>
+        <button class="btn-pill" id="closeExportBtn" type="button">Close</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <textarea id="exportPreviewText" class="modal-input" readonly style="height:180px;font-family:monospace;font-size:12px;resize:none;line-height:1.45;"></textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+          <button class="btn-pill" id="exportCopyBtn" type="button">Copy</button>
+          <button class="btn-pill" id="exportShareBtn" type="button">Share</button>
+          <button class="btn-pill accent" id="exportDownloadBtn" type="button">Download File</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="snackbar" id="snackbar">
+    <span id="snackbarMsg"></span>
+    <button class="snackbar-action" id="snackbarActionBtn" type="button" style="display:none;"></button>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_NOTES = "notes_items";
+      const STORAGE_FOLDERS = "notes_folders";
+      const STORAGE_FILTER = "notes_active_filter";
+      const DEFAULT_FOLDERS = ["Quick", "Links", "Ideas"];
+      const bridge = window.Android || window.MiniApp || null;
+
+      let notes = loadJSON(STORAGE_NOTES, []);
+      let folders = loadJSON(STORAGE_FOLDERS, DEFAULT_FOLDERS);
+      if (!Array.isArray(folders) || folders.length === 0) folders = [...DEFAULT_FOLDERS];
+      let activeFilter = localStorage.getItem(STORAGE_FILTER) || "All";
+      let searchQuery = "";
+      let activeNoteId = null;
+      let isSelectMode = false;
+      let selectedIds = new Set();
+      let snackTimer = null;
+      let lastHandledShareInLoad = null;
+
+      const listView = document.getElementById("listView");
+      const notePageView = document.getElementById("notePageView");
+      const normalHeader = document.getElementById("normalHeader");
+      const selectHeader = document.getElementById("selectHeader");
+      const totalNotesLabel = document.getElementById("totalNotesLabel");
+      const selectModeBtn = document.getElementById("selectModeBtn");
+      const selectedCountTitle = document.getElementById("selectedCountTitle");
+      const selectAllBtn = document.getElementById("selectAllBtn");
+      const doneSelectBtn = document.getElementById("doneSelectBtn");
+      const searchInput = document.getElementById("searchInput");
+      const filterCountBadge = document.getElementById("filterCountBadge");
+      const clearSearchBtn = document.getElementById("clearSearchBtn");
+      const folderStrip = document.getElementById("folderStrip");
+      const notesContainer = document.getElementById("notesContainer");
+      const quickPasteBtn = document.getElementById("quickPasteBtn");
+      const newNoteFab = document.getElementById("newNoteFab");
+      const homeBottomDock = document.getElementById("homeBottomDock");
+      const bottomSearchBtn = document.getElementById("bottomSearchBtn");
+      const searchWrap = document.getElementById("searchWrap");
+      const fastScrubberTrack = document.getElementById("fastScrubberTrack");
+      const fastScrubberRail = document.getElementById("fastScrubberRail");
+      const fastScrubberThumb = document.getElementById("fastScrubberThumb");
+
+      const bulkBar = document.getElementById("bulkBar");
+      const bulkFolderRow = document.getElementById("bulkFolderRow");
+      const bulkPinBtn = document.getElementById("bulkPinBtn");
+      const bulkDeleteBtn = document.getElementById("bulkDeleteBtn");
+
+      const pageBackBtn = document.getElementById("pageBackBtn");
+      const saveStatusText = document.getElementById("saveStatusText");
+      const pageTimeLabel = document.getElementById("pageTimeLabel");
+      const editorPinBtn = document.getElementById("editorPinBtn");
+      const editorCopyBtn = document.getElementById("editorCopyBtn");
+      const editorLinkBtn = document.getElementById("editorLinkBtn");
+      const editorPasteBtn = document.getElementById("editorPasteBtn");
+      const editorTitle = document.getElementById("editorTitle");
+      const editorBody = document.getElementById("editorBody");
+      const editorFolderRow = document.getElementById("editorFolderRow");
+      const editorDeleteBtn = document.getElementById("editorDeleteBtn");
+      const editorDoneBtn = document.getElementById("editorDoneBtn");
+
+      const folderBackdrop = document.getElementById("folderBackdrop");
+      const newFolderInput = document.getElementById("newFolderInput");
+      const createFolderBtn = document.getElementById("createFolderBtn");
+      const folderManageList = document.getElementById("folderManageList");
+      const closeFolderModalBtn = document.getElementById("closeFolderModalBtn");
+
+      const snackbar = document.getElementById("snackbar");
+      const snackbarMsg = document.getElementById("snackbarMsg");
+      const snackbarActionBtn = document.getElementById("snackbarActionBtn");
+
+      function loadJSON(key, fallback) {
+        try {
+          const raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function saveNotes() {
+        localStorage.setItem(STORAGE_NOTES, JSON.stringify(notes));
+      }
+
+      function saveFolders() {
+        localStorage.setItem(STORAGE_FOLDERS, JSON.stringify(folders));
+      }
+
+      function uid() {
+        return "n_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+      }
+
+      function extractFirstUrl(text) {
+        const m = (text || "").match(/https?:\/\/[^\s<>"']+/i);
+        return m ? m[0] : null;
+      }
+
+      function deriveDisplay(note) {
+        const customTitle = (note.title || "").trim();
+        const body = (note.body || "").trim();
+        if (customTitle) {
+          return { title: customTitle, preview: body };
+        }
+        if (!body) return { title: "Empty note", preview: "" };
+        const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const first = lines[0] || "";
+        const rest = lines.slice(1).join("\n");
+        if (lines.length === 1 && first.length > 72) {
+          return { title: first.slice(0, 68) + "…", preview: first };
+        }
+        return { title: first, preview: rest };
+      }
+
+      function formatHybridTime(ts) {
+        const d = new Date(ts);
+        const now = Date.now();
+        const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+        const hh = String(d.getHours()).padStart(2, "0");
+        const mm = String(d.getMinutes()).padStart(2, "0");
+        const hm = `${hh}:${mm}`;
+
+        if (diffSec < 60) return `${hm} (just now)`;
+        if (diffSec < 3600) return `${hm} (${Math.floor(diffSec / 60)}m ago)`;
+        if (diffSec < 86400) return `${hm} (${Math.floor(diffSec / 3600)}h ago)`;
+        const mon = d.toLocaleString("en-US", { month: "short" });
+        return `${mon} ${d.getDate()} · ${hm}`;
+      }
+
+      function showSnack(msg, actionLabel, actionCb, duration = null) {
+        clearTimeout(snackTimer);
+        snackbarMsg.textContent = msg;
+        const hasAction = Boolean(actionLabel && actionCb);
+        snackbar.classList.toggle("has-action", hasAction);
+        if (hasAction) {
+          snackbarActionBtn.textContent = actionLabel;
+          snackbarActionBtn.style.display = "inline-block";
+          snackbarActionBtn.onclick = () => {
+            actionCb();
+            snackbar.classList.remove("show", "has-action");
+          };
+        } else {
+          snackbarActionBtn.style.display = "none";
+          snackbarActionBtn.onclick = null;
+        }
+        snackbar.classList.add("show");
+        const timeoutMs = duration || (hasAction ? 2600 : 1200);
+        snackTimer = setTimeout(() => {
+          snackbar.classList.remove("show", "has-action");
+        }, timeoutMs);
+      }
+
+      function createNote({ title = "", body = "", folder = null, pinned = false } = {}) {
+        const trimmed = body.trim();
+        let targetFolder = folder;
+        if (!targetFolder) {
+          if (activeFilter !== "All" && activeFilter !== "Pinned" && folders.includes(activeFilter)) {
+            targetFolder = activeFilter;
+          } else if (extractFirstUrl(trimmed) && folders.includes("Links")) {
+            targetFolder = "Links";
+          } else {
+            targetFolder = folders[0] || "Quick";
+          }
+        }
+        const now = Date.now();
+        const note = {
+          id: uid(),
+          title: title.trim(),
+          body,
+          folder: targetFolder,
+          pinned,
+          createdAt: now,
+          updatedAt: now
+        };
+        notes.unshift(note);
+        saveNotes();
+        return note;
+      }
+
+      function deleteNotesByIds(idsSet) {
+        if (!idsSet || idsSet.size === 0) return;
+        if (activeFilter === "Trash") {
+          const removedItems = [];
+          const remaining = [];
+          notes.forEach((n, idx) => {
+            if (idsSet.has(n.id)) removedItems.push({ note: n, index: idx });
+            else remaining.push(n);
+          });
+          if (removedItems.length === 0) return;
+          notes = remaining;
+          saveNotes();
+          exitSelectMode(false);
+          render();
+          const label = removedItems.length === 1 ? "Permanently deleted" : `${removedItems.length} notes deleted`;
+          showSnack(label, "Undo", () => {
+            removedItems.forEach(item => notes.splice(Math.min(item.index, notes.length), 0, item.note));
+            saveNotes();
+            render();
+          }, 3200);
+          return;
+        }
+
+        const trashedNotes = [];
+        notes.forEach(n => {
+          if (idsSet.has(n.id)) {
+            trashedNotes.push({ note: n, prevPinned: n.pinned, prevArchived: n.archived });
+            n.trashed = true;
+            n.trashedAt = Date.now();
+            n.pinned = false;
+          }
+        });
+        if (trashedNotes.length === 0) return;
+        saveNotes();
+        exitSelectMode(false);
+        render();
+        const label = trashedNotes.length === 1 ? "Moved to Trash" : `${trashedNotes.length} moved to Trash`;
+        showSnack(label, "Undo", () => {
+          trashedNotes.forEach(item => {
+            item.note.trashed = false;
+            item.note.trashedAt = null;
+            item.note.pinned = item.prevPinned;
+            item.note.archived = item.prevArchived;
+          });
+          saveNotes();
+          render();
+        }, 3200);
+      }
+
+      function getFilteredNotes() {
+        const q = searchQuery.trim().toLowerCase();
+        return notes
+          .filter(n => {
+            if (activeFilter === "Trash") {
+              if (!n.trashed) return false;
+            } else if (activeFilter === "Archive") {
+              if (!n.archived || n.trashed) return false;
+            } else {
+              if (n.trashed || n.archived) return false;
+              if (activeFilter === "Pinned" && !n.pinned) return false;
+              if (activeFilter !== "All" && activeFilter !== "Pinned" && n.folder !== activeFilter) return false;
+            }
+            if (!q) return true;
+            return (
+              (n.title || "").toLowerCase().includes(q) ||
+              (!n.locked && (n.body || "").toLowerCase().includes(q)) ||
+              (n.folder || "").toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => {
+            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+            return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
+          });
+      }
+
+      // Multi-select helpers
+      function enterSelectMode(initialId = null) {
+        if (notes.length === 0) return;
+        isSelectMode = true;
+        selectedIds.clear();
+        if (initialId) selectedIds.add(initialId);
+render();
+      }
+
+      function exitSelectMode(shouldRender = true) {
+        isSelectMode = false;
+        selectedIds.clear();
+        if (shouldRender) render();
+      }
+
+      function toggleSelectNote(id) {
+        if (selectedIds.has(id)) {
+          selectedIds.delete(id);
+        } else {
+          selectedIds.add(id);
+        }
+        renderSelectionUI();
+        renderNotes();
+      }
+
+      function renderSelectionUI() {
+        if (isSelectMode) {
+          normalHeader.classList.add("view-hidden");
+          selectHeader.classList.remove("view-hidden");
+          if (homeBottomDock) homeBottomDock.classList.add("view-hidden");
+          bulkBar.classList.remove("view-hidden");
+
+          const count = selectedIds.size;
+          selectedCountTitle.textContent = `${count} selected`;
+
+          const visible = getFilteredNotes();
+          const allSelected = visible.length > 0 && visible.every(n => selectedIds.has(n.id));
+          selectAllBtn.textContent = allSelected ? "Clear All" : "Select All";
+
+          const hasSelection = count > 0;
+          bulkDeleteBtn.disabled = !hasSelection;
+          bulkDeleteBtn.textContent = hasSelection ? `Delete (${count})` : "Delete";
+          bulkDeleteBtn.style.opacity = hasSelection ? "1" : "0.4";
+
+          const selectedNotes = notes.filter(n => selectedIds.has(n.id));
+          const allPinned = hasSelection && selectedNotes.every(n => n.pinned);
+          bulkPinBtn.disabled = !hasSelection;
+          bulkPinBtn.textContent = allPinned ? "Unpin" : "Pin";
+          bulkPinBtn.style.opacity = hasSelection ? "1" : "0.4";
+
+          bulkFolderRow.innerHTML = `<span class="bulk-label">Move to:</span>`;
+          folders.forEach(f => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "bulk-chip";
+            btn.textContent = f;
+            btn.disabled = !hasSelection;
+            btn.onclick = () => {
+              if (selectedIds.size === 0) return;
+              const movedCount = selectedIds.size;
+              notes.forEach(n => {
+                if (selectedIds.has(n.id)) {
+                  n.folder = f;
+                }
+              });
+              saveNotes();
+              exitSelectMode();
+              showSnack(`Moved ${movedCount} ${movedCount === 1 ? "note" : "notes"} to ${f}`);
+            };
+            bulkFolderRow.appendChild(btn);
+          });
+        } else {
+          selectHeader.classList.add("view-hidden");
+          normalHeader.classList.remove("view-hidden");
+          bulkBar.classList.add("view-hidden");
+          if (homeBottomDock) homeBottomDock.classList.remove("view-hidden");
+        }
+      }
+
+      function renderFolders() {
+        const sysFilters = ["All", "Pinned", "Archive", "Trash"];
+        if (!sysFilters.includes(activeFilter) && !folders.includes(activeFilter)) {
+          activeFilter = "All";
+          localStorage.setItem(STORAGE_FILTER, activeFilter);
+        }
+
+        const activeNotes = notes.filter(n => !n.trashed && !n.archived);
+        const pinnedCount = activeNotes.filter(n => n.pinned).length;
+        const archivedCount = notes.filter(n => n.archived && !n.trashed).length;
+        const trashedCount = notes.filter(n => n.trashed).length;
+
+        const items = [
+          { name: "All", count: activeNotes.length },
+          { name: "Pinned", count: pinnedCount },
+          ...folders.map(f => ({ name: f, count: activeNotes.filter(n => n.folder === f).length })),
+          { name: "Archive", count: archivedCount },
+          { name: "Trash", count: trashedCount }
+        ];
+
+        folderStrip.innerHTML = "";
+        items.forEach(item => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "folder-pill" + (activeFilter === item.name ? " active" : "");
+          btn.innerHTML = `<span>${escapeHtml(item.name)}</span><span class="folder-count">${item.count}</span>`;
+          btn.onclick = () => {
+            activeFilter = item.name;
+            localStorage.setItem(STORAGE_FILTER, activeFilter);
+            render();
+          };
+          folderStrip.appendChild(btn);
+        });
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "folder-pill add-folder";
+        addBtn.textContent = "+ Folder";
+        addBtn.onclick = openFolderModal;
+        folderStrip.appendChild(addBtn);
+      }
+
+      function renderNotes() {
+        const filtered = getFilteredNotes();
+        const activeTotal = notes.filter(n => !n.trashed && !n.archived).length;
+        const total = activeTotal;
+        totalNotesLabel.textContent = total === 1 ? "1 note" : `${total} notes`;
+        selectModeBtn.style.display = notes.length > 0 ? "inline-flex" : "none";
+
+        const isFiltered = searchQuery.trim().length > 0 || activeFilter !== "All";
+        clearSearchBtn.style.display = searchQuery.trim() ? "flex" : "none";
+        if (isFiltered && total > 0) {
+          filterCountBadge.style.display = "inline-block";
+          filterCountBadge.textContent = `${filtered.length} of ${total}`;
+        } else {
+          filterCountBadge.style.display = "none";
+        }
+
+        notesContainer.innerHTML = "";
+
+        if (activeFilter === "Trash" && filtered.length > 0) {
+          const trashBar = document.createElement("div");
+          trashBar.style.cssText = "display:flex;justify-content:flex-end;margin-bottom:10px;";
+          const emptyTrashBtn = document.createElement("button");
+          emptyTrashBtn.type = "button";
+          emptyTrashBtn.className = "btn-pill danger";
+          emptyTrashBtn.style.cssText = "padding:6px 12px;font-size:12px;";
+          emptyTrashBtn.textContent = "Empty Trash";
+          emptyTrashBtn.onclick = () => {
+            notes = notes.filter(n => !n.trashed);
+            saveNotes();
+            render();
+            showSnack("Trash emptied");
+          };
+          trashBar.appendChild(emptyTrashBtn);
+          notesContainer.appendChild(trashBar);
+        }
+
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          if (searchQuery.trim()) {
+            empty.innerHTML = `
+              <p class="empty-title">No matching notes</p>
+              <p class="empty-sub">Nothing matched "${escapeHtml(searchQuery.trim())}".</p>
+              <div class="empty-actions">
+                <button class="btn-pill" id="emptyClearSearch" type="button">Clear Search</button>
+              </div>
+            `;
+            notesContainer.appendChild(empty);
+            document.getElementById("emptyClearSearch").onclick = () => {
+              searchQuery = "";
+              searchInput.value = "";
+              render();
+            };
+          } else {
+            const label = activeFilter === "Trash"
+              ? "Trash is empty"
+              : activeFilter === "Archive"
+              ? "No archived notes"
+              : activeFilter === "Pinned"
+              ? "No pinned notes yet"
+              : (activeFilter === "All" ? "Nothing saved yet" : `No notes in ${escapeHtml(activeFilter)}`);
+            empty.innerHTML = `
+              <p class="empty-title">${label}</p>
+              <p class="empty-sub">${activeFilter === "Trash" || activeFilter === "Archive" ? "Notes you move here will appear in this list." : "Tap Paste to save your clipboard instantly, or share text from any app."}</p>
+              ${activeFilter === "Trash" || activeFilter === "Archive" ? "" : `
+                <div class="empty-actions">
+                  <button class="btn-pill accent" id="emptyPasteBtn" type="button">Paste Clipboard</button>
+                  <button class="btn-pill" id="emptyNewBtn" type="button">Write Note</button>
+                </div>
+              `}
+            `;
+            notesContainer.appendChild(empty);
+            const ep = document.getElementById("emptyPasteBtn");
+            const en = document.getElementById("emptyNewBtn");
+            if (ep) ep.onclick = handleQuickPaste;
+            if (en) en.onclick = () => openFullNote(null, true);
+          }
+          return;
+        }
+
+        const pinnedList = filtered.filter(n => n.pinned);
+        const regularList = filtered.filter(n => !n.pinned);
+
+        if (pinnedList.length > 0 && regularList.length > 0) {
+          notesContainer.appendChild(makeDivider("Pinned"));
+          notesContainer.appendChild(buildList(pinnedList));
+          notesContainer.appendChild(makeDivider("Notes"));
+          notesContainer.appendChild(buildList(regularList));
+        } else {
+          notesContainer.appendChild(buildList(filtered));
+        }
+      }
+
+      function makeDivider(label) {
+        const div = document.createElement("div");
+        div.className = "section-divider";
+        div.innerHTML = `<span class="section-label">${escapeHtml(label)}</span><span class="fading-line"></span>`;
+        return div;
+      }
+
+      function buildList(list) {
+        const wrap = document.createElement("div");
+        wrap.className = "notes-list";
+        wrap.style.marginBottom = "14px";
+        list.forEach(note => wrap.appendChild(createCard(note)));
+        return wrap;
+      }
+
+      function createCard(note) {
+        const isSelected = isSelectMode && selectedIds.has(note.id);
+        const card = document.createElement("article");
+        card.className = "note-card" + (note.pinned ? " pinned" : "") + (isSelected ? " selected" : "");
+        if (note.color) card.setAttribute("data-color", note.color);
+        const derived = deriveDisplay(note);
+        const title = derived.title;
+        const preview = note.locked ? "🔒 Locked note" : derived.preview;
+        const url = note.locked ? null : extractFirstUrl(note.body);
+        const timeStr = formatHybridTime(note.updatedAt || note.createdAt);
+
+        const checkHtml = isSelectMode ? `
+          <div class="select-box" aria-hidden="true">
+            ${isSelected ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>` : ""}
+          </div>
+        ` : "";
+
+        const quickActionsHtml = isSelectMode ? "" : (note.trashed ? `
+          <div class="note-quick-actions">
+            <button class="mini-btn restore-btn" type="button">Restore</button>
+            <button class="mini-btn del-icon-btn" type="button" title="Delete permanently" aria-label="Delete permanently">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              </svg>
+            </button>
+          </div>
+        ` : `
+          <div class="note-quick-actions">
+            ${url ? `<a class="mini-btn link-btn" href="${escapeAttr(url)}" target="_blank" rel="noopener">↗</a>` : ""}
+            ${note.locked ? "" : `<button class="mini-btn copy-btn" type="button">Copy</button>`}
+            <button class="mini-btn del-icon-btn" type="button" title="Delete note" aria-label="Delete note">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+              </svg>
+            </button>
+          </div>
+        `);
+
+        const badgesHtml = `${note.locked ? `<span class="tag-chip" style="color:var(--accent);">🔒</span>` : ""}${note.reminderAt && !note.reminderFired ? `<span class="tag-chip" style="color:var(--accent);">⏰</span>` : ""}`;
+
+        card.innerHTML = `
+          ${checkHtml}
+          <div class="note-card-main">
+            <div class="note-top-row">
+              <h2 class="note-title">${escapeHtml(title)}</h2>
+              ${isSelectMode || note.trashed ? "" : `
+                <button class="pin-indicator" type="button" title="${note.pinned ? "Unpin" : "Pin"}" aria-label="Toggle pin">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="${note.pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 17v5"></path>
+                    <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+                  </svg>
+                </button>
+              `}
+            </div>
+            ${preview ? `<p class="note-preview">${escapeHtml(preview)}</p>` : ""}
+            <div class="note-footer">
+              <div class="note-meta-left">
+                <span class="tag-chip">${escapeHtml(note.folder || "Quick")}</span>
+                ${badgesHtml}
+                <span class="time-label">${escapeHtml(timeStr)}</span>
+              </div>
+              ${quickActionsHtml}
+            </div>
+          </div>
+        `;
+
+        // Long-press to enter multi-select
+        let pressTimer = null;
+        let longPressed = false;
+        card.addEventListener("pointerdown", (e) => {
+          if (isSelectMode || e.target.closest("button") || e.target.closest("a")) return;
+          longPressed = false;
+          pressTimer = setTimeout(() => {
+            longPressed = true;
+            enterSelectMode(note.id);
+          }, 420);
+        });
+        const cancelPress = () => clearTimeout(pressTimer);
+        card.addEventListener("pointerup", cancelPress);
+        card.addEventListener("pointercancel", cancelPress);
+        card.addEventListener("pointermove", cancelPress);
+
+        card.onclick = (e) => {
+          if (longPressed) {
+            longPressed = false;
+            return;
+          }
+          if (isSelectMode) {
+            toggleSelectNote(note.id);
+            return;
+          }
+          if (e.target.closest(".pin-indicator") || e.target.closest(".copy-btn") || e.target.closest(".del-icon-btn") || e.target.closest(".link-btn") || e.target.closest(".restore-btn")) return;
+          openFullNote(note.id);
+        };
+
+        if (!isSelectMode) {
+          const pinBtn = card.querySelector(".pin-indicator");
+          if (pinBtn) {
+            pinBtn.onclick = (e) => {
+              e.stopPropagation();
+              note.pinned = !note.pinned;
+              saveNotes();
+              render();
+              showSnack(note.pinned ? "Pinned to top" : "Unpinned");
+            };
+          }
+
+          const restoreBtn = card.querySelector(".restore-btn");
+          if (restoreBtn) {
+            restoreBtn.onclick = (e) => {
+              e.stopPropagation();
+              note.trashed = false;
+              note.trashedAt = null;
+              saveNotes();
+              render();
+              showSnack("Note restored");
+            };
+          }
+
+          const copyBtn = card.querySelector(".copy-btn");
+          if (copyBtn) {
+            copyBtn.onclick = (e) => {
+              e.stopPropagation();
+              copyTextWithFeedback(getFullNoteText(note), copyBtn);
+            };
+          }
+
+          const delBtn = card.querySelector(".del-icon-btn");
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
+            deleteNotesByIds(new Set([note.id]));
+          };
+
+          const linkBtn = card.querySelector(".link-btn");
+          if (linkBtn) {
+            linkBtn.onclick = (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const href = linkBtn.getAttribute("href");
+              if (href && typeof window.__openExternalLink === "function") window.__openExternalLink(href);
+            };
+          }
+        }
+
+        return card;
+      }
+
+      function getFullNoteText(note) {
+        const t = (note.title || "").trim();
+        const b = (note.body || "").trim();
+        if (t && b) return `${t}\n\n${b}`;
+        return t || b;
+      }
+
+      async function copyTextWithFeedback(text, btn) {
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          if (btn && btn.classList.contains("editor-dock-icon")) {
+            btn.classList.add("active");
+            showSnack("Copied to clipboard ✓");
+            setTimeout(() => btn.classList.remove("active"), 1200);
+          } else if (btn) {
+            btn.textContent = "Copied ✓";
+            btn.classList.add("copied");
+            setTimeout(() => {
+              btn.textContent = "Copy";
+              btn.classList.remove("copied");
+            }, 1500);
+          }
+        } catch (err) {
+          showSnack("Clipboard unavailable");
+        }
+      }
+
+      async function handleQuickPaste() {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (!text || !text.trim()) {
+            showSnack("Clipboard is empty");
+            return;
+          }
+          const note = createNote({ body: text.trim() });
+render();
+          showSnack(`Saved to ${note.folder} ✓`, "Open", () => openFullNote(note.id));
+        } catch (err) {
+          openFullNote(null, true);
+        }
+      }
+
+      // Full-Page Note View
+      function autoResizeBody() {
+        editorBody.style.height = "auto";
+        const minH = Math.max(window.innerHeight * 0.52, 260);
+        editorBody.style.height = Math.max(editorBody.scrollHeight, minH) + "px";
+        if (typeof window.__refreshScrubber === "function") window.__refreshScrubber();
+      }
+
+      function openFullNote(noteId, focusBody = false, bypassLock = false) {
+        if (isSelectMode) exitSelectMode(false);
+        let note;
+        if (noteId) {
+          note = notes.find(n => n.id === noteId);
+        }
+        if (!note) {
+          note = createNote({ body: "" });
+          focusBody = true;
+        }
+        if (note.locked && !bypassLock) {
+          const savedPin = localStorage.getItem("qn_lock_pin_v1");
+          if (savedPin && typeof window.__openPinModal === "function") {
+            window.__openPinModal("verify", (ok) => {
+              if (ok) openFullNote(note.id, focusBody, true);
+            });
+            return;
+          }
+        }
+        activeNoteId = note.id;
+        editorTitle.value = note.title || "";
+        editorBody.value = note.body || "";
+        editorBody.readOnly = false;
+        editorTitle.readOnly = false;
+        notePageView.classList.remove("read-only-mode");
+        editorFolderRow.classList.remove("open");
+        const roBtn = document.getElementById("editorReadOnlyBtn");
+        if (roBtn) {
+          roBtn.classList.remove("active");
+          roBtn.title = "Read-Only Mode";
+        }
+        saveStatusText.textContent = "Saved";
+        pageTimeLabel.textContent = formatHybridTime(note.updatedAt || note.createdAt);
+        renderEditorMeta(note);
+
+        listView.classList.add("view-hidden");
+        notePageView.classList.remove("view-hidden");
+        window.scrollTo(0, 0);
+        autoResizeBody();
+        if (typeof window.__initNoteHistory === "function") window.__initNoteHistory(note);
+
+        if (focusBody) {
+          setTimeout(() => editorBody.focus(), 20);
+        }
+      }
+
+      function closeFullNote() {
+        if (typeof window.__flushHistorySnapshot === "function") window.__flushHistorySnapshot();
+        flushPendingSave();
+        const note = notes.find(n => n.id === activeNoteId);
+        if (note && !(note.title || "").trim() && !(note.body || "").trim()) {
+          notes = notes.filter(n => n.id !== note.id);
+          saveNotes();
+        }
+        activeNoteId = null;
+        if (fastScrubberTrack) fastScrubberTrack.classList.remove("visible", "dragging");
+        const frb = document.getElementById("findReplaceBar");
+        const efb = document.getElementById("editorFindBtn");
+        const fhl = document.getElementById("findHighlightLayer");
+        if (frb) frb.classList.remove("open");
+        if (efb) efb.classList.remove("active");
+        if (fhl) fhl.innerHTML = "";
+        const tlp = document.getElementById("tapLinkPill");
+        if (tlp) tlp.classList.remove("show");
+        notePageView.classList.add("view-hidden");
+        listView.classList.remove("view-hidden");
+        window.scrollTo(0, 0);
+render();
+      }
+
+      const folderToggleBtn = document.getElementById("folderToggleBtn");
+      const folderToggleLabel = document.getElementById("folderToggleLabel");
+      if (folderToggleBtn) {
+        folderToggleBtn.onclick = () => {
+          editorFolderRow.classList.toggle("open");
+        };
+      }
+
+      function renderEditorMeta(note) {
+        if (folderToggleLabel) folderToggleLabel.textContent = note.folder || "Quick";
+        editorPinBtn.textContent = note.pinned ? "Pinned" : "Pin";
+        editorPinBtn.style.color = note.pinned ? "var(--accent)" : "";
+        editorPinBtn.style.borderColor = note.pinned ? "rgba(226,184,107,0.45)" : "";
+
+        const url = extractFirstUrl(note.body);
+        if (url) {
+          editorLinkBtn.href = url;
+          editorLinkBtn.style.display = "inline-flex";
+        } else {
+          editorLinkBtn.style.display = "none";
+        }
+
+        editorFolderRow.innerHTML = "";
+        folders.forEach(f => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "sheet-folder-chip" + (note.folder === f ? " selected" : "");
+          chip.textContent = f;
+          chip.onclick = () => {
+            note.folder = f;
+            note.updatedAt = Date.now();
+            saveNotes();
+            editorFolderRow.classList.remove("open");
+            renderEditorMeta(note);
+          };
+          editorFolderRow.appendChild(chip);
+        });
+      }
+
+      let _saveTimer = null;
+      let _saveDirty = false;
+      function scheduleSaveNotes(delay = 350) {
+        _saveDirty = true;
+        clearTimeout(_saveTimer);
+        _saveTimer = setTimeout(() => {
+          _saveTimer = null;
+          if (_saveDirty) {
+            _saveDirty = false;
+            saveNotes();
+          }
+        }, delay);
+      }
+      function flushPendingSave() {
+        if (_saveTimer) {
+          clearTimeout(_saveTimer);
+          _saveTimer = null;
+        }
+        if (_saveDirty) {
+          _saveDirty = false;
+          saveNotes();
+        }
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) flushPendingSave();
+      });
+      window.addEventListener("pagehide", flushPendingSave);
+
+      function autoSaveCurrent() {
+        const note = notes.find(n => n.id === activeNoteId);
+        if (!note) return;
+        note.title = editorTitle.value;
+        note.body = editorBody.value;
+        note.updatedAt = Date.now();
+        scheduleSaveNotes();
+        if (typeof window.__scheduleHistorySnapshot === "function") window.__scheduleHistorySnapshot(note);
+        saveStatusText.textContent = "Saved";
+        pageTimeLabel.textContent = formatHybridTime(note.updatedAt);
+        autoResizeBody();
+        const url = extractFirstUrl(note.body);
+        if (url) {
+          editorLinkBtn.href = url;
+          editorLinkBtn.style.display = "inline-flex";
+        } else {
+          editorLinkBtn.style.display = "none";
+        }
+      }
+
+      editorTitle.addEventListener("input", autoSaveCurrent);
+      editorBody.addEventListener("input", autoSaveCurrent);
+      pageBackBtn.onclick = closeFullNote;
+      editorDoneBtn.onclick = closeFullNote;
+      const editorBottomBackBtn = document.getElementById("editorBottomBackBtn");
+      if (editorBottomBackBtn) editorBottomBackBtn.onclick = closeFullNote;
+
+      editorDeleteBtn.onclick = () => {
+        const idToDelete = activeNoteId;
+        if (!idToDelete) return;
+        const nmb = document.getElementById("noteMoreBackdrop");
+        if (nmb) nmb.style.display = "none";
+        activeNoteId = null;
+        if (fastScrubberTrack) fastScrubberTrack.classList.remove("visible", "dragging");
+        const frb = document.getElementById("findReplaceBar");
+        const efb = document.getElementById("editorFindBtn");
+        const fhl = document.getElementById("findHighlightLayer");
+        if (frb) frb.classList.remove("open");
+        if (efb) efb.classList.remove("active");
+        if (fhl) fhl.innerHTML = "";
+        const tlp = document.getElementById("tapLinkPill");
+        if (tlp) tlp.classList.remove("show");
+        notePageView.classList.add("view-hidden");
+        listView.classList.remove("view-hidden");
+        window.scrollTo(0, 0);
+        deleteNotesByIds(new Set([idToDelete]));
+      };
+
+      editorPinBtn.onclick = () => {
+        const note = notes.find(n => n.id === activeNoteId);
+        if (!note) return;
+        note.pinned = !note.pinned;
+        saveNotes();
+        renderEditorMeta(note);
+      };
+
+      editorCopyBtn.onclick = () => {
+        const note = notes.find(n => n.id === activeNoteId);
+        if (note) copyTextWithFeedback(getFullNoteText(note), editorCopyBtn);
+      };
+
+      editorPasteBtn.onclick = async () => {
+        const nmb = document.getElementById("noteMoreBackdrop");
+        if (nmb) nmb.style.display = "none";
+        try {
+          const text = await navigator.clipboard.readText();
+          if (!text) {
+            showSnack("Clipboard is empty");
+            return;
+          }
+          const start = editorBody.selectionStart ?? editorBody.value.length;
+          const end = editorBody.selectionEnd ?? editorBody.value.length;
+          const cur = editorBody.value;
+          const prefix = cur && start > 0 && !cur.slice(0, start).endsWith("\n") ? "\n" : "";
+          editorBody.value = cur.slice(0, start) + prefix + text + cur.slice(end);
+          autoSaveCurrent();
+          showSnack("Pasted & saved ✓");
+        } catch (err) {
+          showSnack("Tap inside box & paste");
+        }
+      };
+
+      // Selection Mode Header & Bulk Bar Events
+      selectModeBtn.onclick = () => enterSelectMode();
+      doneSelectBtn.onclick = () => exitSelectMode();
+
+      selectAllBtn.onclick = () => {
+        const visible = getFilteredNotes();
+        const allSelected = visible.length > 0 && visible.every(n => selectedIds.has(n.id));
+        if (allSelected) {
+          visible.forEach(n => selectedIds.delete(n.id));
+        } else {
+          visible.forEach(n => selectedIds.add(n.id));
+        }
+        renderSelectionUI();
+        renderNotes();
+      };
+
+      bulkDeleteBtn.onclick = () => {
+        if (selectedIds.size === 0) return;
+        deleteNotesByIds(new Set(selectedIds));
+      };
+
+      bulkPinBtn.onclick = () => {
+        if (selectedIds.size === 0) return;
+        const selectedNotes = notes.filter(n => selectedIds.has(n.id));
+        const shouldPin = !selectedNotes.every(n => n.pinned);
+        selectedNotes.forEach(n => { n.pinned = shouldPin; });
+        saveNotes();
+        exitSelectMode();
+        showSnack(shouldPin ? `Pinned ${selectedNotes.length}` : `Unpinned ${selectedNotes.length}`);
+      };
+
+      // Folder Manager Modal
+      function openFolderModal() {
+        renderFolderManageList();
+        folderBackdrop.classList.add("open");
+        setTimeout(() => newFolderInput.focus(), 40);
+      }
+
+      function renderFolderManageList() {
+        folderManageList.innerHTML = "";
+        folders.forEach(f => {
+          const item = document.createElement("span");
+          item.className = "folder-manage-item";
+          const canDelete = folders.length > 1;
+          item.innerHTML = `<span>${escapeHtml(f)}</span>` + (canDelete ? `<button class="folder-del-x" type="button" aria-label="Delete folder">&times;</button>` : "");
+          if (canDelete) {
+            item.querySelector(".folder-del-x").onclick = () => {
+              const fallback = folders.find(x => x !== f) || "Quick";
+              folders = folders.filter(x => x !== f);
+              notes.forEach(n => {
+                if (n.folder === f) n.folder = fallback;
+              });
+              if (activeFilter === f) activeFilter = "All";
+              saveFolders();
+              saveNotes();
+              renderFolderManageList();
+render();
+            };
+          }
+          folderManageList.appendChild(item);
+        });
+      }
+
+      function addNewFolder() {
+        const name = newFolderInput.value.trim();
+        if (!name) return;
+        if (folders.some(f => f.toLowerCase() === name.toLowerCase())) {
+          showSnack("Folder already exists");
+          return;
+        }
+        folders.push(name);
+        saveFolders();
+        newFolderInput.value = "";
+        activeFilter = name;
+        localStorage.setItem(STORAGE_FILTER, activeFilter);
+        renderFolderManageList();
+render();
+        showSnack(`Folder "${name}" added`);
+      }
+
+      createFolderBtn.onclick = addNewFolder;
+      newFolderInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") addNewFolder();
+      });
+      closeFolderModalBtn.onclick = () => folderBackdrop.classList.remove("open");
+      folderBackdrop.onclick = (e) => {
+        if (e.target === folderBackdrop) folderBackdrop.classList.remove("open");
+      };
+
+      let _searchTimer = null;
+      searchInput.addEventListener("input", () => {
+        searchQuery = searchInput.value;
+        clearTimeout(_searchTimer);
+        _searchTimer = setTimeout(renderNotes, 120);
+      });
+      clearSearchBtn.onclick = () => {
+        searchQuery = "";
+        searchInput.value = "";
+        renderNotes();
+        searchInput.focus();
+      };
+      quickPasteBtn.onclick = handleQuickPaste;
+      newNoteFab.onclick = () => openFullNote(null, true);
+
+      if (bottomSearchBtn && searchWrap) {
+        bottomSearchBtn.onclick = () => {
+          const isCollapsed = searchWrap.classList.toggle("collapsed");
+          bottomSearchBtn.classList.toggle("active", !isCollapsed);
+          if (!isCollapsed) {
+            searchInput.focus();
+          } else if (searchInput.value) {
+            searchInput.value = "";
+            searchInput.dispatchEvent(new Event("input"));
+          }
+        };
+      }
+
+      if (fastScrubberTrack && fastScrubberRail && fastScrubberThumb) {
+        let scrubberHideTimer = null;
+        let isDraggingScrubber = false;
+        let lastScrollTop = 0;
+
+        function getScrollTarget() {
+          const se = document.scrollingElement || document.documentElement || document.body;
+          const docMax = Math.max(0, (se ? se.scrollHeight : 0) - window.innerHeight, document.body.scrollHeight - window.innerHeight);
+          const edMax = Math.max(0, editorBody.scrollHeight - editorBody.clientHeight);
+          if (edMax > 40 && edMax >= docMax) {
+            return { type: "editor", el: editorBody, top: editorBody.scrollTop, max: edMax, viewH: editorBody.clientHeight, totalH: editorBody.scrollHeight };
+          }
+          const top = Math.max(window.scrollY || 0, se ? se.scrollTop : 0, document.body.scrollTop || 0);
+          const totalH = Math.max(se ? se.scrollHeight : 0, document.body.scrollHeight || 0);
+          return { type: "page", el: se, top, max: docMax, viewH: window.innerHeight, totalH };
+        }
+
+        function refreshScrubberReady() {
+          if (notePageView.classList.contains("view-hidden")) {
+            fastScrubberTrack.classList.remove("ready", "visible", "dragging");
+            return;
+          }
+          const m = getScrollTarget();
+          fastScrubberTrack.classList.toggle("ready", m.max > 24);
+          if (m.max <= 24) fastScrubberTrack.classList.remove("visible");
+        }
+
+        function syncScrubberThumb() {
+          if (notePageView.classList.contains("view-hidden")) {
+            fastScrubberTrack.classList.remove("ready", "visible");
+            return;
+          }
+          const m = getScrollTarget();
+          if (m.max <= 24) {
+            fastScrubberTrack.classList.remove("ready", "visible");
+            return;
+          }
+          fastScrubberTrack.classList.add("ready");
+          const railH = fastScrubberRail.clientHeight || 200;
+          const thumbH = Math.max(36, Math.min(84, (m.viewH / Math.max(1, m.totalH)) * railH));
+          fastScrubberThumb.style.height = thumbH + "px";
+          const ratio = Math.min(1, Math.max(0, m.top / m.max));
+          fastScrubberThumb.style.top = (ratio * (railH - thumbH)) + "px";
+        }
+
+        function showScrubberTemporarily(force = false) {
+          if (notePageView.classList.contains("view-hidden")) return;
+          const m = getScrollTarget();
+          if (m.max <= 24) return;
+          const delta = Math.abs(m.top - lastScrollTop);
+          lastScrollTop = m.top;
+          if (!force && !isDraggingScrubber && delta < 4) return;
+          fastScrubberTrack.classList.add("ready", "visible");
+          syncScrubberThumb();
+          clearTimeout(scrubberHideTimer);
+          if (!isDraggingScrubber) {
+            scrubberHideTimer = setTimeout(() => {
+              fastScrubberTrack.classList.remove("visible");
+            }, 1150);
+          }
+        }
+
+        function scrubToClientY(clientY) {
+          const rect = fastScrubberRail.getBoundingClientRect();
+          const thumbH = fastScrubberThumb.offsetHeight || 44;
+          const usable = Math.max(1, rect.height - thumbH);
+          const pos = Math.min(usable, Math.max(0, clientY - rect.top - thumbH / 2));
+          const ratio = pos / usable;
+          const m = getScrollTarget();
+          const targetTop = ratio * m.max;
+          if (m.type === "editor") {
+            editorBody.scrollTop = targetTop;
+          } else {
+            window.scrollTo(0, targetTop);
+            if (m.el) m.el.scrollTop = targetTop;
+            document.body.scrollTop = targetTop;
+          }
+          syncScrubberThumb();
+        }
+
+        let _scrubberRaf = 0;
+        function scheduleScrubberShow(force = false) {
+          if (_scrubberRaf) return;
+          _scrubberRaf = requestAnimationFrame(() => {
+            _scrubberRaf = 0;
+            showScrubberTemporarily(force);
+          });
+        }
+        window.addEventListener("scroll", () => scheduleScrubberShow(true), { passive: true });
+        editorBody.addEventListener("scroll", () => scheduleScrubberShow(true), { passive: true });
+        notePageView.addEventListener("touchmove", () => scheduleScrubberShow(false), { passive: true });
+        window.__refreshScrubber = refreshScrubberReady;
+
+        fastScrubberTrack.addEventListener("pointerdown", (e) => {
+          isDraggingScrubber = true;
+          fastScrubberTrack.classList.add("visible", "dragging");
+          clearTimeout(scrubberHideTimer);
+          fastScrubberTrack.setPointerCapture(e.pointerId);
+          scrubToClientY(e.clientY);
+        });
+
+        fastScrubberTrack.addEventListener("pointermove", (e) => {
+          if (!isDraggingScrubber) return;
+          scrubToClientY(e.clientY);
+        });
+
+        const endScrub = () => {
+          if (!isDraggingScrubber) return;
+          isDraggingScrubber = false;
+          fastScrubberTrack.classList.remove("dragging");
+          scrubberHideTimer = setTimeout(() => {
+            fastScrubberTrack.classList.remove("visible");
+          }, 1100);
+        };
+        fastScrubberTrack.addEventListener("pointerup", endScrub);
+        fastScrubberTrack.addEventListener("pointercancel", endScrub);
+      }
+
+      // Share Sheet Capture
+      function consumeIncomingShare(rawText, rawSubject, source) {
+        const text = (rawText || "").trim();
+        if (!text) return false;
+
+        const subject = (rawSubject || "").trim();
+        const sig = `${text}::${subject}`;
+
+        if (lastHandledShareInLoad === sig) {
+          return false;
+        }
+
+        try {
+          if (source === "query" && sessionStorage.getItem("notes_handled_share_sig") === sig) {
+            return false;
+          }
+          sessionStorage.setItem("notes_handled_share_sig", sig);
+        } catch (e) {}
+
+        lastHandledShareInLoad = sig;
+
+        const title = subject && subject !== text ? subject : "";
+        const note = createNote({ title, body: text });
+
+        try {
+          if (bridge && typeof bridge.clearSharedText === "function") {
+            bridge.clearSharedText();
+          }
+        } catch (e) {}
+
+        try {
+          if (window.history && window.history.replaceState && window.location.search.includes("sharedText=")) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("sharedText");
+            url.searchParams.delete("sharedSubject");
+            window.history.replaceState({}, "", url.toString());
+          }
+        } catch (e) {}
+
+        if (activeNoteId) {
+          closeFullNote();
+        } else {
+render();
+        }
+        showSnack(`Saved shared note to ${note.folder} ✓`, "Open", () => openFullNote(note.id), 3600);
+        return true;
+      }
+
+      window.onSharedText = function (text, subject) {
+        consumeIncomingShare(text, subject, "callback");
+      };
+
+      window.addEventListener("miniapp_shared_text", function (e) {
+        if (e.detail && e.detail.text) {
+          consumeIncomingShare(e.detail.text, e.detail.subject || "", "event");
+        }
+      });
+
+      function checkShareSources() {
+        let text = "";
+        let subject = "";
+        let src = "bridge";
+        try {
+          if (bridge && typeof bridge.getSharedText === "function") {
+            text = bridge.getSharedText() || "";
+            if (typeof bridge.getSharedSubject === "function") {
+              subject = bridge.getSharedSubject() || "";
+            }
+          }
+        } catch (e) {}
+
+        if (!text && window.SHARED_TEXT) {
+          text = window.SHARED_TEXT;
+          subject = window.SHARED_SUBJECT || "";
+          src = "global";
+        }
+
+        if (!text) {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            const qp = params.get("sharedText");
+            if (qp) {
+              text = qp;
+              subject = params.get("sharedSubject") || "";
+              src = "query";
+            }
+          } catch (e) {}
+        }
+
+        if (text) {
+          consumeIncomingShare(text, subject, src);
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function escapeAttr(str) {
+        return escapeHtml(str);
+      }
+
+      function render() {
+        renderSelectionUI();
+        renderFolders();
+        renderNotes();
+      }
+
+      // --- Enhanced Features (Single Clean Block) ---
+      const wordCountPill = document.getElementById("wordCountPill");
+      const editorChecklistBtn = document.getElementById("editorChecklistBtn");
+      const editorFindBtn = document.getElementById("editorFindBtn");
+      const editorReadOnlyBtn = document.getElementById("editorReadOnlyBtn");
+      const editorMoreBtn = document.getElementById("editorMoreBtn");
+      const findReplaceBar = document.getElementById("findReplaceBar");
+      const findInput = document.getElementById("findInput");
+      const findCountLabel = document.getElementById("findCountLabel");
+      const replaceInput = document.getElementById("replaceInput");
+      const findNextBtn = document.getElementById("findNextBtn");
+      const replaceAllBtn = document.getElementById("replaceAllBtn");
+      const closeFindBtn = document.getElementById("closeFindBtn");
+
+      const noteMoreBackdrop = document.getElementById("noteMoreBackdrop");
+      const closeNoteMoreBtn = document.getElementById("closeNoteMoreBtn");
+      const noteColorDots = document.getElementById("noteColorDots");
+      const noteReminderInput = document.getElementById("noteReminderInput");
+      const clearReminderBtn = document.getElementById("clearReminderBtn");
+      const noteArchiveBtn = document.getElementById("noteArchiveBtn");
+      const noteLockBtn = document.getElementById("noteLockBtn");
+      const noteExportMdBtn = document.getElementById("noteExportMdBtn");
+
+      const homeMoreBtn = document.getElementById("homeMoreBtn");
+      const backupBackdrop = document.getElementById("backupBackdrop");
+      const closeBackupBtn = document.getElementById("closeBackupBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const importJsonInput = document.getElementById("importJsonInput");
+      const setPinBtn = document.getElementById("setPinBtn");
+
+      const pinBackdrop = document.getElementById("pinBackdrop");
+      const pinModalTitle = document.getElementById("pinModalTitle");
+      const pinModalHint = document.getElementById("pinModalHint");
+      const pinModalInput = document.getElementById("pinModalInput");
+      const confirmPinBtn = document.getElementById("confirmPinBtn");
+      const closePinModalBtn = document.getElementById("closePinModalBtn");
+      const removePinBtn = document.getElementById("removePinBtn");
+
+      const exportBackdrop = document.getElementById("exportBackdrop");
+      const exportModalTitle = document.getElementById("exportModalTitle");
+      const exportPreviewText = document.getElementById("exportPreviewText");
+      const closeExportBtn = document.getElementById("closeExportBtn");
+      const exportCopyBtn = document.getElementById("exportCopyBtn");
+      const exportShareBtn = document.getElementById("exportShareBtn");
+      const exportDownloadBtn = document.getElementById("exportDownloadBtn");
+
+      const PIN_KEY = "qn_lock_pin_v1";
+
+      window.__openPinModal = function (mode, cb) {
+        if (!pinBackdrop) return;
+        const existing = localStorage.getItem(PIN_KEY);
+        let stage = mode === "verify" ? "verify" : (existing ? "verify_old" : "set_new");
+
+        function renderPinStage() {
+          pinModalInput.value = "";
+          if (stage === "verify") {
+            pinModalTitle.textContent = "Unlock Note";
+            pinModalHint.textContent = "Enter your PIN to open this locked note.";
+            removePinBtn.style.display = "none";
+            confirmPinBtn.textContent = "Unlock";
+          } else if (stage === "verify_old") {
+            pinModalTitle.textContent = "Verify Current PIN";
+            pinModalHint.textContent = "Enter your current PIN before changing or removing it.";
+            removePinBtn.style.display = "none";
+            confirmPinBtn.textContent = "Continue";
+          } else {
+            pinModalTitle.textContent = existing ? "Change Lock PIN" : "Set Lock PIN";
+            pinModalHint.textContent = "Enter a 4+ digit PIN to protect locked notes.";
+            removePinBtn.style.display = existing ? "inline-flex" : "none";
+            confirmPinBtn.textContent = "Save PIN";
+          }
+          setTimeout(() => pinModalInput.focus(), 40);
+        }
+
+        pinBackdrop.style.display = "flex";
+        renderPinStage();
+
+        const finish = (ok) => {
+          pinBackdrop.style.display = "none";
+          if (cb) cb(ok);
+        };
+
+        closePinModalBtn.onclick = () => finish(false);
+        removePinBtn.onclick = () => {
+          if (stage !== "set_new") return;
+          localStorage.removeItem(PIN_KEY);
+          notes.forEach(n => { if (n.locked) n.locked = false; });
+          saveNotes();
+          render();
+          showSnack("PIN removed & notes unlocked");
+          finish(false);
+        };
+        confirmPinBtn.onclick = () => {
+          const val = (pinModalInput.value || "").trim();
+          if (stage === "verify") {
+            if (val === existing) {
+              finish(true);
+            } else {
+              pinModalHint.textContent = "Wrong PIN. Please try again.";
+              pinModalInput.value = "";
+              pinModalInput.focus();
+            }
+          } else if (stage === "verify_old") {
+            if (val === existing) {
+              stage = "set_new";
+              renderPinStage();
+            } else {
+              pinModalHint.textContent = "Wrong current PIN. Access denied.";
+              pinModalInput.value = "";
+              pinModalInput.focus();
+            }
+          } else {
+            if (!val || val.length < 4) {
+              pinModalHint.textContent = "Please enter at least 4 digits.";
+              pinModalInput.focus();
+              return;
+            }
+            localStorage.setItem(PIN_KEY, val);
+            showSnack("PIN saved ✓");
+            finish(true);
+          }
+        };
+      };
+
+      function openExportModal(title, filename, content, mimeType) {
+        if (!exportBackdrop) return;
+        exportModalTitle.textContent = title;
+        exportPreviewText.value = content;
+        exportBackdrop.style.display = "flex";
+
+        exportCopyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(content);
+            showSnack("Copied to clipboard ✓");
+          } catch (e) {
+            exportPreviewText.select();
+            document.execCommand("copy");
+            showSnack("Copied ✓");
+          }
+        };
+
+        exportShareBtn.onclick = async () => {
+          if (navigator.share) {
+            try {
+              const file = new File([content], filename, { type: mimeType });
+              if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                await navigator.share({ title, files: [file] });
+                return;
+              }
+              await navigator.share({ title, text: content });
+              return;
+            } catch (e) {}
+          }
+          exportCopyBtn.onclick();
+        };
+
+        exportDownloadBtn.onclick = () => {
+          try {
+            const blob = new Blob([content], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showSnack(`Exported ${filename}`);
+          } catch (e) {
+            exportCopyBtn.onclick();
+          }
+        };
+      }
+      if (closeExportBtn && exportBackdrop) {
+        closeExportBtn.onclick = () => { exportBackdrop.style.display = "none"; };
+      }
+
+      // Persistent Multi-Step Undo & Redo (survives saves & app reloads)
+      const editorUndoBtn = document.getElementById("editorUndoBtn");
+      const editorRedoBtn = document.getElementById("editorRedoBtn");
+      const MAX_HISTORY = 15;
+      let historyDebounceTimer = null;
+      let isApplyingHistory = false;
+
+      function ensureNoteHistory(note) {
+        if (!note.history || !Array.isArray(note.history.stack) || note.history.stack.length === 0) {
+          note.history = {
+            stack: [{ t: note.title || "", b: note.body || "" }],
+            idx: 0
+          };
+        }
+        if (typeof note.history.idx !== "number" || note.history.idx < 0 || note.history.idx >= note.history.stack.length) {
+          note.history.idx = note.history.stack.length - 1;
+        }
+        return note.history;
+      }
+
+      function updateUndoRedoButtons(note) {
+        if (!editorUndoBtn || !editorRedoBtn) return;
+        if (!note) {
+          editorUndoBtn.disabled = true;
+          editorRedoBtn.disabled = true;
+          return;
+        }
+        const h = ensureNoteHistory(note);
+        const curSnap = h.stack[h.idx];
+        const hasPendingInput = curSnap && (curSnap.t !== (editorTitle.value || "") || curSnap.b !== (editorBody.value || ""));
+        editorUndoBtn.disabled = !(h.idx > 0 || hasPendingInput);
+        editorRedoBtn.disabled = !(h.idx < h.stack.length - 1);
+      }
+
+      function commitHistorySnapshot(note) {
+        if (!note || isApplyingHistory) return;
+        const h = ensureNoteHistory(note);
+        const t = note.title || "";
+        const b = note.body || "";
+        const cur = h.stack[h.idx];
+        if (cur && cur.t === t && cur.b === b) {
+          updateUndoRedoButtons(note);
+          return;
+        }
+        h.stack = h.stack.slice(0, h.idx + 1);
+        h.stack.push({ t, b });
+        if (h.stack.length > MAX_HISTORY) {
+          h.stack = h.stack.slice(h.stack.length - MAX_HISTORY);
+        }
+        h.idx = h.stack.length - 1;
+        saveNotes();
+        updateUndoRedoButtons(note);
+      }
+
+      window.__initNoteHistory = function (note) {
+        clearTimeout(historyDebounceTimer);
+        if (!note) return;
+        const h = ensureNoteHistory(note);
+        const cur = h.stack[h.idx];
+        if (!cur || cur.t !== (note.title || "") || cur.b !== (note.body || "")) {
+          commitHistorySnapshot(note);
+        } else {
+          updateUndoRedoButtons(note);
+        }
+      };
+
+      window.__scheduleHistorySnapshot = function (note) {
+        if (!note || isApplyingHistory) return;
+        updateUndoRedoButtons(note);
+        clearTimeout(historyDebounceTimer);
+        historyDebounceTimer = setTimeout(() => {
+          commitHistorySnapshot(note);
+        }, 480);
+      };
+
+      window.__flushHistorySnapshot = function () {
+        clearTimeout(historyDebounceTimer);
+        const note = getActiveNoteObj();
+        if (note) commitHistorySnapshot(note);
+      };
+
+      function applyHistoryStep(delta) {
+        const note = getActiveNoteObj();
+        if (!note) return;
+        clearTimeout(historyDebounceTimer);
+        const h = ensureNoteHistory(note);
+        if (delta < 0) {
+          const curSnap = h.stack[h.idx];
+          if (curSnap && (curSnap.t !== (editorTitle.value || "") || curSnap.b !== (editorBody.value || ""))) {
+            note.title = editorTitle.value;
+            note.body = editorBody.value;
+            commitHistorySnapshot(note);
+          }
+        }
+        const nextIdx = h.idx + delta;
+        if (nextIdx < 0 || nextIdx >= h.stack.length) return;
+        isApplyingHistory = true;
+        h.idx = nextIdx;
+        const snap = h.stack[nextIdx];
+        editorTitle.value = snap.t || "";
+        editorBody.value = snap.b || "";
+        note.title = editorTitle.value;
+        note.body = editorBody.value;
+        note.updatedAt = Date.now();
+        saveNotes();
+        autoResizeBody();
+        updateWordCount();
+        renderEditorMeta(note);
+        updateUndoRedoButtons(note);
+        isApplyingHistory = false;
+      }
+
+      if (editorUndoBtn) editorUndoBtn.onclick = () => applyHistoryStep(-1);
+      if (editorRedoBtn) editorRedoBtn.onclick = () => applyHistoryStep(1);
+
+      function updateWordCount() {
+        if (!wordCountPill) return;
+        const text = (editorBody.value || "").trim();
+        const words = text ? text.split(/\s+/).length : 0;
+        const chars = (editorBody.value || "").length;
+        wordCountPill.textContent = `${words}w · ${chars}c`;
+      }
+
+      editorBody.addEventListener("input", updateWordCount);
+      new MutationObserver(updateWordCount).observe(notePageView, { attributes: true, attributeFilter: ["class"] });
+
+      if (editorReadOnlyBtn) {
+        editorReadOnlyBtn.onclick = () => {
+          const isRO = !editorBody.readOnly;
+          editorBody.readOnly = isRO;
+          editorTitle.readOnly = isRO;
+          notePageView.classList.toggle("read-only-mode", isRO);
+          editorReadOnlyBtn.classList.toggle("active", isRO);
+          editorReadOnlyBtn.title = isRO ? "Edit Mode" : "Read-Only Mode";
+        };
+      }
+
+      if (editorChecklistBtn) {
+        editorChecklistBtn.onclick = () => {
+          const val = editorBody.value;
+          const pos = editorBody.selectionStart || 0;
+          const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
+          const lineEndIdx = val.indexOf("\n", pos);
+          const lineEnd = lineEndIdx === -1 ? val.length : lineEndIdx;
+          const line = val.slice(lineStart, lineEnd);
+          let newLine = line;
+          if (line.startsWith("☐ ")) newLine = "☑ " + line.slice(2);
+          else if (line.startsWith("☑ ")) newLine = line.slice(2);
+          else newLine = "☐ " + line;
+          editorBody.value = val.slice(0, lineStart) + newLine + val.slice(lineEnd);
+          editorBody.dispatchEvent(new Event("input"));
+        };
+      }
+
+      const findHighlightLayer = document.getElementById("findHighlightLayer");
+      const tapLinkPill = document.getElementById("tapLinkPill");
+      let tapLinkHideTimer = null;
+      let findMatches = [];
+      let findCursor = -1;
+
+      function shQuote(str) {
+        return "'" + String(str).replace(/'/g, "'\\''") + "'";
+      }
+
+      async function openExternalLink(url) {
+        if (!url || url === "#") return;
+        try {
+          if (bridge) {
+            if (typeof bridge.openUrl === "function") {
+              bridge.openUrl(url);
+              return;
+            }
+            if (typeof bridge.openExternalUrl === "function") {
+              bridge.openExternalUrl(url);
+              return;
+            }
+            if (typeof bridge.openBrowser === "function") {
+              bridge.openBrowser(url);
+              return;
+            }
+            if (typeof bridge.runShizukuAsync === "function") {
+              const qUrl = shQuote(url);
+              await bridge.runShizukuAsync(`am start -a android.intent.action.VIEW -d ${qUrl} -p com.android.chrome 2>/dev/null || am start -a android.intent.action.VIEW -d ${qUrl}`);
+              return;
+            }
+          }
+        } catch (err) {}
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      window.__openExternalLink = openExternalLink;
+
+      if (editorLinkBtn) {
+        editorLinkBtn.onclick = (e) => {
+          e.preventDefault();
+          const url = editorLinkBtn.getAttribute("href");
+          if (url && url !== "#") openExternalLink(url);
+        };
+      }
+
+      if (findHighlightLayer) {
+        findHighlightLayer.addEventListener("click", (e) => {
+          const mark = e.target.closest(".link-mark");
+          if (mark) {
+            e.preventDefault();
+            e.stopPropagation();
+            const href = mark.getAttribute("href");
+            if (href && href !== "#") openExternalLink(href);
+          }
+        });
+      }
+
+      function getUrlRanges(text) {
+        const ranges = [];
+        const re = /https?:\/\/[^\s<>"')\]]+/gi;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          ranges.push({ start: m.index, end: m.index + m[0].length, url: m[0] });
+        }
+        return ranges;
+      }
+
+      function renderFindHighlights(qLen, activeIdx) {
+        if (!findHighlightLayer) return;
+        const text = editorBody.value || "";
+        const urlRanges = getUrlRanges(text);
+        const tokens = [];
+
+        if (qLen && findMatches.length > 0) {
+          findMatches.forEach((start, i) => {
+            tokens.push({
+              start,
+              end: start + qLen,
+              type: "find",
+              cls: i === activeIdx ? "find-mark current" : "find-mark"
+            });
+          });
+        }
+
+        urlRanges.forEach(u => {
+          const overlapsFind = tokens.some(t => t.start < u.end && t.end > u.start);
+          if (!overlapsFind) {
+            tokens.push({ start: u.start, end: u.end, type: "link", url: u.url });
+          }
+        });
+
+        tokens.sort((a, b) => a.start - b.start);
+
+        if (tokens.length === 0) {
+          findHighlightLayer.innerHTML = "";
+          return;
+        }
+
+        let html = "";
+        let last = 0;
+        tokens.forEach(tok => {
+          if (tok.start < last) return;
+          html += escapeHtml(text.slice(last, tok.start));
+          const chunk = escapeHtml(text.slice(tok.start, tok.end));
+          if (tok.type === "find") {
+            html += `<mark class="${tok.cls}">${chunk}</mark>`;
+          } else {
+            html += `<a class="link-mark" href="${escapeAttr(tok.url)}" target="_blank" rel="noopener">${chunk}</a>`;
+          }
+          last = tok.end;
+        });
+        html += escapeHtml(text.slice(last));
+        findHighlightLayer.innerHTML = html;
+        findHighlightLayer.scrollTop = editorBody.scrollTop;
+      }
+
+      function checkCursorForLinkPill() {
+        if (!tapLinkPill || editorBody.readOnly) return;
+        const pos = editorBody.selectionStart;
+        const ranges = getUrlRanges(editorBody.value || "");
+        const hit = ranges.find(r => pos >= r.start && pos <= r.end);
+        clearTimeout(tapLinkHideTimer);
+        if (hit) {
+          let label = hit.url;
+          try { label = new URL(hit.url).hostname; } catch (e) {}
+          tapLinkPill.textContent = `↗ Open ${label}`;
+          tapLinkPill.href = hit.url;
+          tapLinkPill.onclick = (e) => {
+            e.preventDefault();
+            tapLinkPill.classList.remove("show");
+            openExternalLink(hit.url);
+          };
+          tapLinkPill.classList.add("show");
+          tapLinkHideTimer = setTimeout(() => tapLinkPill.classList.remove("show"), 4500);
+        } else {
+          tapLinkPill.classList.remove("show");
+        }
+      }
+
+      editorBody.addEventListener("click", checkCursorForLinkPill);
+      editorBody.addEventListener("input", () => {
+        const isFindOpen = !!(findReplaceBar && findReplaceBar.classList.contains("open"));
+        const q = isFindOpen && findInput ? findInput.value : "";
+        if (q) refreshFindMatches(false);
+        else if (isFindOpen || notePageView.classList.contains("read-only-mode")) renderFindHighlights(0, -1);
+      });
+      new MutationObserver(() => {
+        if (!notePageView.classList.contains("view-hidden")) {
+          const q = findReplaceBar && findReplaceBar.classList.contains("open") && findInput ? findInput.value : "";
+          renderFindHighlights(q.length, q ? findCursor : -1);
+        }
+      }).observe(notePageView, { attributes: true, attributeFilter: ["class"] });
+
+      editorBody.addEventListener("scroll", () => {
+        if (findHighlightLayer && findHighlightLayer.innerHTML) {
+          findHighlightLayer.scrollTop = editorBody.scrollTop;
+        }
+      }, { passive: true });
+
+      function refreshFindMatches(jumpToFirst = false) {
+        const q = (findInput ? findInput.value : "").toLowerCase();
+        findMatches = [];
+        findCursor = -1;
+        if (!q) {
+          if (findCountLabel) findCountLabel.textContent = "0 / 0";
+          renderFindHighlights(0, -1);
+          return;
+        }
+        const text = (editorBody.value || "").toLowerCase();
+        let pos = 0;
+        while (true) {
+          const idx = text.indexOf(q, pos);
+          if (idx === -1) break;
+          findMatches.push(idx);
+          pos = idx + Math.max(1, q.length);
+        }
+        if (findMatches.length === 0) {
+          if (findCountLabel) findCountLabel.textContent = "0 / 0";
+          renderFindHighlights(0, -1);
+        } else {
+          if (jumpToFirst) {
+            findCursor = 0;
+            selectFindMatch(findCursor, q.length);
+          } else {
+            renderFindHighlights(q.length, -1);
+            if (findCountLabel) findCountLabel.textContent = `0 / ${findMatches.length}`;
+          }
+        }
+      }
+
+      let findScrollTimer = null;
+      function scrollToCurrentFindMark(waitForKeyboard = false) {
+        if (!findHighlightLayer) return;
+        const doScroll = () => {
+          const curMark = findHighlightLayer.querySelector(".find-mark.current");
+          if (!curMark) return;
+
+          const edMax = Math.max(0, editorBody.scrollHeight - editorBody.clientHeight);
+          if (edMax > 4) {
+            editorBody.scrollTop = Math.max(0, Math.min(edMax, curMark.offsetTop - editorBody.clientHeight * 0.4));
+          }
+          findHighlightLayer.scrollTop = editorBody.scrollTop;
+
+          const rect = curMark.getBoundingClientRect();
+          const barBottom = findReplaceBar ? findReplaceBar.getBoundingClientRect().bottom : 0;
+          const visibleTop = Math.max(barBottom + 12, 60);
+          const visibleBottom = window.innerHeight - 84;
+          const targetCenter = (visibleTop + visibleBottom) / 2;
+          const deltaY = (rect.top + rect.height / 2) - targetCenter;
+          const se = document.scrollingElement || document.documentElement || document.body;
+          const curY = Math.max(window.scrollY || 0, se ? se.scrollTop : 0, document.body.scrollTop || 0);
+          window.scrollTo({
+            top: Math.max(0, curY + deltaY),
+            behavior: "smooth"
+          });
+        };
+        doScroll();
+        clearTimeout(findScrollTimer);
+        if (waitForKeyboard) {
+          findScrollTimer = setTimeout(doScroll, 220);
+        }
+      }
+
+      function selectFindMatch(matchIndex, len, waitForKeyboard = false) {
+        if (matchIndex < 0 || matchIndex >= findMatches.length) return;
+        renderFindHighlights(len, matchIndex);
+        if (findCountLabel) findCountLabel.textContent = `${matchIndex + 1} / ${findMatches.length}`;
+        scrollToCurrentFindMark(waitForKeyboard);
+      }
+
+      if (editorFindBtn && findReplaceBar) {
+        editorFindBtn.onclick = () => {
+          const open = findReplaceBar.classList.toggle("open");
+          editorFindBtn.classList.toggle("active", open);
+          if (open && findInput) {
+            findInput.focus();
+            refreshFindMatches(true);
+          } else {
+            renderFindHighlights(0, -1);
+          }
+        };
+      }
+      if (closeFindBtn && findReplaceBar) {
+        closeFindBtn.onclick = () => {
+          findReplaceBar.classList.remove("open");
+          if (editorFindBtn) editorFindBtn.classList.remove("active");
+          renderFindHighlights(0, -1);
+        };
+      }
+      if (findInput) {
+        findInput.addEventListener("input", () => refreshFindMatches(true));
+        findInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            findInput.blur();
+            if (findNextBtn) findNextBtn.click();
+          }
+        });
+      }
+      if (findNextBtn && findInput) {
+        findNextBtn.onclick = () => {
+          const q = findInput.value;
+          if (!q) return;
+          const wasFocused = document.activeElement === findInput;
+          if (wasFocused) findInput.blur();
+          if (findMatches.length === 0) refreshFindMatches(false);
+          if (findMatches.length === 0) {
+            showSnack("No matches found");
+            return;
+          }
+          findCursor = (findCursor + 1) % findMatches.length;
+          selectFindMatch(findCursor, q.length, wasFocused);
+        };
+      }
+      if (replaceAllBtn && findInput && replaceInput) {
+        replaceAllBtn.onclick = () => {
+          const q = findInput.value;
+          if (!q) return;
+          const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const re = new RegExp(escaped, "gi");
+          const count = (editorBody.value.match(re) || []).length;
+          if (count > 0) {
+            editorBody.value = editorBody.value.replace(re, replaceInput.value);
+            editorBody.dispatchEvent(new Event("input"));
+            refreshFindMatches(false);
+            showSnack(`Replaced ${count} match(es)`);
+          } else {
+            showSnack("No matches found");
+          }
+        };
+      }
+
+      function getActiveNoteObj() {
+        if (!activeNoteId) return null;
+        return notes.find(n => n.id === activeNoteId) || null;
+      }
+
+      if (editorMoreBtn && noteMoreBackdrop) {
+        editorMoreBtn.onclick = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          if (noteColorDots) {
+            noteColorDots.querySelectorAll(".color-dot-btn").forEach(btn => {
+              btn.classList.toggle("active", (n.color || "") === btn.dataset.color);
+            });
+          }
+          if (noteArchiveBtn) noteArchiveBtn.textContent = n.archived ? "Unarchive" : "Archive";
+          if (noteLockBtn) noteLockBtn.textContent = n.locked ? "Unlock" : "Lock";
+          if (noteReminderInput) {
+            if (n.reminderAt) {
+              const d = new Date(n.reminderAt - new Date().getTimezoneOffset() * 60000);
+              noteReminderInput.value = d.toISOString().slice(0, 16);
+            } else {
+              noteReminderInput.value = "";
+            }
+          }
+          noteMoreBackdrop.style.display = "flex";
+        };
+      }
+      if (noteMoreBackdrop) {
+        noteMoreBackdrop.addEventListener("click", (e) => {
+          if (e.target === noteMoreBackdrop) noteMoreBackdrop.style.display = "none";
+        });
+      }
+      if (closeNoteMoreBtn && noteMoreBackdrop) {
+        closeNoteMoreBtn.onclick = () => { noteMoreBackdrop.style.display = "none"; };
+      }
+      if (noteColorDots) {
+        noteColorDots.onclick = (e) => {
+          const btn = e.target.closest(".color-dot-btn");
+          const n = getActiveNoteObj();
+          if (!btn || !n) return;
+          n.color = btn.dataset.color || "";
+          noteColorDots.querySelectorAll(".color-dot-btn").forEach(b => b.classList.toggle("active", b === btn));
+          saveNotes();
+          render();
+          showSnack("Color updated");
+        };
+      }
+      if (noteArchiveBtn) {
+        noteArchiveBtn.onclick = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          n.archived = !n.archived;
+          if (n.archived) n.pinned = false;
+          noteArchiveBtn.textContent = n.archived ? "Unarchive" : "Archive";
+          saveNotes();
+          render();
+          showSnack(n.archived ? "Archived ✓" : "Unarchived ✓");
+        };
+      }
+      if (noteLockBtn) {
+        noteLockBtn.onclick = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          const pin = localStorage.getItem(PIN_KEY);
+          if (!pin) {
+            window.__openPinModal("set", (ok) => {
+              if (!ok) return;
+              n.locked = true;
+              noteLockBtn.textContent = "Unlock";
+              saveNotes();
+              render();
+              showSnack("Note locked 🔒");
+            });
+            return;
+          }
+          n.locked = !n.locked;
+          noteLockBtn.textContent = n.locked ? "Unlock" : "Lock";
+          saveNotes();
+          render();
+          showSnack(n.locked ? "Note locked 🔒" : "Note unlocked 🔓");
+        };
+      }
+      if (noteReminderInput) {
+        noteReminderInput.onchange = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          n.reminderAt = noteReminderInput.value ? new Date(noteReminderInput.value).getTime() : null;
+          n.reminderFired = false;
+          saveNotes();
+          render();
+          if ("Notification" in window && Notification.permission === "default") {
+            Notification.requestPermission();
+          }
+          showSnack("Reminder saved ⏰");
+        };
+      }
+      if (clearReminderBtn && noteReminderInput) {
+        clearReminderBtn.onclick = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          n.reminderAt = null;
+          noteReminderInput.value = "";
+          saveNotes();
+          render();
+          showSnack("Reminder cleared");
+        };
+      }
+      if (noteExportMdBtn) {
+        noteExportMdBtn.onclick = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          const md = `# ${n.title || "Untitled"}\n\n${n.body || ""}`;
+          const fname = `${(n.title || "note").replace(/[^a-z0-9\u0600-\u06FF_-]+/gi, "_")}.md`;
+          noteMoreBackdrop.style.display = "none";
+          openExportModal("Export Markdown (.md)", fname, md, "text/markdown;charset=utf-8");
+        };
+      }
+
+      if (backupBackdrop) {
+        backupBackdrop.addEventListener("click", (e) => {
+          if (e.target === backupBackdrop) backupBackdrop.style.display = "none";
+        });
+      }
+      if (pinBackdrop) {
+        pinBackdrop.addEventListener("click", (e) => {
+          if (e.target === pinBackdrop) pinBackdrop.style.display = "none";
+        });
+      }
+      if (exportBackdrop) {
+        exportBackdrop.addEventListener("click", (e) => {
+          if (e.target === exportBackdrop) exportBackdrop.style.display = "none";
+        });
+      }
+      if (homeMoreBtn && backupBackdrop) {
+        homeMoreBtn.onclick = () => { backupBackdrop.style.display = "flex"; };
+      }
+      if (closeBackupBtn && backupBackdrop) {
+        closeBackupBtn.onclick = () => { backupBackdrop.style.display = "none"; };
+      }
+      if (exportJsonBtn) {
+        exportJsonBtn.onclick = () => {
+          const data = JSON.stringify({ notes, folders, exportedAt: Date.now() }, null, 2);
+          const fname = `quick-notes-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          backupBackdrop.style.display = "none";
+          openExportModal("Export Backup (JSON)", fname, data, "application/json;charset=utf-8");
+        };
+      }
+      if (importJsonInput) {
+        importJsonInput.onchange = (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(reader.result);
+              if (Array.isArray(parsed.notes)) {
+                notes = parsed.notes;
+                if (Array.isArray(parsed.folders)) folders = parsed.folders;
+                saveNotes();
+                saveFolders();
+                render();
+                backupBackdrop.style.display = "none";
+                showSnack("Backup restored ✓");
+              }
+            } catch (err) {
+              showSnack("Invalid backup file");
+            }
+          };
+          reader.readAsText(file);
+        };
+      }
+      if (setPinBtn) {
+        setPinBtn.onclick = () => {
+          backupBackdrop.style.display = "none";
+          window.__openPinModal("set");
+        };
+      }
+
+      setInterval(() => {
+        if (document.hidden) return;
+        const now = Date.now();
+        let changed = false;
+        notes.forEach(n => {
+          if (n.reminderAt && !n.reminderFired && n.reminderAt <= now) {
+            n.reminderFired = true;
+            changed = true;
+            showSnack(`⏰ Reminder: ${n.title || "Note"}`);
+            if ("Notification" in window && Notification.permission === "granted") {
+              new Notification(n.title || "Quick Notes Reminder", { body: (n.body || "").slice(0, 100) });
+            }
+          }
+        });
+        if (changed) saveNotes();
+      }, 30000);
+
+      render();
+      checkShareSources();
+      document.addEventListener("DOMContentLoaded", checkShareSources);
+      window.addEventListener("focus", checkShareSources);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,544 @@
+> **⚠️ MANDATORY AI RULE: Whenever you add, modify, or remove any Bridge method, Activity, or core feature in this project, you MUST immediately update this README.md to reflect the changes before finishing your response.**
+
+# MiniApp Runner (Android)
+
+An offline-first Android host engine and runner for standalone HTML/JS/CSS MiniApps (`file://` or `http(s)://`), providing an unrestricted WebView runtime, native Media3 ExoPlayer, Android DownloadManager, Termux/Shizuku shell execution, scoped persistent storage, MediaStore & filesystem APIs, home screen widgets/shortcuts, rich notifications, keep-alive/media services, and a multi-tab sniffer browser slot.
+
+---
+
+## Architecture Overview
+
+### Core Design Principles
+- **Host Shell (`MainActivity` + `MainViewModel`)**: Scans local MiniApp directories (HTML files or subfolders containing `index.html`), manages app ordering/renaming, storage/backup controls, settings, and Android Share Sheet routing (`ACTION_SEND`).
+- **MiniApp Runtime (`WebAppActivity`)**: Runs each MiniApp in an unrestricted hardware-accelerated WebView with PiP support, injecting `NativeJsBridge` under both `window.Android` and `window.MiniApp` plus shared JS polyfills/Promise helpers from `MiniAppWebScripts`.
+- **Headless Background Runtime (`HeadlessMiniAppRunner`)**: Executes MiniApp JavaScript silently in the background (e.g., from notification action buttons, inline quick replies, or widget hotspot taps) using the exact same `NativeJsBridge` and `MiniAppWebScripts` API surface.
+- **Isolated Native Plugins**: Heavy or specialized native features live in self-contained packages (`player/`, `download/`, `sniffer/`, `media/`, `keepalive/`, `widget/`, `storage/`, `util/`) and are wired into `NativeJsBridge.kt` via thin 1–5 line delegators. **AI agents working on unrelated features should rely on this `README.md` rather than reading isolated plugin internals.**
+
+### Android Components (Activities, Services, Receivers, Providers)
+| Component | Type | Purpose |
+| :--- | :--- | :--- |
+| `.MainActivity` | Activity (`LAUNCHER`, `ACTION_SEND`) | Main launcher console, MiniApp library, reorder/storage/settings UI, Share Sheet router |
+| `.WebAppActivity` | Activity (`VIEW`, PiP enabled) | Foreground MiniApp WebView host container & browser sniffer slot |
+| `.player.ExoPlayerActivity` | Activity (PiP enabled) | Isolated fullscreen Media3 ExoPlayer video player |
+| `.media.MiniAppMediaService` | Foreground Service (`mediaPlayback`) | Native `MediaSessionCompat` lockscreen & media notification controls |
+| `.keepalive.MiniAppKeepAliveService` | Foreground Service (`specialUse`) | Opt-in keep-alive service so backgrounded MiniApps keep running timers/fetches |
+| `.bridge.TermuxResultReceiver` | BroadcastReceiver | Receives stdout/stderr/exitCode callbacks from Termux `RUN_COMMAND` |
+| `.bridge.HeadlessActionReceiver` | BroadcastReceiver | Launches headless JS action execution for notification/widget interactions |
+| `.util.NotificationActionReceiver` | BroadcastReceiver | Handles dynamic notification buttons & inline quick-reply payloads |
+| `.util.ScheduledNotificationReceiver` | BroadcastReceiver | Fires AlarmManager-scheduled and recurring notifications |
+| `.util.BootRestoreReceiver` | BroadcastReceiver | Restores scheduled notifications after reboot/package replace/time change |
+| `.storage.AutoBackupReceiver` | BroadcastReceiver | Triggers scheduled MiniApp data auto-backups |
+| `.widget.MiniAppWidgetProvider` | AppWidgetProvider | Full-bleed resizable 4x2 script/canvas Home Screen widget |
+| `.widget.MiniAppCompactWidgetProvider` | AppWidgetProvider | Compact 1x1 / 2x2 script/canvas Home Screen widget |
+| `androidx.core.content.FileProvider` | Provider | Generates `content://` URIs for `openFile` and `shareFile(s)` |
+| `rikka.shizuku.ShizukuProvider` | Provider | Shizuku binder provider for elevated shell execution |
+
+---
+
+## Folder Structure
+
+```text
+app/src/main/java/com/example/
+├── MainActivity.kt                  # Launcher UI, navigation modes (Apps / Reorder / Storage), Share Sheet router
+├── MainViewModel.kt                 # StateFlow state for scanned apps, ordering, renaming, storage & settings
+├── WebAppActivity.kt                # Foreground MiniApp WebView host, PiP, MediaSession, and Sniffer browser host
+│
+├── bridge/                          # WebView <-> Android JS Bridge & Headless Runner
+│   ├── NativeJsBridge.kt            # @JavascriptInterface registry exposed as window.Android & window.MiniApp
+│   ├── MiniAppWebScripts.kt         # Injected JS polyfills (Clipboard, Notification, MediaSession) & Promise wrappers
+│   ├── HeadlessMiniAppRunner.kt     # Silent background WebView runner for notification/widget actions
+│   ├── LiveMiniAppHostRegistry.kt   # Registry of active foreground WebAppActivity instances
+│   ├── NativeFileManagerBridge.kt   # Isolated native filesystem ops (list, stat, mkdir, copy, move, rename, delete)
+│   ├── NativeMediaStoreBridge.kt    # Isolated Android MediaStore queries, folder index, thumbnails & stream URLs
+│   ├── TermuxBridge.kt              # Silent Termux RUN_COMMAND intent launcher
+│   ├── TermuxResultReceiver.kt      # BroadcastReceiver routing Termux command output back to JS callbacks
+│   └── ShizukuBridge.kt             # Shizuku availability, permission, and elevated command executor
+│
+├── player/                          # Isolated Native Video Player Plugin (Media3 ExoPlayer)
+│   ├── ExoPlayerActivity.kt         # Fullscreen Compose + Media3 ExoPlayer (HLS/DASH/MKV/MP4, headers, subtitles, PiP)
+│   ├── InlineExoPlayerController.kt # Inline/underlay Media3 ExoPlayer (TextureView) behind transparent MiniApp WebView
+│   ├── InlineAudioDspProcessor.kt   # Universal Media3 PCM audio DSP (RBJ biquad EQ, RMS compressor, soft-knee limiter)
+│   ├── VideoOfflineCacheManager.kt  # Persistent Media3 SimpleCache (NoOpCacheEvictor) + targeted minute/MB pre-buffer engine
+│   └── VideoPlayerRequest.kt        # Playback request model, JSON/Intent parser, MIME & URI normalizer
+│
+├── download/                        # Isolated Native Download Plugin (Android DownloadManager)
+│   └── NativeDownloadHelper.kt      # Enqueue system background downloads (with headers/cookies), query status, cancel
+│
+├── torrent/                         # Isolated Embedded TorrServer Plugin (libtorrserver.so)
+│   └── TorrServerManager.kt         # Manages embedded arm64-v8a TorrServer process, RAM/Disk cache, and offline cleanup
+│
+├── sniffer/                         # Multi-Tab Headless/Overlay Browser, Media Sniffer & Native Ad/Popup Blocker
+│   ├── SnifferBrowserController.kt  # Multi-tab WebView slot controller, navigation, userscripts, JS eval, ad/popup blocking
+│   ├── BrowserAdBlockEngine.kt      # Fast O(1) HashSet host/subdomain ad, popunder & popup blocker (assets/adblock_hosts.txt)
+│   ├── MediaSnifferEngine.kt        # Intercepts & probes media streams/files via OkHttp HEAD/Range + cookies
+│   └── SniffedMediaItem.kt          # Data model for captured media URLs & metadata
+│
+├── storage/                         # Scoped App Storage & Automated Backups
+│   ├── MiniAppStorageManager.kt     # Per-MiniApp isolated KV storage, IDB registry, disk usage accounting
+│   ├── MiniAppStorageModels.kt      # Storage identity & stats models
+│   ├── MiniAppBackupManager.kt      # Export/import MiniApp storage & backups
+│   └── AutoBackupScheduler.kt       # Alarm-based automatic backup scheduler & receiver
+│
+├── media/
+│   └── MiniAppMediaService.kt       # MediaSessionCompat foreground service for lockscreen/media controls
+│
+├── keepalive/
+│   └── MiniAppKeepAliveService.kt   # Opt-in foreground service to prevent OS suspension of active MiniApps
+│
+├── widget/
+│   ├── MiniAppWidgetProvider.kt     # Full & compact Home Screen AppWidgetProviders + pinning helpers
+│   └── WidgetCanvasEngine.kt        # Renders HTML5 canvas PNGs & declarative KWGT-style JSON layers to bitmaps
+│
+├── util/
+│   ├── NotificationEngine.kt        # Basic, progress, rich canvas/image/action, and scheduled notifications
+│   ├── NotificationReceivers.kt     # Action/Reply, Scheduled, BootRestore, and HeadlessAction receivers
+│   └── ShortcutHelper.kt            # Pinned Home Screen shortcut creator with custom icons & deep links
+│
+├── scanner/
+│   └── DirectoryScanner.kt          # Scans root MiniApp directory for .html files and folder-based apps
+│
+├── model/
+│   └── MiniAppItem.kt               # Scanned MiniApp metadata model
+│
+└── ui/                              # Jetpack Compose Material 3 Launcher UI
+    ├── CraftComponents.kt           # Shared AMOLED craft UI primitives
+    ├── MiniAppCards.kt              # MiniApp list/grid cards & reorder controls
+    ├── MiniAppIconLoader.kt         # Loads favicons/local icons for MiniApp cards
+    ├── RenameMiniAppDialog.kt       # Dialog for updating HTML <title> & renaming source file/folder
+    ├── SettingsSheet.kt             # Root directory & runner configuration sheet
+    ├── ShareAndPinComponents.kt     # Share Sheet target picker & shortcut/widget pinning UI
+    ├── StorageManagerSheet.kt       # Per-app storage inspection, backup, and clear controls
+    └── theme/                       # Color.kt, Theme.kt, Type.kt (AMOLED dark theme)
+```
+
+---
+
+## JavaScript Bridge Reference (`window.Android` / `window.MiniApp`)
+
+Both `window.Android` and `window.MiniApp` point to the same native bridge (`window.MiniApp = window.Android`).  
+Whenever a method accepts a `callbackName`, the native side invokes `window[callbackName](parsedResult)` and also fires a `CustomEvent('miniapp_output', { detail: { callback, result } })`.
+
+### Built-in Automatic Polyfills & Globals
+Injected automatically by `MiniAppWebScripts`:
+- `window.IS_HEADLESS` (`boolean`): `true` when running inside `HeadlessMiniAppRunner`.
+- `navigator.clipboard.writeText(text)` / `navigator.clipboard.readText()`: Bridged directly to Android `ClipboardManager` (works on `file://`).
+- `new Notification(title, options)`: Bridged to Android notifications (supports rich options: `id`, `body`, `tag`, `subText`, `style`, `canvas`, `canvasData`, `expandedCanvasData`, `imagePath`, `largeIcon`, `silent`, `ongoing`, `autoCancel`, `onlyAlertOnce`, `accentColor`, `actions`, `data`).
+- `navigator.mediaSession`: Bridged to Android `MediaSessionCompat` foreground service (`MiniAppMediaService`).
+- Auto-widget sync on page load: `<script id="widget-config" type="application/json">` or `<canvas data-widget="true">`.
+
+### Optional `miniapp.json` Manifest (Folder-Based MiniApps)
+Place an optional `miniapp.json` next to `index.html` to configure native launch behavior before WebView finishes loading:
+```json
+{
+  "keepAlive": false,
+  "fullscreen": false,
+  "landscape": false,
+  "autoPip": false,
+  "virtualOrigin": false,
+  "torrServer": true
+}
+```
+- `"torrServer"`: Set to `true` (or an options object `{ "enabled": true, "cacheSizeMb": 512, "useDisk": true, "removeCacheOnDrop": false }`) to **pre-warm embedded TorrServer in parallel on `Dispatchers.IO`** as soon as the MiniApp launches, cutting startup latency dramatically.
+- `"virtualOrigin"`: Serves local MiniApp assets via `https://miniapp.local/` instead of `file:///` (with `Referrer-Policy: strict-origin-when-cross-origin`).
+
+---
+
+### 1. Native Video Player (Media3 ExoPlayer + NextLib FFmpeg)
+Plays MP4, MKV, WebM, HLS (`.m3u8`), DASH (`.mpd`), local device files (`/sdcard/...`, `file://`, `content://`), and localhost streams (`http://127.0.0.1:...`) in an isolated fullscreen player with hardware acceleration, **NextLib FFmpeg software audio fallback** (`NextRenderersFactory` with `EXTENSION_RENDERER_MODE_ON` & decoder fallback for EAC3, AC3, DTS, TrueHD, FLAC, Vorbis, Opus), custom HTTP headers, external subtitles (`.srt`, `.vtt`, `.ass`, `.ttml`), audio/subtitle track selection, speed (`0.5x–2.0x`), aspect ratio (`Fit`/`Zoom`/`Fill`), rotation, double-tap ±10s seek, and PiP.
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `playVideo(url)` | `url: string` | `boolean` | Opens fullscreen ExoPlayer for `url`. |
+| `playVideo(url, titleOrOptionsJson)` | `url: string`, `titleOrOptionsJson?: string` | `boolean` | Second arg can be a plain title string OR a JSON string `{ title, subtitleUrl, subtitleLanguage, headers, startPositionMs, startPositionSec, landscape }`. |
+| `playVideo(url, title, subtitleUrl)` | `url`, `title?`, `subtitleUrl?` | `boolean` | Plays video with title and external subtitle URL/path. |
+| `playVideo(url, title, subtitleUrl, headersJson)` | `url`, `title?`, `subtitleUrl?`, `headersJson?` | `boolean` | Plays video with title, subtitle, and JSON map of HTTP headers. |
+| `playVideoOptions(url, options)` *(JS helper)* | `url: string`, `options?: object` | `boolean` | Convenience wrapper accepting a plain JS object (auto-stringified). |
+
+```js
+// Simple playback with subtitle
+MiniApp.playVideo("https://example.com/movie.m3u8", "My Movie", "https://example.com/en.srt");
+
+// Full options with custom headers (e.g. from sniffer or TorrServer)
+MiniApp.playVideoOptions("https://cdn.example.com/stream.m3u8", {
+  title: "Episode 1",
+  subtitleUrl: "/sdcard/Download/ep1.srt",
+  headers: {
+    "Referer": "https://site.example.com/",
+    "User-Agent": "Mozilla/5.0",
+    "Cookie": MiniApp.getCookies("https://site.example.com/")
+  },
+  startPositionMs: 120000,
+  landscape: true
+});
+```
+
+---
+
+### 1B. Inline / Underlay Video Player (Custom HTML/CSS UI + Auto-UI Isolation + Offline Range Cache)
+Renders a `TextureView`-backed Media3 `PlayerView` (`useController = false`) directly **behind** the MiniApp `WebView` inside `WebAppActivity` without launching a separate Activity. Uses `NextRenderersFactory` (`EXTENSION_RENDERER_MODE_ON` + decoder fallback) so EAC3, AC3, DTS, and TrueHD audio tracks decode smoothly via FFmpeg whenever hardware decoders lack support.
+
+**Zero-Pain Custom UI & Fullscreen Architecture:**
+- **Auto-UI Isolation (`uiElement` & `keepElements`)**: Pass `uiElement: '#my-player-ui'` (selector or DOM Element) to `inlinePlayerStartEx()` or `inlinePlayerSetFullscreen(true, ...)` and the runner automatically hides all sibling page UI, clears ancestor transforms/backgrounds, pins your custom player overlay `fixed` (`100vw × 100vh`) with transparent background + GPU compositing layer (`isolation: isolate; transform: translateZ(0)`), enters true edge-to-edge Android immersive fullscreen extending underneath any selfie camera / display cutout (`ALWAYS` on API 30+, `SHORT_EDGES` on API 28–29) with zero status-bar spacer or side cutout pillar bars (preserving pre-existing Runner fullscreen via `isFullscreen()`), and locks orientation (`landscape` / `portrait` / `auto`)—eliminating leaked page text, landscape cutout pillar bars, and black-screen-with-sound bugs (native `requestFullscreen()` and Android Back button are synced cleanly with fullscreen isolation). Keep player modals inside `uiElement`, OR pass `keepElements: ['#my-toast', '#my-modal']` (or add `data-miniapp-exo-keep="1"` to any overlay element) to preserve external toasts/sheets while in fullscreen. Restores `LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT` and normal system-bar framing upon exiting fullscreen.
+- **Smooth Embedded Bounds (`slotElement`)**: Pass `slotElement: '#video-box'` in embedded mode and the runner makes only the slot ancestry transparent, tracks the slot via `ResizeObserver` + scroll/resize listeners, and positions `PlayerView` using zero-relayout `translationX/Y` with stage-edge `clipBounds` so scrolling never causes flicker or layout thrashing. Avoid `position: sticky` on `slotElement` over scrolling lists (place the video header outside the scrolling container or use a fixed-top layout).
+- **Auto-Restore Screen Brightness**: If a MiniApp adjusts window brightness via `setScreenBrightness(0.0..1.0)` while the inline player is active, stopping the inline player (`inlinePlayerStop()` / `inlinePlayerStopEx()`) or closing the MiniApp automatically restores brightness to system auto (`-1`).
+- **Universal Media3 PCM Audio DSP**: `inlinePlayerSetAudioPreset` and `inlinePlayerSetAudioDsp` run directly inside ExoPlayer's `DefaultAudioSink` (`InlineAudioDspProcessor` with hardware audio offload disabled) using RBJ biquad EQ filters, smooth RMS dynamic range compression, and a soft-knee limiter—delivering consistent, crisp audio across all Android devices.
+- **Resilient Progressive & Torrent Streaming**: Both inline and fullscreen ExoPlayers use **Ready-Then-Seek** (preparing progressive MKV/HTTP streams from `0` and seeking to `startPositionMs` once `STATE_READY` fires), `75s` read / `20s` connect timeouts, deep `DefaultLoadControl` buffers (`30s–90s`), 8 loadable retries (`1.5s–4s` backoff), and up to **3 automatic native error recoveries** (with automatic fallback to non-cached HTTP if a cache span fails) before surfacing an error.
+- **Persistent Offline Cache + Targeted Minute/MB Pre-Buffering**: Uses Media3 `SimpleCache` (`NoOpCacheEvictor` + `FLAG_IGNORE_CACHE_ON_ERROR`) tagged per MiniApp (`ownerStorageId`/`ownerTitle`) so buffered bytes are **never auto-deleted** until manually cleared (or when the owning MiniApp is deleted from the Runner). Call `inlinePlayerBufferRangeAsync({ startMinute: 30, durationMinutes: 20 })` to buffer an exact window (+ container header/tail index, skipping EOF tail fetches on localhost/TorrServer so live playback is never starved) and stop cleanly. When Wi-Fi is OFF (or TorrServer isn't running), `inlinePlayerStartEx()` automatically switches to pure disk-cache playback (`offlineMode: true`)—or pass `offlineOnly: true` / start directly by `cacheKey` with an empty URL.
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `inlinePlayerStart(url)` | `url: string` | `boolean` | Starts fullscreen underlay ExoPlayer and makes WebView transparent. |
+| `inlinePlayerStart(url, optionsJson)` | `url: string`, `optionsJson?: string` | `boolean` | Starts underlay player with JSON options: `{ title, headers, subtitleUrl, subtitleLanguage, startPositionMs, startPositionSec, autoPlay, loop, speed, volume, muted, resizeMode, fullscreen, x, y, width, height, subtitleBottomPadding, cacheKey, cacheEnabled, offlineOnly }`. |
+| `inlinePlayerStartEx(url, options)` *(JS helper)* | `url: string`, `options?: object` | `boolean` | Recommended starter accepting `{ uiElement, keepElements, slotElement, fullscreen, landscape, orientation, ...nativeOptions }`. Automatically handles UI isolation, transparency, `ResizeObserver` bounds tracking, native fullscreen, and rotation. |
+| `inlinePlayerSetFullscreen(enabled, orientationOrOptions?)` *(JS helper)* | `enabled: boolean`, `'landscape'\|'portrait'\|'auto' \| { orientation?, landscape?, uiElement?, keepElements?, slotElement? }` | `boolean` | Cleanly toggles between isolated fullscreen + native rotation (defaults to `'landscape'`) and embedded `slotElement` mode (`'auto'` rotation). Dispatches `miniapp_inline_fullscreen`. |
+| `inlinePlayerStopEx()` *(JS helper)* | — | `boolean` | Tears down UI isolation CSS/observers, restores fullscreen & `'auto'` orientation, restores screen brightness if adjusted during playback, and stops ExoPlayer. |
+| `inlinePlayerPlay()` | — | `boolean` | Starts or resumes playback (restarts from 0 if ended). |
+| `inlinePlayerPause()` | — | `boolean` | Pauses playback. |
+| `inlinePlayerSeek(ms)` | `ms: number` | `boolean` | Seeks to timestamp in milliseconds. |
+| `inlinePlayerSetSpeed(speed)` | `speed: number` | `boolean` | Sets playback speed (`0.25` to `4.0`). |
+| `inlinePlayerSetVolume(volume)` | `volume: number` | `boolean` | Sets audio volume (`0.0` to `1.0`). |
+| `inlinePlayerSetMuted(muted)` | `muted: boolean` | `boolean` | Mutes or unmutes audio while remembering previous volume. |
+| `inlinePlayerSetResizeMode(mode)` | `mode: 'fit'\|'zoom'\|'fill'\|'fixed_width'\|'fixed_height'` | `boolean` | Changes video aspect ratio / crop mode. |
+| `inlinePlayerSetBounds(x, y, width, height)` | CSS px / dp numbers | `boolean` | Positions & resizes the underlay `PlayerView` via smooth translation + stage clipping. Pass `0, 0, 0, 0` for fullscreen. |
+| `inlinePlayerSyncElement(elOrSelector)` *(JS helper)* | `Element \| string` | `boolean` | Reads `getBoundingClientRect()` of a DOM element and aligns the underlay video behind it. |
+| `inlinePlayerSetSubtitle(subtitleUrl, language?)` | `subtitleUrl?`, `language?` | `boolean` | Hot-swaps or removes (`""`/`null`) external `.srt`/`.vtt`/`.ass` subtitle mid-playback without losing position. |
+| `inlinePlayerGetTracks()` / `inlinePlayerGetTracksObj()` | — | `string` (JSON) / `object` | Returns `{ audio: [...], subtitles: [...] }` with `{ id, groupIndex, trackIndex, label, language, selected }`. |
+| `inlinePlayerSelectTrack(trackType, groupIndex, trackIndex)` | `trackType: 'audio'\|'subtitle'`, `groupIndex`, `trackIndex` | `boolean` | Selects an audio/subtitle track. Pass `-1, -1` to disable subtitles or reset audio to Auto. |
+| `inlinePlayerGetState()` / `inlinePlayerGetStateObj()` | — | `string` (JSON) / `object` | Instant state snapshot (`active`, `isPlaying`, `state`, `positionMs`, `durationMs`, `bufferedPositionMs`, `speed`, `volume`, `muted`, `videoWidth`, `videoHeight`, `resizeMode`, `cacheKey`, `offlineMode`, `cachedBytes`). |
+| `inlinePlayerBufferRange(optionsJson, callbackName?)` / `inlinePlayerBufferRangeAsync(options)` | `{ startMs?, startSec?, startMinute?, durationMinutes?, minutes?, durationSec?, durationMs?, sizeMb?, url?, cacheKey?, title?, totalDurationMs?, totalBytes?, headers? }` | `Promise<object>` | Pre-buffers an exact minute/MB window starting from `startMs` (defaults to current playback position) + 2 MB header/tail index into persistent disk cache, then stops cleanly. Emits live `prebuffer` events. |
+| `inlinePlayerCancelBuffer()` | — | `boolean` | Cancels an active `inlinePlayerBufferRange` job while keeping already-buffered bytes on disk. |
+| `inlinePlayerSetAudioPreset(preset)` | `'off'\|'voice'\|'cinema'\|'night'\|'bass'` | `boolean` | Applies universal Media3 PCM DSP preset (biquad EQ + optional RMS dynamic compressor + soft-knee limiter) directly in ExoPlayer's audio pipeline. |
+| `inlinePlayerSetAudioDsp(configJson)` | `{ enabled?, loudnessMb?, loudnessDb?, compressor?, bandGainsMb?, bands?: [{freqHz, gainMb\|gainDb, q?, type?: 'peaking'\|'lowshelf'\|'highshelf'}] }` | `boolean` | Applies custom MiniApp-defined parametric biquad EQ bands, loudness gain, and dynamic range compression directly in ExoPlayer's PCM pipeline. |
+| `inlinePlayerStop()` | — | `boolean` | Stops and releases ExoPlayer, restores brightness if adjusted during playback, hides underlay, and restores opaque black WebView background (also auto-cleans UI isolation). |
+| `videoCacheResolveKey(url)` | `url: string` | `string` | Computes deterministic cache key for any HTTP/TorrServer stream URL. |
+| `videoCacheList(callbackName?)` / `videoCacheListAsync()` | — | `Promise<object>` | Lists all persistent offline cached videos (`{ ok, count, totalCachedBytes, totalCachedMb, items: [...] }`). |
+| `videoCacheInfo(cacheKey, callbackName?)` / `videoCacheInfoAsync(cacheKey)` | `cacheKey: string` | `Promise<object>` | Returns cached bytes, MB, `canPlayOffline`, `url`, `title`, `durationMs`, and merged `ranges: [{ startMs, endMs }]`. |
+| `videoCacheDelete(cacheKey, callbackName?)` / `videoCacheDeleteAsync(cacheKey)` | `cacheKey: string` | `Promise<object>` | Permanently deletes one video's offline cache from disk (`{ ok, cacheKey, freedBytes, freedMb }`). |
+| `videoCacheClearAll(callbackName?)` / `videoCacheClearAllAsync()` | — | `Promise<object>` | Clears all persistent offline video caches (`{ ok, removedCount, freedBytes, freedMb }`). |
+
+**Inline Player Events (dispatched every 300ms for `timeupdate` & on state transitions):**
+- Listen via `window.addEventListener('miniapp_inline_player', (e) => { ... })` or define `window.onInlinePlayerEvent = (detail) => { ... }` (latest snapshot also stored in `window.INLINE_PLAYER_STATE`).
+- `detail.type`: `'started' | 'buffering' | 'ready' | 'playing' | 'paused' | 'timeupdate' | 'ended' | 'tracks' | 'videoSize' | 'speed' | 'volume' | 'resize' | 'prebuffer' | 'offline_buffer_end' | 'error' | 'stopped'`.
+- Fullscreen toggle event: `window.addEventListener('miniapp_inline_fullscreen', (e) => { /* e.detail.fullscreen */ })`.
+
+```js
+// 1. Listen for playback, tracks, pre-buffer progress & offline end-of-buffer events:
+window.addEventListener("miniapp_inline_player", (e) => {
+  const s = e.detail;
+  if (s.type === "timeupdate") updateMyCustomSeekbar(s.positionMs, s.durationMs);
+  else if (s.type === "tracks") renderMyCustomSubtitleMenu(s.tracks.subtitles, s.tracks.audio);
+  else if (s.type === "prebuffer") updateBufferProgress(s.prebuffer.progress, s.prebuffer.cachedMinutes);
+  else if (s.type === "offline_buffer_end") showToast("Reached end of offline buffered segment");
+});
+
+// 2. Start embedded in #video-slot with custom #player-ui ready for 1-tap fullscreen:
+MiniApp.inlinePlayerStartEx(streamUrl, {
+  title: "Movie Title",
+  slotElement: "#video-slot",
+  uiElement: "#my-custom-player-ui",
+  resizeMode: "fit"
+});
+
+// 3. Toggle isolated Landscape Fullscreen (zero leaked page elements, zero black screen):
+MiniApp.inlinePlayerSetFullscreen(true, "landscape");
+MiniApp.inlinePlayerSetFullscreen(false, "auto");
+
+// 4. Seek to Minute 30 and buffer exactly 20 minutes to disk (stops automatically, playable with Wi-Fi OFF!):
+MiniApp.inlinePlayerSeek(30 * 60 * 1000);
+const bufRes = await MiniApp.inlinePlayerBufferRangeAsync({
+  startMinute: 30,
+  durationMinutes: 20
+});
+// Later with Wi-Fi OFF (even if TorrServer is stopped), play straight from disk cache:
+MiniApp.inlinePlayerStartEx("", {
+  cacheKey: bufRes.cacheKey,
+  offlineOnly: true,
+  startPositionMs: 30 * 60 * 1000,
+  uiElement: "#my-custom-player-ui",
+  fullscreen: true,
+  landscape: true
+});
+
+// 5. Inspect & delete offline cache ONLY when the user taps Delete:
+const cached = await MiniApp.videoCacheListAsync();
+await MiniApp.videoCacheDeleteAsync(bufRes.cacheKey);
+MiniApp.inlinePlayerStopEx();
+```
+
+---
+
+### 1C. Embedded TorrServer (Termux-Free Torrent Streaming & Offline Disk Cache)
+Bundles the official `arm64-v8a` `YouROK/TorrServer` Go binary as `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` automatically during GitHub Actions Release builds (no Termux required). Runs locally on `http://127.0.0.1:8090` with a faster `80`-peer default connection limit (`connectionsLimit`, bounded `5..250`) and streams directly into `inlinePlayerStartEx()` or `playVideoOptions()`. Supports persistent **Disk Cache** (`useDisk: true`, `removeCacheOnDrop: false`) stored in Android's Cache directory (`externalCacheDir/torrserver/cache`, so Android "Clear Cache" and the Runner Storage Console can reclaim it safely without wiping MiniApp user data), **parallel pre-warming** via `"torrServer": true` in `miniapp.json`, **per-MiniApp hash ownership tracking** (auto-cleaned on MiniApp deletion), and **2-minute idle auto-shutdown** after all client MiniApps close.
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `isTorrServerAvailable()` | — | `boolean` | Checks if embedded `libtorrserver.so` is bundled in this APK. |
+| `torrServerGetBaseUrl()` | — | `string` | Returns active base URL (default `"http://127.0.0.1:8090"`). |
+| `torrServerGetStreamUrl(magnetOrHash, fileIndex, fileName?)` | `string`, `number`, `string?` | `string` | Builds a direct HTTP stream URL (`.../stream/<name>?link=...&index=...&play`) ready for ExoPlayer. |
+| `torrServerStart(optionsJson?, callbackName?)` / `torrServerStartAsync(options?)` | `{ port?, cacheSizeMb?, useDisk?, removeCacheOnDrop?, readerReadAHead?, preloadCache?, savePath?, connectionsLimit? }` | `Promise<object>` | Starts embedded TorrServer (or reuses running instance), waits for `/echo`, applies buffer/disk settings, and resolves to `{ ok, running, port, url, version, cacheDir, error? }`. |
+| `torrServerConfigure(settingsJson, callbackName?)` / `torrServerConfigureAsync(settings)` | settings object | `Promise<object>` | Dynamically updates TorrServer `BTSets` (`cacheSizeMb`, `useDisk`, `removeCacheOnDrop`, `readerReadAHead`, `preloadCache`, `savePath`, `connectionsLimit`). |
+| `torrServerStatus(callbackName?)` / `torrServerStatusAsync()` | — | `Promise<object>` | Returns `{ available, running, port, url, version, cacheDir, cacheBytes, cacheFiles }`. |
+| `torrServerClearCache(hash?, callbackName?)` / `torrServerClearCacheAsync(hash?)` | optional torrent `hash` (omit or `""` to clear all) | `Promise<object>` | Removes one torrent or wipes all torrents & persistent disk cache files (`{ ok, freedBytes, remainingCacheBytes, remainingCacheFiles }`). |
+| `torrServerStop()` | — | `boolean` | Gracefully shuts down the embedded TorrServer process (preserves disk cache if `removeCacheOnDrop: false`). |
+
+```js
+// 1. Start embedded TorrServer with persistent offline Disk Cache (e.g., 512 MB buffer, never auto-deleted)
+const srv = await MiniApp.torrServerStartAsync({
+  cacheSizeMb: 512,
+  useDisk: true,
+  removeCacheOnDrop: false,
+  readerReadAHead: 95,
+  preloadCache: 50
+});
+
+// 2. Add magnet via TorrServer HTTP API (using CORS-free fetchAsync) to inspect files & hash
+const addRes = await MiniApp.fetchAsync(srv.url + "/torrents", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ action: "add", link: magnetUri, save_to_db: true })
+});
+const info = JSON.parse(addRes.text);
+
+// 3. Stream directly into Inline ExoPlayer (with NextLib FFmpeg audio support)
+const streamUrl = MiniApp.torrServerGetStreamUrl(info.hash, 1, "movie.mkv");
+MiniApp.inlinePlayerStartEx(streamUrl, { resizeMode: "fit" });
+
+// 4. Delete cached torrent data only when user chooses to free space
+await MiniApp.torrServerClearCacheAsync(info.hash); // or pass "" to clear all
+```
+
+---
+
+### 2. Native Android DownloadManager
+Enqueues background system downloads saved to Android `Downloads` with live system notification progress. Automatically attaches WebView cookies for the URL if no `Cookie` header is explicitly provided.
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `downloadFile(url)` | `url: string` | `string` (JSON) | Starts background download with auto-detected filename. Returns `{ ok, downloadId, fileName, directory, error? }`. |
+| `downloadFile(url, fileName)` | `url`, `fileName?` | `string` (JSON) | Starts download with custom filename. |
+| `downloadFile(url, fileName, headersJson)` | `url`, `fileName?`, `headersJson?` | `string` (JSON) | Starts download with custom HTTP headers JSON string. |
+| `downloadFileEx(url, fileName, headers)` *(JS helper)* | `url`, `fileName?`, `headers?: object\|string` | `object` | Same as `downloadFile`, accepts a JS headers object and returns a parsed JS object. |
+| `getDownloadStatus(downloadId)` | `downloadId: number` | `string` (JSON) | Queries DownloadManager status (`pending`/`running`/`paused`/`successful`/`failed`, `progress`, `bytesDownloaded`, `totalBytes`, `localUri`, `title`, `reason`). |
+| `getDownloadStatusObj(downloadId)` *(JS helper)* | `downloadId: number` | `object` | Parsed JS object version of `getDownloadStatus`. |
+| `cancelDownload(downloadId)` | `downloadId: number` | `boolean` | Cancels and removes the download from Android DownloadManager. |
+
+```js
+const dl = MiniApp.downloadFileEx("https://example.com/video.mp4", "video.mp4", {
+  Referer: "https://example.com/"
+});
+if (dl.ok) {
+  const status = MiniApp.getDownloadStatusObj(dl.downloadId);
+  console.log(status.status, status.progress + "%");
+}
+```
+
+---
+
+### 3. CORS-Free HTTP Fetch (OkHttp)
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `fetchNative(url, optionsJson, callbackName)` | `url`, `optionsJson?`, `callbackName?` | `void` | Callback-based OkHttp request bypassing CORS. Options: `{ method, headers, body, timeoutMs }`. |
+| `fetchAsync(url, options)` *(JS helper)* | `url: string`, `options?: object` | `Promise<object>` | Promise wrapper resolving to `{ ok, status, statusText, url, headers, text, truncated?, error? }` (16 MB body cap). |
+
+```js
+const res = await MiniApp.fetchAsync("https://api.example.com/data", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "User-Agent": "CustomAgent" },
+  body: JSON.stringify({ q: "test" }),
+  timeoutMs: 15000
+});
+if (res.ok) console.log(JSON.parse(res.text));
+```
+
+---
+
+### 4. Termux & Shizuku Shell Execution
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `isTermuxInstalled()` | — | `boolean` | Checks if `com.termux` is installed. |
+| `isTermuxPermissionGranted()` | — | `boolean` | Checks `com.termux.permission.RUN_COMMAND`. |
+| `isTermuxReady()` | — | `boolean` | Returns `true` if Termux is installed and permitted. |
+| `runTermux(command)` | `command: string` | `string` | Runs a silent Termux command (fire-and-forget or returns execution token). |
+| `runTermux(command, secondArg)` | `command`, `argsOrCallback?` | `string` | Second arg can be args or callback name. |
+| `runTermux(command, argsJsonOrString, callbackName)` | `command`, `args?`, `callbackName?` | `string` | Runs command with args (JSON array or string) and dispatches result JSON to `callbackName`. |
+| `runTermuxAdvanced(executable, argsJson, workDir, background, callbackName)` | 5 args | `string` | Runs explicit executable with working directory and callback. |
+| `runTermuxAsync(cmd, args)` *(JS helper)* | `cmd: string`, `args?: string\|string[]` | `Promise<object>` | Promise wrapper returning Termux stdout/stderr/exitCode result. |
+| `isShizukuAvailable()` | — | `boolean` | Checks if Shizuku binder is active. |
+| `isShizukuPermissionGranted()` | — | `boolean` | Checks Shizuku permission state. |
+| `requestShizukuPermission(callbackName)` | `callbackName?: string` | `void` | Prompts user for Shizuku permission; returns `{ granted, requestCode }`. |
+| `runShizuku(command, callbackName)` | `command`, `callbackName?` | `void` | Executes elevated shell command via Shizuku. |
+| `runShizukuAsync(cmd)` *(JS helper)* | `cmd: string` | `Promise<object>` | Promise wrapper for `runShizuku`. |
+
+```js
+const out = await MiniApp.runTermuxAsync("yt-dlp", ["--version"]);
+const sh = await MiniApp.runShizukuAsync("pm list packages -3");
+```
+
+---
+
+### 5. Scoped Persistent Storage & Paths
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `getAppDir()` / `getDataDir()` | — | `string` | Returns current MiniApp folder path / private data directory path. |
+| `storageGet(key)` | `key: string` | `string` | Reads scoped persistent value for this MiniApp. |
+| `storageSet(key, value)` | `key`, `value` | `boolean` | Writes scoped persistent key-value pair. |
+| `storageRemove(key)` | `key: string` | `boolean` | Removes a single key. |
+| `storageClear()` | — | `boolean` | Clears all scoped storage keys for this MiniApp. |
+| `storageGetAll()` | — | `string` (JSON) | Returns all key-value pairs as a JSON object string. |
+| `getAppStorageInfo()` | — | `string` (JSON) | Returns storage footprint & metadata for current MiniApp. |
+
+*(Internal sync hooks `__storageLoadAll`, `__storageSet`, `__storageRemove`, `__storageClear`, `__idbRegister`, `__idbUnregister`, `__idbReportSize`, `__idbAckDeletes` are managed automatically by the storage shim.)*
+
+**Runner Storage Console & Automatic Cleanup:**
+- Deleting a MiniApp from the launcher automatically cleans up its `Data/<folder>` directory, scoped KV & IndexedDB (`file:///` + `https://miniapp.local/`), owned ExoPlayer offline video caches, and owned TorrServer torrent hashes.
+- The in-app **Storage Console** displays per-app storage, **Offline Video Cache** (expandable per-video delete + Clear All), **TorrServer Cache** (live `RUNNING`/`IDLE` status, Clear Cache, Stop & Wipe), and **Orphaned `Data/` Folders** with 1-tap cleanup.
+
+---
+
+### 6. Native Filesystem & External File Intents
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `readFile(filePath)` | `filePath: string` | `string` | Reads UTF-8 file text. |
+| `writeFile(filePath, content)` | `filePath`, `content` | `boolean` | Writes UTF-8 content to file (creates parent dirs). |
+| `fileExists(filePath)` | `filePath: string` | `boolean` | Checks if path exists. |
+| `listFiles(dirPath)` | `dirPath: string` | `string` (JSON) | Lists file names in directory. |
+| `listDirectory(dirPath, optionsJson?)` | `dirPath`, `optionsJson?` | `string` (JSON) | Detailed directory listing with metadata/sorting/filtering. |
+| `getFileInfo(filePath)` | `filePath: string` | `string` (JSON) | Returns file size, timestamps, type, permissions. |
+| `getStorageStats(path?)` | `path?: string` | `string` (JSON) | Disk total/free/available space stats. |
+| `mkdir(dirPath)` | `dirPath: string` | `boolean` | Creates directory recursively. |
+| `deleteFile(filePath)` / `deleteRecursive(filePath)` | `filePath: string` | `boolean` | Deletes a file or recursively deletes a folder. |
+| `renameFile(srcPath, destPathOrNewName)` | `srcPath`, `dest` | `boolean` | Renames file/folder. |
+| `moveFile(srcPath, destPath)` / `copyFile(srcPath, destPath)` | `srcPath`, `destPath` | `boolean` | Moves or copies file/folder. |
+| `scanMediaFile(filePath)` | `filePath: string` | `boolean` | Triggers Android MediaScanner so file appears in gallery/MediaStore. |
+| `openFile(filePath, mimeType?)` | `filePath`, `mimeType?` | `boolean` | Opens local file in an external Android app via `FileProvider`. |
+| `shareFile(filePath, mimeType?, title?)` | `filePath`, `mimeType?`, `title?` | `boolean` | Opens Android Share Sheet for a single local file. |
+| `shareFiles(pathsJson, mimeType?, title?)` | `pathsJson` (JSON array), `mimeType?`, `title?` | `boolean` | Shares multiple local files via `ACTION_SEND_MULTIPLE`. |
+| `fileOpNative(opName, argsJson, callbackName)` | `opName`, `argsJson?`, `callbackName?` | `void` | Offloads filesystem operations to `Dispatchers.IO`. |
+
+**Async Promise Helpers (`MiniAppWebScripts`):**
+- `listDirectoryAsync(dirPath, options)`
+- `getStorageStatsAsync(path)`
+- `getFileInfoAsync(path)`
+- `mkdirAsync(dirPath)`
+- `deleteFileAsync(path, recursive)`
+- `deleteRecursiveAsync(path)`
+- `renameFileAsync(srcPath, destPathOrName)`
+- `moveFileAsync(srcPath, destPath)`
+- `copyFileAsync(srcPath, destPath)`
+
+---
+
+### 7. Native MediaStore & Thumbnails
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `queryMedia(optionsJson?)` / `queryMedia(type, limit, offset)` | options JSON or `(type, limit, offset)` | `string` (JSON) | Queries device images/videos/audio from Android MediaStore. |
+| `queryMediaNative(optionsJson, callbackName)` / `queryMediaAsync(optionsOrType, limit?, offset?)` | options/type | `Promise<object>` | Async MediaStore query. |
+| `getMediaFolders(type?)` / `getMediaFoldersNative(type?, callbackName)` / `getMediaFoldersAsync(type?)` | `type?: 'all'\|'image'\|'video'\|'audio'` | `string` / `void` / `Promise` | Lists media buckets/folders with item counts. |
+| `getMediaStoreVersion(type?)` / `getMediaStoreVersionNative(type?, callbackName)` / `getMediaStoreVersionAsync(type?)` | `type?` | `string` / `void` / `Promise` | Returns change-detection version fingerprint for caching. |
+| `getThumbnailUrl(pathOrUri, size?, mediaType?, dateModifiedMs?)` | `pathOrUri`, `size?`, `mediaType?`, `dateModifiedMs?` | `string` | Local WebView-loadable thumbnail URL. |
+| `getMediaStreamUrl(pathOrUri)` | `pathOrUri: string` | `string` | Local WebView-streamable URL for device media. |
+| `getThumbnailBase64(pathOrUri, size?)` | `pathOrUri`, `size?` | `string` | Synchronous base64 thumbnail. |
+| `getThumbnailNative(pathOrUri, size, mediaType, callbackName)` / `getThumbnailAsync(pathOrUri, size?, mediaType?)` | `pathOrUri`, `size?`, `mediaType?` | `Promise<object>` | Async thumbnail generator. |
+| `clearThumbnailCache()` | — | `boolean` | Clears cached thumbnails on disk. |
+
+---
+
+### 8. Notifications, MediaSession, KeepAlive & Headless Actions
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `showNotification(title, message)` / `showNotification(id, title, message)` | `id?`, `title`, `message` | `boolean` | Shows standard Android notification. |
+| `showProgressNotification(id, title, message, currentProgress, maxProgress)` | 5 args | `boolean` | Shows/updates progress bar notification. |
+| `showRichNotification(configJson)` | `configJson: string` | `boolean` | Rich notification with custom canvas/image, accent color, actions, inline quick reply, ongoing/silent flags. |
+| `showRichNotificationFromCanvas(canvasOrSelector, options)` *(JS helper)* | element/selector, options | `boolean` | Converts `<canvas>` to PNG and calls `showRichNotification`. |
+| `scheduleNotification(configJson)` | `configJson: string` | `boolean` | Schedules future or recurring notification via `AlarmManager` (persists across reboots). |
+| `cancelScheduledNotification(id)` | `id: number` | `boolean` | Cancels a scheduled notification by ID. |
+| `getScheduledNotifications()` | — | `string` (JSON) | Lists all active scheduled notifications. |
+| `dismissNotification(id)` / `dismissNotification(tag, id)` / `dismissAllNotifications()` | `tag?`, `id?` | `boolean` | Dismisses one or all notifications. |
+| `updateMediaSession(configJson)` / `clearMediaSession()` | `configJson` | `boolean` | Updates or stops native lockscreen `MediaSessionCompat` controls. |
+| `setKeepAlive(enabled)` / `isKeepAliveEnabled()` | `enabled: boolean` | `boolean` | Toggles foreground keep-alive service for backgrounded MiniApps. |
+| `isHeadless()` | — | `boolean` | Returns `true` if running in `HeadlessMiniAppRunner`. |
+| `getPendingAction()` / `clearPendingAction()` | — | `string` / `void` | Reads/clears pending notification button, reply, or widget hotspot payload. |
+| `finishHeadlessAction()` | — | `void` | Signals headless runner that background JS task is finished. |
+
+---
+
+### 9. Home Screen Widgets & Shortcuts
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `createShortcut(name?, appPath?, iconPath?)` | optional strings | `boolean` | Pins a Home Screen shortcut launching this (or target) MiniApp with optional custom icon. |
+| `updateWidget(jsonOrText)` / `updateWidget(title, line1, line2, imagePath, targetApp)` | config JSON, base64 canvas, draw array, or 5 strings | `boolean` | Updates the MiniApp Home Screen widget. |
+| `renderWidgetCanvas(base64OrPathOrJson)` / `updateWidgetCanvas(base64OrPathOrJson, targetApp?)` | dataURL/path/JSON, `targetApp?` | `boolean` | Paints an HTML5 `<canvas>` PNG directly onto the full-bleed widget. |
+| `captureCanvasToWidget(canvasOrSelector, targetApp?)` *(JS helper)* | element/selector, `targetApp?` | `boolean` | Captures `<canvas>` and calls `updateWidgetCanvas`. |
+| `drawWidget(elementsJsonArray)` | JSON array string | `boolean` | Declarative KWGT-style JSON canvas painter (`rect`, `dial`, `chart`, `progressBar`, `text`, `badge`, `image`, `line`). |
+| `getWidgetConfig()` / `hasWidget()` | — | `string` / `boolean` | Reads current widget JSON config or checks if `widget.json` exists. |
+| `pinWidget(configJsonOrAppName?, isCompact?)` | optional config/app, `isCompact?: boolean` | `boolean` | Prompts launcher to pin full (4x2) or compact (1x1/2x2) widget. |
+
+---
+
+### 10. Multi-Tab Browser Slot & Media Sniffer
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `browserSetViewport(topDp, bottomDp, visible)` | `number`, `number`, `boolean` | `boolean` | Positions/toggles the native multi-tab browser viewport overlay. |
+| `browserCreateTab(url?, optionsJson?)` | `url?`, `optionsJson?` | `string` | Creates a browser tab and returns its `tabId`. |
+| `browserSwitchTab(tabId)` / `browserCloseTab(tabId)` / `browserCloseAllTabs()` | `tabId` | `boolean` | Switches or closes browser tabs. |
+| `browserGetTabs()` | — | `string` (JSON) | Returns JSON list of open tabs and states. |
+| `browserNavigate(url, headersJson?, tabId?)` | `url`, `headersJson?`, `tabId?` | `boolean` | Navigates tab to URL with optional headers. |
+| `browserGoBack(tabId?)` / `browserGoForward(tabId?)` / `browserReloadOrStop(tabId?)` | `tabId?` | `boolean` | Standard tab navigation controls. |
+| `browserSetUserAgent(uaString?, tabId?)` / `browserSetTextZoom(percent)` | `ua?`, `tabId?` / `percent` | `boolean` | Customizes tab User-Agent or text zoom. |
+| `browserFindInPage(query)` / `browserFindNext(forward)` / `browserClearFind()` | `query` / `forward` | `boolean` | In-page text search controls. |
+| `browserClearSiteData()` / `browserClearCache()` / `browserClearCookies()` | — | `boolean` | Clears browser site storage, cache, or cookies. |
+| `browserSetSnifferEnabled(enabled)` | `enabled: boolean` | `boolean` | Enables/disables media request sniffing. |
+| `browserSetAdBlockEnabled(enabled)` | `enabled: boolean` | `boolean` | Enables/disables native O(1) domain, rotating popunder path (`/r<hex>/<zone>`, `/api/rt`), and redirect blocking (direct media streams are never blocked). |
+| `browserSetPopupBlockEnabled(enabled)` | `enabled: boolean` | `boolean` | Enables/disables smart 1DM+-style popup blocking (allows real user-tapped clean `<a target="_blank">` links with a 4s bounce-back guard; blocks script/overlay hijacks). |
+| `browserSetAdBlockConfig(configJson)` / `browserSetAdBlockConfigEx(config)` | `{ adBlockEnabled?, popupBlockEnabled?, strictAllPopups?, allowlistHosts?, popupAllowlistHosts?, customBlockHosts?, customAllowHosts?, customBlockPatterns? }` | `boolean` | Updates runtime ad/popup blocker settings, 1-tap per-site allowlists, and custom block/allow domains or URL patterns. |
+| `browserSetAdBlockFilterFiles(pathsJson)` / `browserSetAdBlockFilterFilesEx(paths)` | JSON array or string[] of local file paths | `boolean` | Loads extra hosts/Adblock (`\|\|domain^`) filter files asynchronously on `Dispatchers.IO` into the O(1) HashSet. |
+| `browserUpdateAdBlockLists(urlsJson, callbackName)` / `browserUpdateAdBlockListsAsync(urls, callbackName?)` | JSON array or string[] of filter list URLs (StevenBlack, HaGeZi, OISD, AdGuard DNS, etc.) | `Promise<{ ok, hostCount, filesUpdated, failedUrls? }>` | Downloads & persists remote hosts/Adblock lists in `filesDir/adblock_lists/`, auto-loaded on future launches. |
+| `browserSetUserscripts(scriptsJson)` | `scriptsJson?: string` | `boolean` | Injects custom userscripts into browser tabs. |
+| `browserEvalJs(code, tabId?, callbackName?)` / `browserEvalJsAsync(code, tabId?)` | `code`, `tabId?` | `void` / `Promise` | Evaluates JS inside a browser tab and returns result. |
+| `getSniffedMedia()` / `clearSniffedMedia()` | — | `string` (JSON) / `boolean` | Reads or clears captured video/audio/file stream URLs. |
+| `getCookies(url)` | `url: string` | `string` | Reads Android `CookieManager` cookie header string for `url`. |
+
+**Browser & Sniffer Window Events:**
+- `miniapp_sniffed_media` / `window.onSniffedMedia(item)` (`window.LAST_SNIFFED_MEDIA`)
+- `miniapp_download_requested` / `window.onDownloadRequested(item)` (`window.LAST_DOWNLOAD_REQUEST`)
+- `miniapp_browser_state` / `window.onBrowserStateChanged(state)` (`window.BROWSER_STATE` — includes `adBlockEnabled`, `popupBlockEnabled`, `strictAllPopups`, `adBlockHostCount`, `blockedAdsCount`, `blockedPopupsCount`, `totalBlockedAdsCount`, `siteAllowlisted`, `popupAllowlisted`, and per-tab `blockedAdsCount`)
+- `miniapp_popup_blocked` / `window.onPopupBlocked(info)` (`window.LAST_POPUP_BLOCKED` — `{ tabId, pageUrl, targetUrl, isUserGesture, reason: 'popup'|'redirect'|'popup_bounce', blockedPopupsCount, blockedAdsCount }`)
+
+---
+
+### 11. System, PiP, Share Sheet & UI Utilities
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `showToast(message)` | `message: string` | `void` | Shows native Android Toast. |
+| `vibrate(durationMs)` | `durationMs: number` | `void` | Triggers haptic vibration. |
+| `shareText(text, title?)` | `text`, `title?` | `void` | Opens Android Share Sheet for plain text. |
+| `openExternalUrl(url)` | `url: string` | `void` | Launches external app/browser for `url`. |
+| `copyToClipboard(text)` / `writeClipboard(text)` | `text: string` | `boolean` | Writes text to system clipboard. |
+| `getClipboardText()` / `readClipboard()` | — | `string` | Reads current system clipboard text. |
+| `getSharedText()` / `getSharedSubject()` / `getSharedPayload()` / `clearSharedText()` | — | `string` / `void` | Reads or clears text shared into this MiniApp from Android Share Sheet. |
+| `getDeviceInfo()` | — | `string` (JSON) | Returns device model, Android SDK, screen metrics, etc. |
+| `isFullscreen()` | — | `boolean` | Returns `true` if `WebAppActivity` is currently in immersive fullscreen. |
+| `setFullscreen(enabled)` | `enabled: boolean` | `boolean` | Toggles native Android immersive fullscreen (hides system bars, status-bar spacer, and side cutout padding with `ALWAYS`/`SHORT_EDGES` cutout mode for edge-to-edge video; restores `DEFAULT` cutout mode & safe-area framing on exit). |
+| `setOrientation(mode)` | `'landscape'\|'reverse_landscape'\|'portrait'\|'auto'\|'sensor'` | `boolean` | Locks or unlocks screen orientation natively without requiring phone auto-rotate. |
+| `getSystemVolume()` / `setSystemVolume(level)` | `level: 0.0..1.0` | `number` / `boolean` | Reads or sets Android media stream volume natively (`AudioManager.STREAM_MUSIC`, no Shizuku needed). |
+| `getScreenBrightness()` / `setScreenBrightness(level)` | `level: 0.0..1.0` (or `-1` for auto) | `number` / `boolean` | Reads or sets per-window screen brightness without altering global system Auto-Brightness (auto-resets to `-1` when inline player stops if adjusted during playback). |
+| `getYouTubeEmbedUrl(videoIdOrUrl, optionsJson?)` / `getYouTubeEmbedUrlEx(videoIdOrUrl, options?)` | YouTube ID or URL, `{ autoplay?, mute?, start?, controls?, loop?, playsinline?, nocookie? }` | `string` | Returns a clean Runner-hosted HTTPS wrapper URL (`https://appassets.androidplatform.net/__embed__/youtube?v=...`) with a valid `Referrer-Policy` header so YouTube `<iframe>` embeds play inside `file://` MiniApps without Error 153 or `browserCreateTab`. |
+| `enterPiP()` / `enterPiP(aspectW, aspectH)` | optional aspect ratio | `boolean` | Enters Picture-in-Picture mode on `WebAppActivity`. |
+| `setAutoPiP(enabled)` / `isInPiP()` | `enabled: boolean` | `void` / `boolean` | Toggles auto-PiP on home navigation / checks PiP state. |
+| `closeApp()` | — | `void` | Closes the current MiniApp activity. |
+
+---
+
+## Build & Dependency Notes
+- **Tech Stack**: Kotlin, Jetpack Compose (Material 3 AMOLED dark theme), AndroidX WebKit, OkHttp 4, Jetpack Media3 ExoPlayer (`1.8.0` — core, HLS, DASH, OkHttp DataSource, UI), NextLib Media3 FFmpeg Extensions (`io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0` via Maven Central for EAC3/AC3/DTS/TrueHD software decoding), Embedded TorrServer (`YouROK/TorrServer` `arm64-v8a` fetched in GitHub Actions as `libtorrserver.so`), Shizuku API (`13.1.5`), AndroidX Media (`1.7.0`).
+- **ABI & Packaging Support**: `debug` builds remain universal (all ABIs for emulators and test devices), while `release` builds filter strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`) with `packaging.jniLibs.useLegacyPackaging = true` and `keepDebugSymbols += "**/libtorrserver.so"`.
+- **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
