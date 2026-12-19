@@ -132,7 +132,7 @@ class TermuxResultReceiver : BroadcastReceiver() {
         Log.d(TAG, "Termux result received: id=$commandId exitCode=$exitCode errCode=$errCode")
 
         val resultJson = JSONObject().apply {
-            put("success", exitCode == 0 && errCode == 0)
+            put("success", exitCode == 0 && errCode <= 0 && errmsg.isBlank())
             put("commandId", commandId)
             put("exitCode", exitCode)
             put("errCode", errCode)

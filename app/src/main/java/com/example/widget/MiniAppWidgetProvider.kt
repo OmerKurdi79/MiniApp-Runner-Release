@@ -124,7 +124,7 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
         const val KEY_PENDING_PIN_TIME = "pending_pinned_time"
 
         val DEFAULT_WIDGET_DIR: File
-            get() = File(DirectoryScanner.DEFAULT_DIR, "widgets")
+            get() = File(DirectoryScanner.BASE_DIR, "widgets")
 
         val DEFAULT_CONFIG_FILE: File
             get() = File(DEFAULT_WIDGET_DIR, "config.json")

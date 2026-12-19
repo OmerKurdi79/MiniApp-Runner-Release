@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
@@ -16,7 +17,6 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.lang.reflect.Method
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.TimeUnit
 
 object ShizukuBridge {
     private const val TAG = "ShizukuBridge"
@@ -248,14 +248,20 @@ object ShizukuBridge {
                 val errDeferred = async(Dispatchers.IO) {
                     try { readBoundedStream(proc.errorStream) } catch (_: Exception) { "" }
                 }
-                val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    proc.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                } else {
-                    proc.waitFor()
-                    true
+                val waitDeferred = async(Dispatchers.IO) {
+                    try {
+                        proc.waitFor()
+                    } catch (_: InterruptedException) {
+                        null
+                    }
                 }
+                val waitResult = withTimeoutOrNull(COMMAND_TIMEOUT_SECONDS * 1000L) {
+                    waitDeferred.await()
+                }
+                val finished = waitResult != null
                 if (!finished) {
                     try { proc.destroy() } catch (_: Exception) {}
+                    waitDeferred.cancel()
                 }
                 val code = if (finished) proc.exitValue() else -1
                 Quad(outDeferred.await(), errDeferred.await(), code, !finished)

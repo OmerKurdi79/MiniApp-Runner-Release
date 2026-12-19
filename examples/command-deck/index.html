@@ -1,0 +1,2333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Command Deck</title>
+<style>
+  :root {
+    --bg: #000000;
+    --surface: linear-gradient(180deg, #161A19 0%, #090C0B 60%, #060807 100%);
+    --surface-flat: #101413;
+    --surface-hover: #1a201f;
+    --well: #040507;
+    --border: rgba(255, 255, 255, 0.14);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --rim: rgba(255, 255, 255, 0.22);
+    --text: #F5F7FA;
+    --text-dim: #BEC6D4;
+    --text-muted: #8490A3;
+    --accent: #6EA8FE;
+    --accent-soft: rgba(110, 168, 254, 0.16);
+    --accent-border: rgba(110, 168, 254, 0.38);
+    --sage: #6FCF97;
+    --sage-soft: rgba(111, 207, 151, 0.14);
+    --sage-border: rgba(111, 207, 151, 0.34);
+    --amber: #F2C94C;
+    --amber-soft: rgba(242, 201, 76, 0.14);
+    --rose: #F28B82;
+    --rose-soft: rgba(242, 139, 130, 0.14);
+    --rose-border: rgba(242, 139, 130, 0.36);
+    --dock-bg: rgba(14, 18, 24, 0.42);
+    --ease-glide: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --radius-card: 22px;
+    --radius-well: 12px;
+    --radius-pill: 999px;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
+    font-size: 15px;
+    line-height: 1.4;
+    min-height: 100%;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-shell {
+    position: relative;
+    max-width: 520px;
+    margin: 0 auto;
+    min-height: 100vh;
+    overflow-x: clip;
+    padding-bottom: 92px;
+  }
+
+  /* ── Top Chrome ── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    background: rgba(0, 0, 0, 0.82);
+    transition: transform 440ms var(--ease-glide), background 240ms ease, backdrop-filter 240ms ease;
+    will-change: transform;
+  }
+  .topbar.scrolled {
+    background: rgba(10, 13, 18, 0.62);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .topbar.chrome-hidden {
+    transform: translateY(-105%);
+    transition-duration: 520ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: linear-gradient(160deg, #1b2434 0%, #0a0f18 100%);
+    border: 1px solid rgba(110, 168, 254, 0.34);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  /* ── Universal Buttons & Chips (1-line lock) ── */
+  button {
+    font-family: inherit;
+    color: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: #101413;
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 var(--rim);
+    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+  }
+  .icon-btn:active {
+    border-color: rgba(255,255,255,0.42);
+    background: #19201e;
+    color: var(--text);
+  }
+  .icon-btn.accent {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+
+  .chip-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    background: #0d1111;
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.14);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+  }
+  .chip-btn:active {
+    border-color: rgba(255,255,255,0.38);
+    color: var(--text);
+  }
+  .chip-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+  .chip-btn.sage {
+    background: var(--sage-soft);
+    border-color: var(--sage-border);
+    color: var(--sage);
+  }
+  .chip-btn.danger {
+    background: var(--rose-soft);
+    border-color: var(--rose-border);
+    color: var(--rose);
+  }
+
+  /* ── Content & Views ── */
+  main {
+    padding: 4px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .view { display: none; flex-direction: column; gap: 14px; }
+  .view.active { display: flex; }
+
+  /* ── Slim Top Sweep Loader ── */
+  .sweep-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2.5px;
+    z-index: 90;
+    pointer-events: none;
+    opacity: 0;
+    overflow: hidden;
+  }
+  .sweep-bar.busy { opacity: 1; }
+  .sweep-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 42%;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: sweep 0.9s linear infinite;
+  }
+  @keyframes sweep {
+    from { transform: translateX(-110%); }
+    to { transform: translateX(300%); }
+  }
+
+  /* ── Status Strip ── */
+  .status-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    touch-action: pan-x pan-y;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .status-strip::-webkit-scrollbar { display: none; }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--radius-pill);
+    background: #0a0d0d;
+    border: 1px solid rgba(255,255,255,0.12);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
+  }
+  .status-pill .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .status-pill.ok {
+    border-color: var(--sage-border);
+    color: #DCF7E7;
+  }
+  .status-pill.ok .dot {
+    background: var(--sage);
+    box-shadow: 0 0 8px rgba(111, 207, 151, 0.7);
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+  .status-pill.warn {
+    border-color: rgba(242, 201, 76, 0.35);
+    color: #FBE9A6;
+  }
+  .status-pill.warn .dot { background: var(--amber); }
+  .status-pill.off .dot { background: var(--rose); }
+  @keyframes breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+
+  /* ── Hero Card (Signature Comet Light) ── */
+  .hero-card {
+    position: relative;
+    border-radius: var(--radius-card);
+    background:
+      radial-gradient(rgba(255,255,255,0.065) 1px, transparent 1px) 0 0 / 16px 16px,
+      linear-gradient(180deg, #161B20 0%, #090C0E 58%, #050708 100%);
+    border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 16px 36px rgba(0,0,0,0.65);
+    padding: 16px;
+    overflow: hidden;
+  }
+  /* 1 Signature Comet Light across the top rim */
+  .hero-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -30%;
+    width: 60%;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent, rgba(110,168,254,0.9), rgba(255,255,255,0.95), transparent);
+    animation: comet 5.5s ease-in-out infinite;
+    pointer-events: none;
+  }
+  .hero-card.is-upside::before {
+    background: linear-gradient(90deg, transparent, rgba(111,207,151,0.9), rgba(255,255,255,0.95), transparent);
+  }
+  @keyframes comet {
+    0% { transform: translateX(-40%); opacity: 0; }
+    18% { opacity: 1; }
+    62% { opacity: 0.9; }
+    100% { transform: translateX(260%); opacity: 0; }
+  }
+
+  .hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .hero-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+  }
+  .phone-glyph {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.1);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    flex-shrink: 0;
+    transition: border-color 240ms ease, color 240ms ease;
+  }
+  .hero-card.is-upside .phone-glyph {
+    color: var(--sage);
+    border-color: var(--sage-border);
+  }
+  .phone-glyph svg {
+    transition: transform 380ms var(--ease-spring);
+  }
+  .hero-title-wrap {
+    flex: 1;
+    min-width: 0;
+  }
+  .hero-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .hero-card.is-upside .hero-eyebrow { color: var(--sage); }
+  .hero-title {
+    font-size: 20px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    margin: 2px 0 0;
+    color: var(--text);
+    line-height: 1.15;
+  }
+  .hero-sub {
+    font-size: 12.5px;
+    color: var(--text-dim);
+    margin: 3px 0 0;
+    line-height: 1.3;
+  }
+
+  /* ── Tactile Toggle Switch ── */
+  .switch {
+    position: relative;
+    width: 56px;
+    height: 32px;
+    border-radius: var(--radius-pill);
+    background: #0a0d10;
+    border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: inset 0 2px 5px rgba(0,0,0,0.7);
+    padding: 0;
+    flex-shrink: 0;
+    transition: background 220ms var(--ease-glide), border-color 220ms var(--ease-glide);
+  }
+  .switch.sm {
+    width: 48px;
+    height: 28px;
+  }
+  .switch .thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #CBD3DF;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #11161d;
+    transition: transform 240ms var(--ease-spring), background 220ms ease;
+  }
+  .switch.sm .thumb {
+    width: 20px;
+    height: 20px;
+  }
+  .switch.on {
+    background: rgba(111, 207, 151, 0.24);
+    border-color: rgba(111, 207, 151, 0.58);
+  }
+  .switch.on .thumb {
+    transform: translateX(24px);
+    background: var(--sage);
+    color: #04130b;
+  }
+  .switch.sm.on .thumb {
+    transform: translateX(20px);
+  }
+  .switch.busy {
+    opacity: 0.65;
+    pointer-events: none;
+  }
+
+  /* ── Rotation Matrix Well ── */
+  .angle-well {
+    margin-top: 14px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.1);
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+  .angle-btn {
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    line-height: 1;
+    transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+  .angle-btn:active {
+    border-color: rgba(255,255,255,0.28);
+    color: var(--text);
+  }
+  .angle-btn.active {
+    background: #17202b;
+    border-color: var(--accent-border);
+    color: var(--accent);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18);
+  }
+  .angle-btn.active.upside {
+    background: rgba(111, 207, 151, 0.16);
+    border-color: var(--sage-border);
+    color: var(--sage);
+  }
+
+  .hero-foot {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .hero-stat {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    flex: 1;
+    min-width: 140px;
+  }
+  .hero-stat strong { color: var(--text-dim); font-weight: 600; }
+
+  /* ── Filter Rail ── */
+  .filter-rail {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    touch-action: pan-x pan-y;
+    scrollbar-width: none;
+    padding: 2px 0;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 92%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 92%, transparent 100%);
+  }
+  .filter-rail::-webkit-scrollbar { display: none; }
+
+  /* ── Section Header ── */
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 0;
+  }
+  .section-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .section-count {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Switchboard Cards ── */
+  .deck-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .deck-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+    border-radius: 18px;
+    padding: 13px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: border-color 140ms ease;
+  }
+  .deck-card.is-on {
+    border-color: var(--sage-border);
+  }
+  .deck-card:active {
+    border-color: rgba(255,255,255,0.34);
+  }
+  .deck-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .deck-icon.termux { color: #9BD6B8; }
+  .deck-icon.adb { color: #F2C94C; }
+  .deck-card.is-on .deck-icon {
+    color: var(--sage);
+    border-color: var(--sage-border);
+  }
+
+  .deck-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .deck-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .deck-title {
+    font-size: 14.5px;
+    font-weight: 650;
+    color: var(--text);
+    overflow-wrap: break-word;
+    line-height: 1.25;
+  }
+  .engine-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    background: rgba(110, 168, 254, 0.12);
+    color: var(--accent);
+    border: 1px solid rgba(110, 168, 254, 0.24);
+  }
+  .engine-tag.termux {
+    background: rgba(111, 207, 151, 0.1);
+    color: #9BD6B8;
+    border-color: rgba(111, 207, 151, 0.25);
+  }
+  .engine-tag.adb {
+    background: rgba(242, 201, 76, 0.1);
+    color: var(--amber);
+    border-color: rgba(242, 201, 76, 0.25);
+  }
+  .deck-sub {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 2px;
+    line-height: 1.3;
+    overflow-wrap: break-word;
+  }
+  .deck-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .run-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    height: 34px;
+    padding: 0 13px;
+    border-radius: var(--radius-pill);
+    background: #141c27;
+    border: 1px solid var(--accent-border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .run-btn:active {
+    background: rgba(110, 168, 254, 0.22);
+    border-color: var(--accent);
+  }
+  .run-btn.ok {
+    background: var(--sage-soft);
+    border-color: var(--sage-border);
+    color: var(--sage);
+  }
+
+  /* ── Builder View ── */
+  .builder-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+    border-radius: 20px;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .builder-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .manage-item {
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 14px;
+    padding: 11px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .manage-meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .manage-name {
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--text);
+    overflow-wrap: break-word;
+  }
+  .manage-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ── Console View ── */
+  .runner-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+    border-radius: 20px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .engine-seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.12);
+    gap: 3px;
+    align-self: flex-start;
+  }
+  .seg-btn {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .seg-btn.active {
+    background: #17202b;
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+  textarea, input[type="text"], select {
+    width: 100%;
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 12px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13.5px;
+    padding: 10px 12px;
+    outline: none;
+    transition: border-color 140ms ease;
+  }
+  textarea.mono, input.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    direction: ltr;
+    text-align: left;
+  }
+  textarea:focus, input[type="text"]:focus, select:focus {
+    border-color: var(--accent);
+  }
+
+  .log-card {
+    background: var(--well);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .log-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .log-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    color: var(--text);
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+  .log-out {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text-dim);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow-y: auto;
+    background: rgba(255,255,255,0.03);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .log-out.err { color: var(--rose); }
+  .log-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 28px 16px;
+    color: var(--text-muted);
+    font-size: 13px;
+    background: rgba(255,255,255,0.02);
+    border: 1px dashed rgba(255,255,255,0.12);
+    border-radius: 18px;
+  }
+
+  /* ── Floating Liquid Glass Capsule Dock (Nuvio-style spring scrub) ── */
+  .dock-wrap {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 10px;
+    z-index: 60;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+    transition: transform 440ms var(--ease-glide), opacity 320ms ease;
+    will-change: transform;
+  }
+  .dock-wrap.chrome-hidden {
+    transform: translateY(140%);
+    opacity: 0;
+    transition-duration: 520ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .dock {
+    position: relative;
+    pointer-events: auto;
+    width: fit-content;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--dock-bg);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 10px 28px rgba(0,0,0,0.58);
+    overflow: visible;
+    touch-action: none;
+    user-select: none;
+    transition: transform 360ms var(--ease-spring);
+  }
+  .dock.scrubbing {
+    transform: scale(1.04) translateY(-1px);
+  }
+  .dock-pill {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 48px;
+    height: 44px;
+    border-radius: var(--radius-pill);
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.22);
+    box-shadow: 0 0 18px rgba(110, 168, 254, 0.25), inset 0 1px 0 rgba(255,255,255,0.3);
+    pointer-events: none;
+    will-change: transform;
+  }
+  .dock-tab {
+    position: relative;
+    z-index: 2;
+    width: 48px;
+    height: 44px;
+    border-radius: var(--radius-pill);
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: color 160ms ease;
+    will-change: transform;
+  }
+  .dock-tab.active {
+    color: var(--text);
+  }
+  .dock-tooltip {
+    position: absolute;
+    top: -34px;
+    left: 0;
+    transform: translateX(-50%);
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    background: rgba(16, 20, 26, 0.92);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+  }
+  .dock.scrubbing .dock-tooltip { opacity: 1; }
+
+  /* ── Detached Floating Bottom Sheet ── */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .sheet {
+    width: 100%;
+    max-width: 496px;
+    max-height: 86vh;
+    background: linear-gradient(180deg, #171C1E 0%, #0A0D0E 100%);
+    border: 1px solid var(--border-strong);
+    box-shadow: inset 0 1px 0 var(--rim), 0 24px 60px rgba(0,0,0,0.8);
+    border-radius: 26px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: sheetRise 260ms var(--ease-glide);
+  }
+  @keyframes sheetRise {
+    from { transform: translateY(28px); opacity: 0.8; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  .sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(255,255,255,0.22);
+    margin: 10px auto 6px;
+    flex-shrink: 0;
+  }
+  .sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 16px 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    flex-shrink: 0;
+  }
+  .sheet-title {
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .sheet-body {
+    padding: 14px 16px 18px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .field-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+    display: block;
+  }
+  .form-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .primary-btn {
+    height: 44px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: #041022;
+    border: 0;
+    font-size: 14px;
+    font-weight: 750;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 18px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .primary-btn:active { filter: brightness(1.08); }
+
+  /* ── Bottom Timer Rim Snackbar ── */
+  .snackbar {
+    position: fixed;
+    left: 50%;
+    bottom: 72px;
+    transform: translateX(-50%) translateY(16px);
+    width: min(calc(100% - 28px), 460px);
+    z-index: 95;
+    background: #12171D;
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 14px;
+    padding: 10px 14px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.75);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text);
+    opacity: 0;
+    pointer-events: none;
+    overflow: hidden;
+    transition: opacity 180ms ease, transform 220ms var(--ease-glide);
+  }
+  .snackbar.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+    pointer-events: auto;
+  }
+  .snackbar::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    width: 100%;
+    background: var(--accent);
+    transform-origin: left;
+    transform: scaleX(0);
+  }
+  .snackbar.show::after {
+    animation: snackTimer 3.2s linear forwards;
+  }
+  .snackbar.err::after { background: var(--rose); }
+  .snackbar.ok::after { background: var(--sage); }
+  @keyframes snackTimer {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+  }
+</style>
+</head>
+<body>
+<div class="sweep-bar" id="sweepBar"></div>
+
+<div class="app-shell">
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 2L4.5 13.5H11L10 22L19.5 10.5H13L13 2Z"/>
+        </svg>
+      </div>
+      <div class="brand-title">Command Deck</div>
+    </div>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="refreshBtn" title="Refresh status" aria-label="Refresh status">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <polyline points="21 3 21 9 15 9"/>
+        </svg>
+      </button>
+      <button class="icon-btn accent" id="quickAddBtn" title="Add custom button" aria-label="Add custom button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"/>
+          <line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ═══════════ DECK VIEW ═══════════ -->
+    <section class="view active" id="view-deck">
+      <div class="status-strip" id="statusStrip">
+        <div class="status-pill" id="shizukuStatus"><span class="dot"></span><span>Shizuku</span></div>
+        <div class="status-pill" id="termuxStatus"><span class="dot"></span><span>Termux</span></div>
+        <button class="chip-btn" id="grantShizukuBtn" style="display:none;">Grant Shizuku</button>
+      </div>
+
+      <!-- HERO: 180° Upside Down Charging Switch -->
+      <article class="hero-card" id="heroCard">
+        <div class="hero-top">
+          <div class="hero-meta">
+            <div class="phone-glyph" id="phoneGlyph" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="7" y="2.5" width="10" height="19" rx="2.5"/>
+                <line x1="10.5" y1="18.2" x2="13.5" y2="18.2"/>
+                <path d="M12 7v4m0 0l-2-2m2 2l2-2"/>
+              </svg>
+            </div>
+            <div class="hero-title-wrap">
+              <div class="hero-eyebrow" id="heroEyebrow">CHARGING FLIP</div>
+              <h1 class="hero-title" id="heroTitle">Upside Down (180°)</h1>
+              <p class="hero-sub" id="heroSub">Flip screen upside down while plugged in.</p>
+            </div>
+          </div>
+          <button class="switch" id="upsideToggle" role="switch" aria-checked="false" aria-label="Toggle upside down 180 degrees">
+            <span class="thumb">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v18m0 0l-5-5m5 5l5-5"/>
+              </svg>
+            </span>
+          </button>
+        </div>
+
+        <div class="angle-well" role="group" aria-label="Screen orientation presets">
+          <button class="angle-btn" data-rot="0">0°</button>
+          <button class="angle-btn" data-rot="1">90°</button>
+          <button class="angle-btn" data-rot="2">180°</button>
+          <button class="angle-btn" data-rot="3">270°</button>
+          <button class="angle-btn" data-rot="auto">Auto</button>
+        </div>
+
+        <div class="hero-foot">
+          <div class="hero-stat" id="rotReadout">Current: <strong>Checking…</strong></div>
+          <button class="chip-btn" id="forceFixBtn" title="Force locked apps to follow rotation lock">Force All</button>
+          <button class="chip-btn" id="ignoreOrientBtn" title="Ignore portrait-only orientation requests">Ignore Lock</button>
+          <button class="chip-btn" id="copyFlipAdbBtn">Copy ADB</button>
+        </div>
+        <div id="homeHint" style="display:none;margin-top:8px;font-size:11.5px;color:var(--text-muted);line-height:1.35;">
+          Home screen still upright? Tap <strong style="color:var(--text-dim);">Force All</strong> (or <strong style="color:var(--text-dim);">Ignore Lock</strong>), and check your launcher's <strong style="color:var(--text-dim);">Allow Home screen rotation</strong> setting.
+        </div>
+      </article>
+
+      <!-- Category Filter Rail -->
+      <div class="filter-rail" id="filterRail">
+        <button class="chip-btn active" data-filter="all">All</button>
+        <button class="chip-btn" data-filter="shizuku">Shizuku</button>
+        <button class="chip-btn" data-filter="termux">Termux</button>
+        <button class="chip-btn" data-filter="adb">ADB</button>
+        <button class="chip-btn" data-filter="display">Display</button>
+        <button class="chip-btn" data-filter="power">Power</button>
+        <button class="chip-btn" data-filter="custom">Custom</button>
+      </div>
+
+      <div class="section-head">
+        <span class="section-title">Quick Switches & Actions</span>
+        <span class="section-count" id="deckCount">0</span>
+      </div>
+
+      <div class="deck-list" id="deckList"></div>
+    </section>
+
+    <!-- ═══════════ BUILDER VIEW ═══════════ -->
+    <section class="view" id="view-builder">
+      <div class="builder-card">
+        <div class="builder-row">
+          <div>
+            <div style="font-size:16px;font-weight:750;">Custom Switchboard</div>
+            <div style="font-size:12.5px;color:var(--text-dim);">Create one-click actions or ON/OFF switches.</div>
+          </div>
+          <button class="primary-btn" id="openNewSheetBtn" style="height:38px;padding:0 14px;font-size:13px;">+ New</button>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <span class="section-title">All Items</span>
+        <button class="chip-btn" id="resetPackBtn">Reset Defaults</button>
+      </div>
+
+      <div class="deck-list" id="manageList"></div>
+    </section>
+
+    <!-- ═══════════ CONSOLE VIEW ═══════════ -->
+    <section class="view" id="view-console">
+      <div class="runner-box">
+        <div class="builder-row">
+          <div class="engine-seg" role="group" aria-label="Execution engine">
+            <button class="seg-btn active" data-run-engine="shizuku">Shizuku</button>
+            <button class="seg-btn" data-run-engine="termux">Termux</button>
+          </div>
+          <button class="chip-btn" id="quickRotateDiagBtn">Check Rotation</button>
+        </div>
+        <textarea class="mono" id="consoleInput" rows="2" placeholder="settings get system user_rotation"></textarea>
+        <div class="builder-row">
+          <span style="font-size:12px;color:var(--text-muted);" id="consoleHint">Runs with elevated Shizuku shell</span>
+          <button class="primary-btn" id="consoleRunBtn" style="height:36px;padding:0 16px;font-size:13px;">Run</button>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <span class="section-title">History</span>
+        <button class="chip-btn" id="clearHistoryBtn">Clear</button>
+      </div>
+
+      <div class="deck-list" id="historyList"></div>
+    </section>
+  </main>
+</div>
+
+<!-- ═══════════ LIQUID GLASS CAPSULE DOCK ═══════════ -->
+<div class="dock-wrap" id="dockWrap">
+  <nav class="dock" id="dock" aria-label="Main navigation">
+    <div class="dock-pill" id="dockPill"></div>
+    <div class="dock-tooltip" id="dockTooltip">Deck</div>
+    <button class="dock-tab active" data-tab="deck" data-label="Deck" aria-label="Deck">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 2L4.5 13.5H11L10 22L19.5 10.5H13L13 2Z"/>
+      </svg>
+    </button>
+    <button class="dock-tab" data-tab="builder" data-label="Builder" aria-label="Builder">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="4" y1="7" x2="20" y2="7"/>
+        <circle cx="9" cy="7" r="2.5" fill="var(--bg)"/>
+        <line x1="4" y1="17" x2="20" y2="17"/>
+        <circle cx="15" cy="17" r="2.5" fill="var(--bg)"/>
+      </svg>
+    </button>
+    <button class="dock-tab" data-tab="console" data-label="Console" aria-label="Console">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="4 17 10 11 4 5"/>
+        <line x1="12" y1="19" x2="20" y2="19"/>
+      </svg>
+    </button>
+  </nav>
+</div>
+
+<!-- ═══════════ ADD / EDIT SHEET ═══════════ -->
+<div class="sheet-backdrop" id="itemSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <div class="sheet-title" id="sheetTitle">New Switch or Action</div>
+      <button class="icon-btn" id="closeSheetBtn" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <input type="hidden" id="editItemId">
+      <div>
+        <label class="field-label" for="fName">Label</label>
+        <input type="text" id="fName" placeholder="e.g. Stay Awake on Charge">
+      </div>
+      <div>
+        <label class="field-label" for="fSub">Short note</label>
+        <input type="text" id="fSub" placeholder="What does it do?">
+      </div>
+      <div class="form-grid-2">
+        <div>
+          <label class="field-label" for="fEngine">Engine</label>
+          <select id="fEngine">
+            <option value="shizuku">Shizuku</option>
+            <option value="termux">Termux</option>
+            <option value="adb">ADB (via Shizuku)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="fType">Type</label>
+          <select id="fType">
+            <option value="switch">ON / OFF Switch</option>
+            <option value="action">One-Click Action</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="field-label" for="fCategory">Category</label>
+        <select id="fCategory">
+          <option value="display">Display</option>
+          <option value="power">Power</option>
+          <option value="system">System</option>
+          <option value="termux">Termux</option>
+          <option value="custom">Custom</option>
+        </select>
+      </div>
+      <div id="fOnGroup">
+        <label class="field-label" id="fOnLabel" for="fCmdOn">ON Command</label>
+        <textarea class="mono" id="fCmdOn" rows="2" placeholder="settings put global stay_on_while_plugged_in 3"></textarea>
+      </div>
+      <div id="fOffGroup">
+        <label class="field-label" for="fCmdOff">OFF Command</label>
+        <textarea class="mono" id="fCmdOff" rows="2" placeholder="settings put global stay_on_while_plugged_in 0"></textarea>
+      </div>
+      <div id="fCheckGroup">
+        <label class="field-label" for="fCheckCmd">Status Check (optional)</label>
+        <input class="mono" type="text" id="fCheckCmd" placeholder="settings get global stay_on_while_plugged_in">
+        <label class="field-label" for="fCheckMatch" style="margin-top:8px;">Value when ON (optional)</label>
+        <input class="mono" type="text" id="fCheckMatch" placeholder="e.g. 3 or yes or 1">
+      </div>
+      <div style="display:flex;gap:10px;margin-top:4px;">
+        <button class="primary-btn" id="saveItemBtn" style="flex:1;">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════ TIMER RIM SNACKBAR ═══════════ -->
+<div class="snackbar" id="snackbar" role="status" aria-live="polite">
+  <span id="snackText"></span>
+  <button class="chip-btn" id="snackBtn" style="display:none;height:26px;padding:0 10px;"></button>
+</div>
+
+<script>
+(() => {
+  const bridge = window.Android || window.MiniApp || null;
+  const STORAGE_ITEMS = "sd_items_v3";
+  const STORAGE_STATES = "sd_states_v1";
+  const STORAGE_HISTORY = "sd_history_v1";
+  const STORAGE_PREV_ROT = "sd_prev_rot_v1";
+  const TERMUX_ENV = "export PATH=/data/data/com.termux/files/usr/bin:$PATH PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home TERMUX_VERSION=0.118.0;";
+
+  const DEFAULT_ITEMS = [
+    {
+      id: "stay-awake",
+      name: "Stay Awake on Charge",
+      sub: "Keep screen on while plugged in (USB / AC).",
+      engine: "shizuku",
+      type: "switch",
+      category: "power",
+      cmdOn: "settings put global stay_on_while_plugged_in 3",
+      cmdOff: "settings put global stay_on_while_plugged_in 0",
+      checkCmd: "settings get global stay_on_while_plugged_in",
+      checkMatch: "3",
+      icon: "bolt"
+    },
+    {
+      id: "auto-rotate",
+      name: "Auto-Rotate",
+      sub: "Toggle accelerometer screen rotation.",
+      engine: "shizuku",
+      type: "switch",
+      category: "display",
+      cmdOn: "settings put system accelerometer_rotation 1 && (wm user-rotation free 2>/dev/null || true)",
+      cmdOff: "settings put system accelerometer_rotation 0",
+      checkCmd: "settings get system accelerometer_rotation",
+      checkMatch: "1",
+      icon: "rotate"
+    },
+    {
+      id: "snappy-anim",
+      name: "0.5x Snappy Animations",
+      sub: "Twice as fast window & transition scales.",
+      engine: "shizuku",
+      type: "switch",
+      category: "display",
+      cmdOn: "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5",
+      cmdOff: "settings put global window_animation_scale 1 && settings put global transition_animation_scale 1 && settings put global animator_duration_scale 1",
+      checkCmd: "settings get global animator_duration_scale",
+      checkMatch: "0.5",
+      icon: "gauge"
+    },
+    {
+      id: "dark-mode",
+      name: "Force Dark Mode",
+      sub: "Switch Android UI night mode on or off.",
+      engine: "shizuku",
+      type: "switch",
+      category: "display",
+      cmdOn: "cmd uimode night yes",
+      cmdOff: "cmd uimode night no",
+      checkCmd: "cmd uimode night",
+      checkMatch: "yes",
+      icon: "moon"
+    },
+    {
+      id: "termux-hello",
+      name: "Termux Quick Check",
+      sub: "Print date, kernel version & free storage via Termux.",
+      engine: "termux",
+      type: "action",
+      category: "termux",
+      cmdOn: "echo 'Termux OK'; date; uname -sr; df -h /sdcard | tail -n 1",
+      cmdOff: "",
+      checkCmd: "",
+      checkMatch: "",
+      icon: "terminal"
+    }
+  ];
+
+  // ── SVG Icon Helper ──
+  const ICONS = {
+    bolt: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4.5 13.5H11L10 22L19.5 10.5H13L13 2Z"/></svg>`,
+    rotate: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><polyline points="21 3 21 8 16 8"/></svg>`,
+    gauge: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
+    moon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+    battery: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></svg>`,
+    expand: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+    scan: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`,
+    terminal: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+    bellOff: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
+    wifi: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+    custom: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg>`
+  };
+
+  // ── State ──
+  const loadJSON = (k, fallback) => {
+    try { const raw = localStorage.getItem(k); return raw ? JSON.parse(raw) : fallback; }
+    catch { return fallback; }
+  };
+  const saveJSON = (k, v) => {
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+  };
+
+  let items = loadJSON(STORAGE_ITEMS, null);
+  if (!Array.isArray(items) || !items.length) {
+    const legacy = loadJSON("sd_items_v2", null) || loadJSON("sd_items_v1", null);
+    const removedIds = new Set(["low-power", "immersive-full", "media-scan", "sys-snapshot", "mute-heads-up", "battery-dump", "net-check", "miniapps-disk"]);
+    const defaultIds = new Set(DEFAULT_ITEMS.map(x => x.id));
+    const customFromLegacy = Array.isArray(legacy)
+      ? legacy.filter(x => x && !removedIds.has(x.id) && !defaultIds.has(x.id))
+      : [];
+    items = [...DEFAULT_ITEMS.map(x => ({ ...x })), ...customFromLegacy];
+    saveJSON(STORAGE_ITEMS, items);
+  }
+  let states = loadJSON(STORAGE_STATES, {});
+  let history = loadJSON(STORAGE_HISTORY, []);
+  let activeFilter = "all";
+  let consoleEngine = "shizuku";
+  let currentRot = { auto: null, user: null };
+  let forceFixOn = false;
+  let ignoreOrientOn = false;
+  let env = { shizukuAvail: false, shizukuPerm: false, termuxReady: false };
+  let busyCount = 0;
+  let snackTimer = null;
+  let confirmDeleteId = null;
+  let confirmReset = false;
+  let confirmClearHist = false;
+
+  const $ = id => document.getElementById(id);
+
+  function setBusy(delta) {
+    busyCount = Math.max(0, busyCount + delta);
+    $("sweepBar").classList.toggle("busy", busyCount > 0);
+  }
+
+  function haptic(ms = 8) {
+    try { if (navigator.vibrate) navigator.vibrate(ms); } catch {}
+  }
+
+  function snack(msg, type = "", actionLabel = "", onAction = null) {
+    const el = $("snackbar");
+    $("snackText").textContent = msg;
+    const btn = $("snackBtn");
+    el.className = "snackbar";
+    if (actionLabel && onAction) {
+      btn.textContent = actionLabel;
+      btn.style.display = "inline-flex";
+      btn.onclick = () => { el.classList.remove("show"); onAction(); };
+    } else {
+      btn.style.display = "none";
+      btn.onclick = null;
+    }
+    void el.offsetWidth;
+    el.classList.add("show");
+    if (type) el.classList.add(type);
+    clearTimeout(snackTimer);
+    snackTimer = setTimeout(() => el.classList.remove("show"), 3200);
+  }
+
+  async function copyText(text, label = "Copied") {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      snack(label, "ok");
+    } catch {
+      snack("Could not copy", "err");
+    }
+  }
+
+  function parseBridgeResult(res) {
+    if (res == null) return { success: false, stdout: "", stderr: "Empty response", exitCode: -1 };
+    let obj = res;
+    if (typeof res === "string") {
+      try { obj = JSON.parse(res); }
+      catch { return { success: true, stdout: res.trim(), stderr: "", exitCode: 0 }; }
+    }
+    const stdout = String(obj.stdout ?? obj.output ?? obj.result ?? "").trim();
+    const stderr = String(obj.stderr ?? obj.error ?? "").trim();
+    const exitCode = typeof obj.exitCode === "number" ? obj.exitCode : (obj.success === false ? 1 : 0);
+    const hasPluginErr = Boolean(obj.error && String(obj.error).trim());
+    const success = obj.success !== undefined
+      ? (Boolean(obj.success) || (exitCode === 0 && !hasPluginErr))
+      : exitCode === 0;
+    return { success, stdout, stderr, exitCode };
+  }
+
+  function addHistory(engine, cmd, res) {
+    history.unshift({
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+      engine,
+      cmd,
+      ok: res.success,
+      exitCode: res.exitCode,
+      out: res.stdout || res.stderr || (res.success ? "(done)" : "Failed")
+    });
+    if (history.length > 30) history = history.slice(0, 30);
+    saveJSON(STORAGE_HISTORY, history);
+    renderHistory();
+  }
+
+  // ── Bridge Environment Check ──
+  function refreshEnv() {
+    if (!bridge) {
+      env = { shizukuAvail: false, shizukuPerm: false, termuxReady: false };
+      renderStatus();
+      return;
+    }
+    try {
+      const shizAvail = typeof bridge.isShizukuAvailable === "function" ? Boolean(bridge.isShizukuAvailable()) : false;
+      const shizPerm = typeof bridge.isShizukuPermissionGranted === "function" ? Boolean(bridge.isShizukuPermissionGranted()) : false;
+      let termuxReady = false;
+      if (typeof bridge.getDeviceInfo === "function") {
+        const raw = bridge.getDeviceInfo();
+        const info = typeof raw === "string" ? JSON.parse(raw) : raw;
+        termuxReady = Boolean(info.termuxReady || (info.termuxInstalled && info.termuxPermissionGranted));
+      } else {
+        termuxReady = typeof bridge.runTermuxAsync === "function";
+      }
+      env = { shizukuAvail: shizAvail, shizukuPerm: shizPerm, termuxReady };
+    } catch {
+      env = { shizukuAvail: false, shizukuPerm: false, termuxReady: false };
+    }
+    renderStatus();
+  }
+
+  function renderStatus() {
+    const sh = $("shizukuStatus");
+    const tm = $("termuxStatus");
+    const grantBtn = $("grantShizukuBtn");
+
+    if (!bridge) {
+      sh.className = "status-pill off";
+      sh.lastElementChild.textContent = "No Bridge";
+      tm.className = "status-pill off";
+      tm.lastElementChild.textContent = "Preview";
+      grantBtn.style.display = "none";
+      return;
+    }
+
+    if (env.shizukuAvail && env.shizukuPerm) {
+      sh.className = "status-pill ok";
+      sh.lastElementChild.textContent = "Shizuku Ready";
+      grantBtn.style.display = "none";
+    } else if (env.shizukuAvail && !env.shizukuPerm) {
+      sh.className = "status-pill warn";
+      sh.lastElementChild.textContent = "Shizuku Locked";
+      grantBtn.style.display = "inline-flex";
+    } else {
+      sh.className = "status-pill off";
+      sh.lastElementChild.textContent = "Shizuku Off";
+      grantBtn.style.display = "none";
+    }
+
+    tm.className = env.termuxReady ? "status-pill ok" : "status-pill warn";
+    tm.lastElementChild.textContent = env.termuxReady ? "Termux Ready" : "Termux Check";
+  }
+
+  window.onShizukuPerm = (res) => {
+    refreshEnv();
+    let granted = false;
+    try {
+      const obj = typeof res === "string" ? JSON.parse(res) : res;
+      granted = Boolean(obj && obj.granted);
+    } catch {}
+    if (granted || env.shizukuPerm) {
+      snack("Shizuku granted", "ok");
+      syncAllStates();
+    } else {
+      snack("Shizuku permission denied", "err");
+    }
+  };
+
+  function requestShizuku() {
+    if (!bridge || typeof bridge.requestShizukuPermission !== "function") {
+      snack("Open inside MiniApp Runner", "err");
+      return;
+    }
+    bridge.requestShizukuPermission("onShizukuPerm");
+  }
+
+  // ── Command Runner ──
+  async function execCommand(engine, command, logIt = true) {
+    const cleanEngine = engine === "adb" ? "shizuku" : engine;
+    if (!bridge) {
+      const sim = { success: false, stdout: "", stderr: "Open inside MiniApp Runner to execute.", exitCode: -1 };
+      if (logIt) addHistory(engine, command, sim);
+      snack("Preview mode — open in MiniApp Runner", "err", "Copy ADB", () => copyText(`adb shell "${command.replace(/"/g, '\\"')}"`, "ADB copied"));
+      return sim;
+    }
+
+    if (cleanEngine === "shizuku") {
+      if (!env.shizukuAvail) {
+        const res = { success: false, stdout: "", stderr: "Start the Shizuku app service first.", exitCode: -1 };
+        if (logIt) addHistory(engine, command, res);
+        snack("Shizuku is not running", "err", "Copy ADB", () => copyText(`adb shell "${command.replace(/"/g, '\\"')}"`, "ADB copied"));
+        return res;
+      }
+      if (!env.shizukuPerm) {
+        requestShizuku();
+        return { success: false, stdout: "", stderr: "Permission required", exitCode: -1 };
+      }
+      setBusy(1);
+      try {
+        const raw = await bridge.runShizukuAsync(command);
+        const res = parseBridgeResult(raw);
+        if (logIt) addHistory(engine, command, res);
+        return res;
+      } catch (e) {
+        const res = { success: false, stdout: "", stderr: String(e), exitCode: -1 };
+        if (logIt) addHistory(engine, command, res);
+        return res;
+      } finally {
+        setBusy(-1);
+      }
+    }
+
+    // Termux
+    setBusy(1);
+    try {
+      const raw = await bridge.runTermuxAsync(`${TERMUX_ENV} ${command}`);
+      const res = parseBridgeResult(raw);
+      if (logIt) addHistory("termux", command, res);
+      return res;
+    } catch (e) {
+      const res = { success: false, stdout: "", stderr: String(e), exitCode: -1 };
+      if (logIt) addHistory("termux", command, res);
+      return res;
+    } finally {
+      setBusy(-1);
+    }
+  }
+
+  // ── Hero Upside Down (180°) Logic ──
+  function renderHeroRotation() {
+    const isUpside = currentRot.auto === "0" && currentRot.user === "2";
+    const card = $("heroCard");
+    const toggle = $("upsideToggle");
+    const glyphSvg = $("phoneGlyph").querySelector("svg");
+    const readout = $("rotReadout");
+
+    card.classList.toggle("is-upside", isUpside);
+    toggle.classList.toggle("on", isUpside);
+    toggle.setAttribute("aria-checked", String(isUpside));
+
+    const degMap = { "0": 0, "1": -90, "2": 180, "3": 90 };
+    const visualDeg = currentRot.auto === "1" ? 0 : (degMap[currentRot.user] ?? 0);
+    glyphSvg.style.transform = `rotate(${visualDeg}deg)`;
+
+    document.querySelectorAll(".angle-btn").forEach(btn => {
+      const r = btn.dataset.rot;
+      const active = r === "auto"
+        ? currentRot.auto === "1"
+        : (currentRot.auto === "0" && currentRot.user === r);
+      btn.classList.toggle("active", active);
+      btn.classList.toggle("upside", active && r === "2");
+    });
+
+    if (currentRot.auto === null) {
+      readout.innerHTML = `Current: <strong>${bridge && env.shizukuAvail ? "Ready" : "Shizuku needed"}</strong>`;
+    } else if (currentRot.auto === "1") {
+      readout.innerHTML = `Current: <strong>Auto-Rotate</strong>`;
+    } else {
+      const labelMap = { "0": "0° Normal", "1": "90° Left", "2": "180° Upside Down", "3": "270° Right" };
+      readout.innerHTML = `Current: <strong>${labelMap[currentRot.user] || ("user=" + currentRot.user)}</strong>`;
+    }
+    $("heroEyebrow").textContent = isUpside ? "FLIPPED · ACTIVE" : "CHARGING FLIP";
+    $("forceFixBtn").classList.toggle("sage", forceFixOn);
+    $("forceFixBtn").textContent = forceFixOn ? "Force All ✓" : "Force All";
+    $("ignoreOrientBtn").classList.toggle("sage", ignoreOrientOn);
+    $("ignoreOrientBtn").textContent = ignoreOrientOn ? "Ignore Lock ✓" : "Ignore Lock";
+    $("homeHint").style.display = isUpside ? "block" : "none";
+  }
+
+  async function readRotationState() {
+    if (!bridge || !env.shizukuAvail || !env.shizukuPerm) {
+      renderHeroRotation();
+      return;
+    }
+    const res = await execCommand("shizuku", "settings get system accelerometer_rotation; echo '---'; settings get system user_rotation; echo '---'; wm get-fix-to-user-rotation 2>/dev/null || true; echo '---'; wm get-ignore-orientation-request 2>/dev/null || true", false);
+    if (res.success && res.stdout.includes("---")) {
+      const parts = res.stdout.split("---").map(s => s.trim());
+      const [a, u, fix, ign] = parts;
+      currentRot = { auto: a === "1" ? "1" : "0", user: /^[0-3]$/.test(u) ? u : "0" };
+      if (fix) forceFixOn = fix.toLowerCase().includes("enabled");
+      if (ign) ignoreOrientOn = ign.toLowerCase().includes("true");
+      renderHeroRotation();
+    }
+  }
+
+  async function setRotation(target) {
+    haptic(12);
+    const toggle = $("upsideToggle");
+    toggle.classList.add("busy");
+    try {
+      if (target === "auto") {
+        const res = await execCommand("shizuku", "settings put system accelerometer_rotation 1 && (wm user-rotation free 2>/dev/null || true)");
+        if (res.success) {
+          currentRot.auto = "1";
+          snack("Auto-rotate restored", "ok");
+        } else {
+          snack(res.stderr || "Rotation failed", "err");
+        }
+      } else {
+        // Save previous state before flipping to 180°
+        if (target === "2" && currentRot.auto !== null && !(currentRot.auto === "0" && currentRot.user === "2")) {
+          saveJSON(STORAGE_PREV_ROT, currentRot);
+        }
+        const cmd = `settings put system accelerometer_rotation 0 && settings put system user_rotation ${target} && (wm user-rotation lock ${target} 2>/dev/null || true)`;
+        const res = await execCommand("shizuku", cmd);
+        if (res.success) {
+          currentRot = { auto: "0", user: target };
+          const names = { "0": "Normal (0°)", "1": "Landscape (90°)", "2": "Upside Down (180°)", "3": "Reverse (270°)" };
+          snack(names[target] || "Rotated", "ok");
+        } else {
+          snack(res.stderr || "Could not rotate", "err");
+        }
+      }
+      renderHeroRotation();
+    } finally {
+      toggle.classList.remove("busy");
+    }
+  }
+
+  $("upsideToggle").addEventListener("click", () => {
+    const isUpside = currentRot.auto === "0" && currentRot.user === "2";
+    if (!isUpside) {
+      setRotation("2");
+    } else {
+      const prev = loadJSON(STORAGE_PREV_ROT, null);
+      if (prev && prev.auto === "1") setRotation("auto");
+      else setRotation("0");
+    }
+  });
+
+  document.querySelectorAll(".angle-btn").forEach(btn => {
+    btn.addEventListener("click", () => setRotation(btn.dataset.rot));
+  });
+
+  $("forceFixBtn").addEventListener("click", async () => {
+    haptic(10);
+    const next = !forceFixOn;
+    const cmd = next ? "wm set-fix-to-user-rotation enabled" : "wm set-fix-to-user-rotation default";
+    const res = await execCommand("shizuku", cmd);
+    if (res.success) {
+      forceFixOn = next;
+      renderHeroRotation();
+      snack(next ? "Force All ON — check home/apps" : "Force All restored to default", "ok");
+    } else {
+      snack(res.stderr || "ROM does not support this flag", "err");
+    }
+  });
+
+  $("ignoreOrientBtn").addEventListener("click", async () => {
+    haptic(10);
+    const next = !ignoreOrientOn;
+    const cmd = next ? "wm set-ignore-orientation-request true" : "wm set-ignore-orientation-request false";
+    const res = await execCommand("shizuku", cmd);
+    if (res.success) {
+      ignoreOrientOn = next;
+      renderHeroRotation();
+      snack(next ? "Ignore Lock ON — re-open home/app" : "Ignore Lock OFF", "ok");
+    } else {
+      snack(res.stderr || "ROM does not support this flag", "err");
+    }
+  });
+
+  $("copyFlipAdbBtn").addEventListener("click", () => {
+    copyText("adb shell settings put system accelerometer_rotation 0 && adb shell settings put system user_rotation 2 && adb shell wm set-fix-to-user-rotation enabled", "180° ADB copied");
+  });
+
+  // ── Sync Switch States ──
+  async function syncAllStates() {
+    refreshEnv();
+    await readRotationState();
+    if (!bridge || !env.shizukuAvail || !env.shizukuPerm) return;
+    for (const item of items) {
+      if (item.type !== "switch" || !item.checkCmd) continue;
+      if (item.engine === "termux" && !env.termuxReady) continue;
+      const res = await execCommand(item.engine, item.checkCmd, false);
+      if (res.success) {
+        const needle = (item.checkMatch || "1").trim().toLowerCase();
+        const hay = res.stdout.trim().toLowerCase();
+        states[item.id] = hay === needle || hay.includes(` ${needle}`) || hay.endsWith(needle);
+      }
+    }
+    saveJSON(STORAGE_STATES, states);
+    renderDeck();
+  }
+
+  // ── Render Deck ──
+  function renderDeck() {
+    const list = $("deckList");
+    const filtered = items.filter(it => {
+      if (activeFilter === "all") return true;
+      if (activeFilter === "shizuku" || activeFilter === "termux" || activeFilter === "adb") return it.engine === activeFilter;
+      return it.category === activeFilter;
+    });
+    $("deckCount").textContent = `${filtered.length}`;
+    if (!filtered.length) {
+      list.innerHTML = `<div class="empty-state">No items in this filter yet. Tap <strong>+</strong> to add your own.</div>`;
+      return;
+    }
+
+    list.innerHTML = filtered.map(it => {
+      const isOn = Boolean(states[it.id]);
+      const engClass = it.engine === "termux" ? "termux" : (it.engine === "adb" ? "adb" : "");
+      const iconSvg = ICONS[it.icon] || ICONS.custom;
+      const control = it.type === "switch"
+        ? `<button class="switch sm ${isOn ? "on" : ""}" data-toggle-id="${esc(it.id)}" role="switch" aria-checked="${isOn}" aria-label="${esc(it.name)}"><span class="thumb"></span></button>`
+        : `<button class="run-btn" data-run-id="${esc(it.id)}">Run</button>`;
+      return `
+        <article class="deck-card ${isOn && it.type === "switch" ? "is-on" : ""}" data-card-id="${esc(it.id)}">
+          <div class="deck-icon ${engClass}" aria-hidden="true">${iconSvg}</div>
+          <div class="deck-body">
+            <div class="deck-title-row">
+              <div class="deck-title">${esc(it.name)}</div>
+              <span class="engine-tag ${engClass}">${esc(it.engine)}</span>
+            </div>
+            <div class="deck-sub">${esc(it.sub || it.cmdOn)}</div>
+          </div>
+          <div class="deck-actions">${control}</div>
+        </article>
+      `;
+    }).join("");
+
+    list.querySelectorAll("[data-toggle-id]").forEach(btn => {
+      btn.addEventListener("click", () => handleToggleItem(btn.dataset.toggleId, btn));
+    });
+    list.querySelectorAll("[data-run-id]").forEach(btn => {
+      btn.addEventListener("click", () => handleRunItem(btn.dataset.runId, btn));
+    });
+  }
+
+  async function handleToggleItem(id, btn) {
+    const it = items.find(x => x.id === id);
+    if (!it) return;
+    haptic(10);
+    const next = !states[id];
+    const cmd = next ? it.cmdOn : (it.cmdOff || it.cmdOn);
+    btn.classList.add("busy");
+    try {
+      const res = await execCommand(it.engine, cmd);
+      if (res.success) {
+        states[id] = next;
+        saveJSON(STORAGE_STATES, states);
+        btn.classList.toggle("on", next);
+        btn.setAttribute("aria-checked", String(next));
+        const card = btn.closest(".deck-card");
+        if (card) card.classList.toggle("is-on", next);
+        snack(`${it.name} ${next ? "ON" : "OFF"}`, "ok");
+        if (id === "auto-rotate") readRotationState();
+      } else {
+        snack(res.stderr || `Failed: ${it.name}`, "err");
+      }
+    } finally {
+      btn.classList.remove("busy");
+    }
+  }
+
+  async function handleRunItem(id, btn) {
+    const it = items.find(x => x.id === id);
+    if (!it) return;
+    haptic(10);
+    const orig = btn.textContent;
+    btn.textContent = "…";
+    btn.disabled = true;
+    try {
+      const res = await execCommand(it.engine, it.cmdOn);
+      if (res.success) {
+        btn.textContent = "Done ✓";
+        btn.classList.add("ok");
+        snack(res.stdout ? res.stdout.split("\n")[0].slice(0, 64) : `${it.name} done`, "ok");
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove("ok"); }, 1400);
+      } else {
+        btn.textContent = orig;
+        snack(res.stderr || `${it.name} failed`, "err");
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ── Render Builder Manage List ──
+  function renderManage() {
+    const list = $("manageList");
+    if (!items.length) {
+      list.innerHTML = `<div class="empty-state">No switches yet. Tap <strong>+ New</strong> above.</div>`;
+      return;
+    }
+    list.innerHTML = items.map(it => {
+      const isDel = confirmDeleteId === it.id;
+      return `
+        <div class="manage-item">
+          <div class="manage-meta">
+            <div class="manage-name">${esc(it.name)} <span class="engine-tag ${it.engine === "termux" ? "termux" : (it.engine === "adb" ? "adb" : "")}" style="margin-left:4px;">${esc(it.engine)}</span></div>
+            <div class="manage-cmd">${esc(it.cmdOn)}</div>
+          </div>
+          <button class="chip-btn" data-copy-id="${esc(it.id)}" title="Copy command">Copy</button>
+          <button class="chip-btn" data-edit-id="${esc(it.id)}">Edit</button>
+          <button class="chip-btn ${isDel ? "danger" : ""}" data-del-id="${esc(it.id)}">${isDel ? "Confirm?" : "Del"}</button>
+        </div>
+      `;
+    }).join("");
+
+    list.querySelectorAll("[data-copy-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const it = items.find(x => x.id === btn.dataset.copyId);
+        if (!it) return;
+        const prefix = it.engine === "termux" ? "" : "adb shell ";
+        copyText(prefix + it.cmdOn, "Command copied");
+      });
+    });
+    list.querySelectorAll("[data-edit-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const it = items.find(x => x.id === btn.dataset.editId);
+        if (it) openItemSheet(it);
+      });
+    });
+    list.querySelectorAll("[data-del-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.delId;
+        if (confirmDeleteId !== id) {
+          confirmDeleteId = id;
+          renderManage();
+          setTimeout(() => { if (confirmDeleteId === id) { confirmDeleteId = null; renderManage(); } }, 3000);
+          return;
+        }
+        const removed = items.find(x => x.id === id);
+        items = items.filter(x => x.id !== id);
+        saveJSON(STORAGE_ITEMS, items);
+        confirmDeleteId = null;
+        renderManage();
+        renderDeck();
+        if (removed) {
+          snack(`Removed ${removed.name}`, "", "Undo", () => {
+            items.push(removed);
+            saveJSON(STORAGE_ITEMS, items);
+            renderManage();
+            renderDeck();
+          });
+        }
+      });
+    });
+  }
+
+  // ── Render Console History ──
+  function renderHistory() {
+    const list = $("historyList");
+    if (!history.length) {
+      list.innerHTML = `<div class="empty-state">No commands run yet.</div>`;
+      return;
+    }
+    list.innerHTML = history.map(h => `
+      <div class="log-card">
+        <div class="log-head">
+          <span class="engine-tag ${h.engine === "termux" ? "termux" : (h.engine === "adb" ? "adb" : "")}">${esc(h.engine)}</span>
+          <div class="log-cmd">${esc(h.cmd)}</div>
+          <button class="chip-btn" data-copy-log="${esc(h.id)}" style="height:24px;padding:0 8px;font-size:11px;">Copy</button>
+        </div>
+        <pre class="log-out ${h.ok ? "" : "err"}">${esc(h.out)}</pre>
+        <div class="log-foot">
+          <span>${esc(h.ts)}</span>
+          <span>exit ${h.exitCode}</span>
+        </div>
+      </div>
+    `).join("");
+
+    list.querySelectorAll("[data-copy-log]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const h = history.find(x => x.id === btn.dataset.copyLog);
+        if (h) copyText(h.out, "Output copied");
+      });
+    });
+  }
+
+  // ── Add / Edit Sheet ──
+  function syncSheetFields() {
+    const isSwitch = $("fType").value === "switch";
+    $("fOnLabel").textContent = isSwitch ? "ON Command" : "Action Command";
+    $("fOffGroup").style.display = isSwitch ? "block" : "none";
+    $("fCheckGroup").style.display = isSwitch ? "block" : "none";
+  }
+  $("fType").addEventListener("change", syncSheetFields);
+
+  function openItemSheet(item = null) {
+    $("sheetTitle").textContent = item ? "Edit Item" : "New Switch or Action";
+    $("editItemId").value = item ? item.id : "";
+    $("fName").value = item ? item.name : "";
+    $("fSub").value = item ? (item.sub || "") : "";
+    $("fEngine").value = item ? item.engine : "shizuku";
+    $("fType").value = item ? item.type : "switch";
+    $("fCategory").value = item ? (item.category || "custom") : "custom";
+    $("fCmdOn").value = item ? (item.cmdOn || "") : "";
+    $("fCmdOff").value = item ? (item.cmdOff || "") : "";
+    $("fCheckCmd").value = item ? (item.checkCmd || "") : "";
+    $("fCheckMatch").value = item ? (item.checkMatch || "") : "";
+    syncSheetFields();
+    $("itemSheetBackdrop").classList.add("open");
+  }
+  function closeItemSheet() {
+    $("itemSheetBackdrop").classList.remove("open");
+  }
+
+  $("quickAddBtn").addEventListener("click", () => openItemSheet(null));
+  $("openNewSheetBtn").addEventListener("click", () => openItemSheet(null));
+  $("closeSheetBtn").addEventListener("click", closeItemSheet);
+  $("itemSheetBackdrop").addEventListener("click", (e) => {
+    if (e.target === $("itemSheetBackdrop")) closeItemSheet();
+  });
+
+  $("saveItemBtn").addEventListener("click", () => {
+    const name = $("fName").value.trim();
+    const cmdOn = $("fCmdOn").value.trim();
+    if (!name || !cmdOn) {
+      snack("Name and command are required", "err");
+      return;
+    }
+    const id = $("editItemId").value || `custom-${Date.now().toString(36)}`;
+    const record = {
+      id,
+      name,
+      sub: $("fSub").value.trim(),
+      engine: $("fEngine").value,
+      type: $("fType").value,
+      category: $("fCategory").value,
+      cmdOn,
+      cmdOff: $("fCmdOff").value.trim(),
+      checkCmd: $("fCheckCmd").value.trim(),
+      checkMatch: $("fCheckMatch").value.trim(),
+      icon: "custom"
+    };
+    const idx = items.findIndex(x => x.id === id);
+    if (idx >= 0) items[idx] = record;
+    else items.unshift(record);
+    saveJSON(STORAGE_ITEMS, items);
+    closeItemSheet();
+    renderDeck();
+    renderManage();
+    snack(idx >= 0 ? "Updated" : "Added to deck", "ok");
+  });
+
+  // ── Filter Rail ──
+  $("filterRail").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-filter]");
+    if (!btn) return;
+    activeFilter = btn.dataset.filter;
+    $("filterRail").querySelectorAll(".chip-btn").forEach(b => b.classList.toggle("active", b === btn));
+    renderDeck();
+  });
+
+  // ── Builder Reset & Console Controls ──
+  $("resetPackBtn").addEventListener("click", () => {
+    if (!confirmReset) {
+      confirmReset = true;
+      $("resetPackBtn").textContent = "Confirm?";
+      $("resetPackBtn").classList.add("danger");
+      setTimeout(() => {
+        confirmReset = false;
+        $("resetPackBtn").textContent = "Reset Defaults";
+        $("resetPackBtn").classList.remove("danger");
+      }, 3000);
+      return;
+    }
+    confirmReset = false;
+    $("resetPackBtn").textContent = "Reset Defaults";
+    $("resetPackBtn").classList.remove("danger");
+    items = DEFAULT_ITEMS.map(x => ({ ...x }));
+    saveJSON(STORAGE_ITEMS, items);
+    renderDeck();
+    renderManage();
+    snack("Defaults restored", "ok");
+  });
+
+  document.querySelectorAll("[data-run-engine]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      consoleEngine = btn.dataset.runEngine;
+      document.querySelectorAll("[data-run-engine]").forEach(b => b.classList.toggle("active", b === btn));
+      $("consoleHint").textContent = consoleEngine === "shizuku"
+        ? "Runs with elevated Shizuku shell"
+        : "Runs silently inside Termux";
+      $("consoleInput").placeholder = consoleEngine === "shizuku"
+        ? "settings get system user_rotation"
+        : "uname -a && ls /sdcard/Download";
+    });
+  });
+
+  $("consoleRunBtn").addEventListener("click", async () => {
+    const cmd = $("consoleInput").value.trim();
+    if (!cmd) return;
+    const res = await execCommand(consoleEngine, cmd, true);
+    snack(res.success ? "Executed" : "Command failed", res.success ? "ok" : "err");
+  });
+
+  $("quickRotateDiagBtn").addEventListener("click", () => {
+    $("consoleInput").value = "settings get system accelerometer_rotation; settings get system user_rotation; wm user-rotation 2>/dev/null || true";
+    consoleEngine = "shizuku";
+    document.querySelectorAll("[data-run-engine]").forEach(b => b.classList.toggle("active", b.dataset.runEngine === "shizuku"));
+    $("consoleRunBtn").click();
+  });
+
+  $("clearHistoryBtn").addEventListener("click", () => {
+    if (!confirmClearHist) {
+      confirmClearHist = true;
+      $("clearHistoryBtn").textContent = "Confirm?";
+      $("clearHistoryBtn").classList.add("danger");
+      setTimeout(() => {
+        confirmClearHist = false;
+        $("clearHistoryBtn").textContent = "Clear";
+        $("clearHistoryBtn").classList.remove("danger");
+      }, 3000);
+      return;
+    }
+    confirmClearHist = false;
+    $("clearHistoryBtn").textContent = "Clear";
+    $("clearHistoryBtn").classList.remove("danger");
+    history = [];
+    saveJSON(STORAGE_HISTORY, history);
+    renderHistory();
+  });
+
+  $("refreshBtn").addEventListener("click", () => {
+    haptic(8);
+    syncAllStates();
+    snack("Refreshed", "ok");
+  });
+  $("grantShizukuBtn").addEventListener("click", requestShizuku);
+
+  // ── Tab Switching & Nuvio-Style Spring-Scrubbed Capsule Dock ──
+  const tabs = Array.from(document.querySelectorAll(".dock-tab"));
+  const dock = $("dock");
+  const pill = $("dockPill");
+  const tooltip = $("dockTooltip");
+  let activeTabIdx = 0;
+
+  let pillX = 0, pillV = 0, targetPillX = 0, springRaf = null;
+  let scrubbing = false, holdTimer = null, lastCrossed = -1, pointerStartX = 0, pointerDownTime = 0;
+
+  function tabCenterX(i) {
+    const t = tabs[i];
+    return t.offsetLeft;
+  }
+  function stepSpring() {
+    const k = 0.18, d = 0.74;
+    const force = (targetPillX - pillX) * k;
+    pillV = (pillV + force) * d;
+    pillX += pillV;
+    pill.style.transform = `translateX(${pillX - 6}px)`;
+
+    tabs.forEach((t, i) => {
+      const dist = Math.abs((pillX + 24) - (t.offsetLeft + t.offsetWidth / 2));
+      const prox = Math.max(0, 1 - dist / 58);
+      if (scrubbing) {
+        t.style.transform = `scale(${1 + prox * 0.18})`;
+        t.style.color = prox > 0.35 ? "#FFFFFF" : "var(--text-muted)";
+      } else {
+        t.style.transform = "";
+        t.style.color = "";
+      }
+    });
+
+    if (scrubbing || Math.abs(targetPillX - pillX) > 0.25 || Math.abs(pillV) > 0.25) {
+      springRaf = requestAnimationFrame(stepSpring);
+    } else {
+      pillX = targetPillX;
+      pill.style.transform = `translateX(${pillX - 6}px)`;
+      springRaf = null;
+    }
+  }
+  function kickSpring() {
+    if (!springRaf) springRaf = requestAnimationFrame(stepSpring);
+  }
+
+  function switchTab(idx) {
+    activeTabIdx = idx;
+    const name = tabs[idx].dataset.tab;
+    tabs.forEach((t, i) => t.classList.toggle("active", i === idx));
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
+    targetPillX = tabCenterX(idx);
+    kickSpring();
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+
+  // Initial snap
+  requestAnimationFrame(() => {
+    pillX = targetPillX = tabCenterX(0);
+    pill.style.transform = `translateX(${pillX - 6}px)`;
+  });
+
+  dock.addEventListener("pointerdown", (e) => {
+    const rect = dock.getBoundingClientRect();
+    pointerStartX = e.clientX;
+    pointerDownTime = performance.now();
+    lastCrossed = activeTabIdx;
+    try { dock.setPointerCapture(e.pointerId); } catch {}
+
+    holdTimer = setTimeout(() => {
+      scrubbing = true;
+      dock.classList.add("scrubbing");
+      updateScrub(e.clientX, rect);
+    }, 125);
+  });
+
+  function updateScrub(clientX, rect) {
+    const minX = tabs[0].offsetLeft;
+    const maxX = tabs[tabs.length - 1].offsetLeft;
+    const rel = clientX - rect.left - 24;
+    targetPillX = Math.max(minX, Math.min(maxX, rel));
+    const pull = Math.max(-3.5, Math.min(3.5, (clientX - pointerStartX) * 0.04));
+    dock.style.transform = `scale(1.04) translate(${pull}px, -1px)`;
+
+    let nearest = 0, bestD = Infinity;
+    tabs.forEach((t, i) => {
+      const d = Math.abs((targetPillX + 24) - (t.offsetLeft + t.offsetWidth / 2));
+      if (d < bestD) { bestD = d; nearest = i; }
+    });
+    tooltip.textContent = tabs[nearest].dataset.label;
+    tooltip.style.left = `${targetPillX + 24}px`;
+    if (nearest !== lastCrossed) {
+      lastCrossed = nearest;
+      haptic(8);
+    }
+    kickSpring();
+  }
+
+  dock.addEventListener("pointermove", (e) => {
+    if (!scrubbing) {
+      if (holdTimer && Math.abs(e.clientX - pointerStartX) > 10) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        scrubbing = true;
+        dock.classList.add("scrubbing");
+      } else {
+        return;
+      }
+    }
+    updateScrub(e.clientX, dock.getBoundingClientRect());
+  });
+
+  function endPointer(e) {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    const rect = dock.getBoundingClientRect();
+    if (scrubbing) {
+      scrubbing = false;
+      dock.classList.remove("scrubbing");
+      dock.style.transform = "";
+      let nearest = 0, bestD = Infinity;
+      tabs.forEach((t, i) => {
+        const d = Math.abs((targetPillX + 24) - (t.offsetLeft + t.offsetWidth / 2));
+        if (d < bestD) { bestD = d; nearest = i; }
+      });
+      switchTab(nearest);
+      return;
+    }
+    // Quick tap
+    if (performance.now() - pointerDownTime < 260) {
+      const tapX = e.clientX - rect.left;
+      let nearest = 0, bestD = Infinity;
+      tabs.forEach((t, i) => {
+        const d = Math.abs(tapX - (t.offsetLeft + t.offsetWidth / 2));
+        if (d < bestD) { bestD = d; nearest = i; }
+      });
+      haptic(6);
+      switchTab(nearest);
+    }
+  }
+  dock.addEventListener("pointerup", endPointer);
+  dock.addEventListener("pointercancel", endPointer);
+
+  // ── Smart Scroll-Reveal Chrome ──
+  const topbar = $("topbar");
+  const dockWrap = $("dockWrap");
+  let lastY = window.scrollY, lastTs = performance.now(), chromeHidden = false;
+  window.addEventListener("scroll", () => {
+    const y = window.scrollY;
+    const now = performance.now();
+    const dy = y - lastY;
+    const dt = Math.max(1, now - lastTs);
+    const vel = Math.abs(dy) / dt;
+
+    topbar.classList.toggle("scrolled", y > 12);
+
+    if (y <= 16) {
+      chromeHidden = false;
+    } else if (dy >= 18) {
+      chromeHidden = true;
+    } else if (dy <= -16 && vel >= 0.35) {
+      chromeHidden = false;
+    }
+    topbar.classList.toggle("chrome-hidden", chromeHidden);
+    dockWrap.classList.toggle("chrome-hidden", chromeHidden);
+
+    lastY = y;
+    lastTs = now;
+  }, { passive: true });
+
+  function esc(str) {
+    return String(str ?? "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  // ── Instant Boot ──
+  renderDeck();
+  renderManage();
+  renderHistory();
+  renderHeroRotation();
+  refreshEnv();
+  setTimeout(() => { syncAllStates(); }, 180);
+})();
+</script>
+</body>
+</html>

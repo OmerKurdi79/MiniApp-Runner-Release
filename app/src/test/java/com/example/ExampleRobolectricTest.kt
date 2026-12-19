@@ -25,7 +25,8 @@ class ExampleRobolectricTest {
     @Test
     fun `verify default directory configuration`() {
         val defaultDir = DirectoryScanner.DEFAULT_DIR
-        assertEquals("MiniApps", defaultDir.name)
+        assertEquals("APPs", defaultDir.name)
+        assertEquals("MiniApps", defaultDir.parentFile?.name)
         assertNotNull(defaultDir.parentFile)
     }
 

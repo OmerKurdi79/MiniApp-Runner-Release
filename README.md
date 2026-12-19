@@ -53,7 +53,8 @@ MiniApp-Runner/
 │   ├── hello-bridge/        # Minimal ~8 KB interactive demo of the native bridge
 │   ├── calculator/          # Clean offline calculator MiniApp (~61 KB)
 │   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~128 KB)
-│   └── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~280 KB code)
+│   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~280 KB code)
+│   └── command-deck/        # Customizable Shizuku + Termux switch & action deck (~78 KB)
 ├── skills/
 │   └── miniapp-builder/     # Reusable SKILL.md + reference guides for AI coding agents
 ├── .github/workflows/       # GitHub Actions APK build & release workflow
@@ -93,6 +94,7 @@ Copy any folder from `examples/` into your phone's storage:
 /sdcard/Download/MiniApps/APPs/calculator/index.html
 /sdcard/Download/MiniApps/APPs/quick-notes/index.html
 /sdcard/Download/MiniApps/APPs/agy-pocket/           # Requires Termux + agy CLI (see examples/agy-pocket/README.md)
+/sdcard/Download/MiniApps/APPs/command-deck/         # Shizuku + Termux control deck (see examples/command-deck/README.md)
 ```
 Open **MiniApp Runner** — it discovers them immediately.
 

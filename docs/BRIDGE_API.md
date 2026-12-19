@@ -95,7 +95,7 @@ app/src/main/java/com/example/
 │   └── ShortcutHelper.kt            # Pinned Home Screen shortcut creator with custom icons & deep links
 │
 ├── scanner/
-│   └── DirectoryScanner.kt          # Scans root MiniApp directory for .html files and folder-based apps
+│   └── DirectoryScanner.kt          # Scans root MiniApp directory (default: Download/MiniApps/APPs) for .html files and folder-based apps
 │
 ├── model/
 │   └── MiniAppItem.kt               # Scanned MiniApp metadata model

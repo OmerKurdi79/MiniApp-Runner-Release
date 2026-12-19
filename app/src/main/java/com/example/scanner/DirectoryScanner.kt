@@ -18,20 +18,25 @@ object DirectoryScanner {
 
     private val RESERVED_ROOT_DIRS = setOf("data", "backups", "widgets", "apps")
 
-    val DEFAULT_DIR: File
+    val BASE_DIR: File
         get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MiniApps")
+
+    val DEFAULT_DIR: File
+        get() = File(BASE_DIR, "APPs")
 
     fun resolveEffectiveAppsDir(directory: File): File {
         if (directory.name.equals("MiniApps", ignoreCase = true)) {
-            val appsSub = File(directory, "Apps")
+            val appsSub = File(directory, "APPs")
             if (appsSub.exists() && appsSub.isDirectory) return appsSub
+            val legacyAppsSub = File(directory, "Apps")
+            if (legacyAppsSub.exists() && legacyAppsSub.isDirectory) return legacyAppsSub
         }
         return directory
     }
 
     fun resolveDataRootDir(directory: File): File {
         val parent = if (directory.name.equals("Apps", ignoreCase = true)) directory.parentFile else directory
-        return File(parent ?: DEFAULT_DIR, "Data")
+        return File(parent ?: BASE_DIR, "Data")
     }
 
     private fun computeShallowFolderStats(dir: File): Pair<Long, Int> {

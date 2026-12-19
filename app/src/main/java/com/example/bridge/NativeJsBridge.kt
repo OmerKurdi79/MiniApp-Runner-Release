@@ -176,7 +176,7 @@ class NativeJsBridge(
         val dataRoot = if (appDir != null) {
             DirectoryScanner.resolveDataRootDir(appDir.parentFile ?: DirectoryScanner.DEFAULT_DIR)
         } else {
-            File(DirectoryScanner.DEFAULT_DIR, "Data")
+            DirectoryScanner.resolveDataRootDir(DirectoryScanner.DEFAULT_DIR)
         }
         val target = File(dataRoot, folder)
         if (!target.exists()) {
