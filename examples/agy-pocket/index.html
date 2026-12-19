@@ -1,0 +1,4790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AGY Pocket</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #060807;
+      --surface-top: #161A19;
+      --well: #040507;
+      --dock-bg: rgba(14, 18, 17, 0.84);
+      --border: rgba(255, 255, 255, 0.19);
+      --border-soft: rgba(255, 255, 255, 0.11);
+      --sheen: rgba(255, 255, 255, 0.22);
+      --text: #F5F7FA;
+      --muted: #BEC6D4;
+      --dim: #8A95A8;
+      --accent: #6EA8FE;
+      --accent-bg: linear-gradient(180deg, #24395C 0%, #111D31 100%);
+      --sage: #6FCF97;
+      --amber: #F2C94C;
+      --danger: #EB5757;
+      --radius: 24px;
+      --ease-glide: cubic-bezier(0.16, 1, 0.3, 1);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      max-width: 100vw;
+      overflow-x: clip;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100%;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: min(520px, 100vw);
+      margin: 0 auto;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: clip;
+      position: relative;
+    }
+
+    .top-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2.5px;
+      z-index: 90;
+      pointer-events: none;
+      opacity: 0;
+      background: transparent;
+      overflow: hidden;
+      transition: opacity 0.15s ease;
+    }
+    .top-progress.active { opacity: 1; }
+    .top-progress::after {
+      content: "";
+      display: block;
+      width: 38%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      animation: sweep 1.15s infinite ease-in-out;
+    }
+    @keyframes sweep {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(300%); }
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 45;
+      background: rgba(0, 0, 0, 0.92);
+      padding: 13px 16px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      transition: transform 440ms var(--ease-glide), background 220ms ease, border-color 220ms ease;
+    }
+    header.scrolled {
+      background: var(--dock-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom-color: var(--border-soft);
+    }
+    header.is-hidden {
+      transform: translateY(-100%);
+      transition-duration: 520ms;
+      transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--sage);
+      flex-shrink: 0;
+    }
+    .status-dot.busy {
+      background: var(--accent);
+      animation: pulse 1.2s infinite ease-in-out;
+    }
+    .status-dot.bg-busy {
+      background: var(--accent);
+      opacity: 0.72;
+      animation: pulse 2.2s infinite ease-in-out;
+    }
+    .status-dot.offline { background: var(--amber); }
+    .status-dot.stopped { background: var(--amber); }
+    .status-dot.starting { background: var(--accent); animation: pulse 1.2s infinite ease-in-out; }
+    .status-dot.unknown { background: var(--dim); animation: pulse 1.8s infinite ease-in-out; }
+    .status-dot.online { background: var(--sage); }
+    .icon-btn {
+      position: relative;
+    }
+    .icon-btn.has-live::after {
+      content: "";
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
+      animation: pulse 1.3s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+
+    .brand-titles { min-width: 0; flex: 1; }
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .brand-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--surface-top), var(--surface));
+      box-shadow: inset 0 1px 0 var(--sheen);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .icon-btn:active {
+      border-color: rgba(255, 255, 255, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+    }
+    .icon-btn svg { width: 17px; height: 17px; }
+    #btnPower svg { display: none; }
+    #btnPower svg.on { display: block; }
+    .icon-btn.daemon-on {
+      color: var(--sage);
+      border-color: rgba(111, 207, 151, 0.42);
+      background: linear-gradient(180deg, #13201b, #08100d);
+    }
+    .icon-btn.daemon-off {
+      color: var(--accent);
+      border-color: rgba(110, 168, 254, 0.5);
+      background: linear-gradient(180deg, #16243a, #0c1422);
+    }
+    .icon-btn.is-busy {
+      color: var(--amber);
+      pointer-events: none;
+    }
+    #btnPower.is-busy #powerIconBusy { animation: spin 0.85s linear infinite; }
+
+    main {
+      flex: 1;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      padding: 14px 16px 104px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .scroll-bottom-btn {
+      position: fixed;
+      right: 16px;
+      bottom: 78px;
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--dock-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: inset 0 1px 0 var(--sheen);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      touch-action: manipulation;
+      z-index: 42;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: opacity 180ms var(--ease-glide), transform 180ms var(--ease-glide), border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .scroll-bottom-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+    .scroll-bottom-btn:active {
+      border-color: rgba(255, 255, 255, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+    }
+
+    .empty-stage {
+      position: relative;
+      overflow: hidden;
+      margin-top: 24px;
+      padding: 22px 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px) 0 0 / 16px 16px,
+                  linear-gradient(180deg, var(--surface-top) 0%, var(--surface) 100%);
+      box-shadow: inset 0 1px 0 var(--sheen);
+    }
+    .empty-stage::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -40%;
+      width: 45%;
+      height: 1.5px;
+      background: linear-gradient(90deg, transparent, rgba(110, 168, 254, 0.78), rgba(255, 255, 255, 0.65), transparent);
+      animation: cometSweep 5.5s var(--ease-glide) infinite;
+      pointer-events: none;
+    }
+    @keyframes cometSweep {
+      0% { transform: translateX(0); opacity: 0; }
+      12% { opacity: 1; }
+      55% { transform: translateX(340%); opacity: 0.9; }
+      65%, 100% { transform: translateX(340%); opacity: 0; }
+    }
+    .empty-title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+      margin: 0 0 6px;
+    }
+    .empty-sub {
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin: 0 0 16px;
+    }
+    .prompt-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+      line-height: 1;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.045);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      color: var(--text);
+      font-size: 12.5px;
+      padding: 9px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .chip:active {
+      border-color: rgba(255, 255, 255, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+    .msg > * {
+      max-width: 100%;
+      min-width: 0;
+    }
+    .msg.enter { animation: slideIn 160ms var(--ease-glide); }
+    @keyframes slideIn {
+      from { transform: translateY(5px); }
+      to { transform: translateY(0); }
+    }
+
+    .msg.user { align-items: flex-end; }
+    .msg.assistant { align-items: flex-start; }
+
+    .user-bubble {
+      max-width: 86%;
+      padding: 11px 15px;
+      border-radius: 20px 20px 6px 20px;
+      border: 1px solid rgba(110, 168, 254, 0.34);
+      background: var(--accent-bg);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      color: #F7F9FC;
+      font-size: 14.5px;
+      line-height: 1.48;
+      overflow-wrap: break-word;
+      white-space: pre-wrap;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+
+    .trace-box {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      padding: 10px 12px;
+      border-radius: 16px;
+      border: 1px solid var(--border-soft);
+      background: linear-gradient(180deg, #0D1110 0%, #050706 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .trace-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .trace-text {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--dim);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .trace-step {
+      margin-top: 5px;
+      padding: 5px 7px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .trace-step-head {
+      color: var(--text);
+      font-weight: 500;
+      word-break: break-word;
+    }
+    .trace-step-detail {
+      color: var(--muted);
+      margin-top: 2px;
+      word-break: break-all;
+    }
+    .trace-out {
+      margin-top: 4px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      background: #020306;
+      color: var(--dim);
+      max-height: 130px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      font-size: 10.5px;
+    }
+
+    .steps-box {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(110, 231, 183, 0.18);
+      background: linear-gradient(180deg, rgba(16, 24, 34, 0.88), rgba(8, 12, 19, 0.92));
+      font-size: 12px;
+      line-height: 1.45;
+      margin-bottom: 6px;
+    }
+    .steps-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+      margin-bottom: 7px;
+      letter-spacing: 0.02em;
+    }
+    .steps-bar {
+      width: 100%;
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .steps-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), #34d399);
+      transition: width 180ms ease;
+    }
+    .steps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      color: var(--dim);
+    }
+    .step-row.is-done {
+      color: var(--muted);
+    }
+    .step-row.is-active {
+      color: var(--text);
+      font-weight: 500;
+    }
+    .step-row.is-failed {
+      color: #fca5a5;
+    }
+    .step-icon {
+      flex: 0 0 16px;
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .step-row.is-done .step-icon { color: #34d399; }
+    .step-row.is-active .step-icon { color: var(--accent); }
+    .step-row.is-failed .step-icon { color: #f87171; }
+    .step-title {
+      flex: 1;
+      min-width: 0;
+      word-break: break-word;
+    }
+
+    .assistant-body {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      font-size: 14.5px;
+      line-height: 1.62;
+      color: var(--text);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+    .assistant-body p { margin: 0 0 10px; max-width: 100%; overflow-wrap: anywhere; }
+    .assistant-body p:last-child { margin-bottom: 0; }
+    .assistant-body h1, .assistant-body h2, .assistant-body h3 {
+      font-size: 15.5px;
+      margin: 12px 0 6px;
+      font-weight: 700;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .assistant-body ul, .assistant-body ol {
+      margin: 6px 0 10px;
+      padding-inline-start: 20px;
+      max-width: 100%;
+    }
+    .assistant-body li { margin-bottom: 4px; max-width: 100%; overflow-wrap: anywhere; }
+    .assistant-body pre, .assistant-body table { max-width: 100%; overflow-x: auto; }
+    .assistant-body blockquote {
+      margin: 8px 0;
+      padding: 6px 12px;
+      border-inline-start: 3px solid rgba(110, 168, 254, 0.55);
+      background: rgba(110, 168, 254, 0.06);
+      border-radius: 0 10px 10px 0;
+      color: var(--muted);
+    }
+    .assistant-body hr {
+      border: none;
+      border-top: 1px solid var(--border-soft);
+      margin: 12px 0;
+    }
+    .quota-card {
+      padding: 13px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--border-soft);
+      background: var(--well);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      margin-bottom: 10px;
+    }
+    .quota-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .quota-name { font-size: 13px; font-weight: 600; color: var(--text); }
+    .quota-pct { font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .quota-bar {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      margin-bottom: 7px;
+    }
+    .quota-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--sage));
+      transition: width 220ms var(--ease-glide);
+    }
+    .quota-fill.low { background: linear-gradient(90deg, var(--danger), var(--amber)); }
+    .quota-desc { font-size: 11.5px; color: var(--dim); line-height: 1.4; }
+    .assistant-body code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 2px 5px;
+      border-radius: 6px;
+      color: #d6e4ff;
+      direction: ltr;
+      unicode-bidi: isolate;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .assistant-body a.md-link {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: rgba(110, 168, 254, 0.45);
+      word-break: break-word;
+      cursor: pointer;
+    }
+    .assistant-body a.md-link:active {
+      opacity: 0.72;
+    }
+    .assistant-body a.md-file-link {
+      color: #a8c7ff;
+      text-decoration-style: dotted;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+    .code-wrap {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      margin: 10px 0;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      overflow: hidden;
+      direction: ltr;
+      text-align: left;
+    }
+    .code-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .copy-code-btn {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-family: var(--sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 4px;
+    }
+    .code-wrap pre {
+      margin: 0;
+      padding: 10px 12px;
+      max-width: 100%;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      color: #dfe8f7;
+    }
+
+    .live-phase {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13.5px;
+      padding: 4px 0;
+    }
+    .live-ring {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1.8px solid rgba(110, 168, 254, 0.3);
+      border-top-color: var(--accent);
+      animation: spin 0.75s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--dim);
+    }
+    .tool-pill {
+      padding: 2px 7px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+    }
+    .quiet-link {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 11.5px;
+      padding: 0;
+      cursor: pointer;
+    }
+    .error-banner {
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(235, 87, 87, 0.35);
+      background: rgba(235, 87, 87, 0.09);
+      color: #ffb8b8;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+    }
+    .retry-pill {
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .composer-dock {
+      position: fixed;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 100%;
+      max-width: 520px;
+      padding: 7px 14px 8px;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.92) 22%, #000000 100%);
+      z-index: 40;
+      contain: layout style;
+    }
+
+    .controls-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+    .pill-select {
+      border: 1px solid var(--border);
+      background: #0b0e15;
+      color: var(--muted);
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 5px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-select.agent-on {
+      border-color: rgba(111, 207, 151, 0.45);
+      color: var(--sage);
+      background: rgba(111, 207, 151, 0.08);
+    }
+    .pill-select.blue-on {
+      border-color: rgba(110, 168, 254, 0.45);
+      color: var(--accent);
+      background: rgba(110, 168, 254, 0.09);
+    }
+
+    .composer-well {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      padding: 7px 8px 7px 14px;
+      border-radius: 24px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      transition: border-color 140ms ease;
+    }
+    .composer-well:focus-within {
+      border-color: rgba(110, 168, 254, 0.48);
+    }
+
+    textarea {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14.5px;
+      line-height: 1.4;
+      resize: none;
+      max-height: 120px;
+      padding: 5px 0;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+    textarea::placeholder { color: var(--dim); }
+
+    .send-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid rgba(110, 168, 254, 0.45);
+      background: var(--accent-bg);
+      box-shadow: inset 0 1px 0 var(--sheen);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      touch-action: manipulation;
+      flex-shrink: 0;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .send-btn:active {
+      border-color: rgba(255, 255, 255, 0.55);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+    }
+    .send-btn.stop {
+      border-color: rgba(235, 87, 87, 0.45);
+      background: linear-gradient(180deg, #522323, #291010);
+    }
+
+    .slash-menu {
+      display: none;
+      margin-bottom: 8px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #080b12;
+      max-height: 195px;
+      overflow-y: auto;
+      padding: 4px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
+    }
+    .slash-menu.open { display: block; }
+    .slash-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      padding: 9px 11px;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .slash-item:active { background: rgba(110, 168, 254, 0.14); }
+    .slash-item-cmd {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .slash-item-desc {
+      font-size: 12px;
+      color: var(--dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .queue-bar {
+      display: none;
+      margin-bottom: 7px;
+      padding: 6px 11px;
+      border-radius: 12px;
+      border: 1px solid rgba(110, 168, 254, 0.3);
+      background: rgba(110, 168, 254, 0.08);
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .queue-bar.visible { display: flex; }
+    .queue-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+    .queue-clear {
+      border: none;
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .btw-card {
+      display: none;
+      margin-bottom: 8px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(110, 168, 254, 0.34);
+      background: rgba(14, 18, 26, 0.96);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      font-size: 13px;
+      color: var(--text);
+    }
+    .btw-card.visible { display: block; }
+    .btw-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .btw-badge {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #6ea8fe;
+      text-transform: uppercase;
+    }
+    .btw-actions { display: flex; gap: 6px; align-items: center; }
+    .btw-q {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .btw-body {
+      max-height: 200px;
+      overflow-y: auto;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text);
+    }
+
+    .attach-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 1px solid var(--border-soft);
+      background: rgba(255, 255, 255, 0.05);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      touch-action: manipulation;
+      flex-shrink: 0;
+      margin-bottom: 2px;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .attach-btn:active {
+      border-color: rgba(255, 255, 255, 0.4);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    }
+    .attach-bar {
+      display: none;
+      margin-bottom: 7px;
+      padding: 6px 8px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #0a0e16;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+    }
+    .attach-bar.visible { display: flex; }
+    .attach-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px 3px 3px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      flex-shrink: 0;
+      max-width: 170px;
+    }
+    .attach-thumb {
+      width: 32px;
+      height: 32px;
+      border-radius: 7px;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      flex-shrink: 0;
+    }
+    .attach-name {
+      font-size: 11px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .attach-del {
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .msg-thumbs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+    .msg-thumb {
+      display: block;
+      max-width: 140px;
+      max-height: 140px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      object-fit: cover;
+    }
+    .msg-attach-pill {
+      display: inline-block;
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.18);
+      backdrop-filter: blur(1.5px);
+      -webkit-backdrop-filter: blur(1.5px);
+      z-index: 60;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .sheet-backdrop.open { display: flex; }
+
+    .sheet {
+      width: calc(100% - 24px);
+      max-width: 496px;
+      margin: 0 12px 12px;
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-radius: 25px;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--surface-top) 0%, var(--surface) 100%);
+      box-shadow: inset 0 1px 0 var(--sheen), 0 18px 44px rgba(0, 0, 0, 0.72);
+      padding: 10px 16px 16px;
+      animation: rise 220ms var(--ease-glide);
+    }
+    @keyframes rise {
+      from { transform: translateY(28px); }
+      to { transform: translateY(0); }
+    }
+    .drag-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.24);
+      margin: 0 auto 12px;
+      flex-shrink: 0;
+    }
+    .sheet-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-shrink: 0;
+    }
+    .sheet-title { font-size: 16px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+    .sheet-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .tab-row {
+      display: flex;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      margin-bottom: 12px;
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      line-height: 1;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 9px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      touch-action: manipulation;
+      position: relative;
+    }
+    .tab-btn.active {
+      color: var(--text);
+      background: var(--accent-bg);
+    }
+    .tab-btn.active::after {
+      content: "";
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 2px;
+      height: 2.5px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .setting-group { margin-bottom: 16px; }
+    .setting-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .setting-hint {
+      font-weight: 400;
+      font-size: 11px;
+      color: var(--dim);
+    }
+    .seg-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+      line-height: 1;
+      border: 1px solid var(--border);
+      background: var(--well);
+      color: var(--muted);
+      font-size: 12.5px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      cursor: pointer;
+      touch-action: manipulation;
+      position: relative;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .seg-btn:active {
+      border-color: rgba(255, 255, 255, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+    .seg-btn.active {
+      color: var(--text);
+      background: var(--accent-bg);
+      border-color: rgba(110, 168, 254, 0.45);
+    }
+    .seg-btn.active::after {
+      content: "";
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 3px;
+      height: 2.5px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+    .seg-btn.disabled {
+      opacity: 0.35;
+      pointer-events: none;
+    }
+
+    .well-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      outline: none;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .stat-card {
+      padding: 12px 13px;
+      border-radius: 14px;
+      border: 1px solid var(--border-soft);
+      background: var(--well);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    }
+    .stat-k {
+      font-size: 11px;
+      color: var(--dim);
+      margin-bottom: 4px;
+    }
+    .stat-v {
+      font-family: var(--mono);
+      font-size: 17px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .thread-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--border-soft);
+      background: rgba(255, 255, 255, 0.03);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      margin-bottom: 8px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 140ms ease;
+    }
+    .thread-item.pinned {
+      border-color: rgba(251, 191, 36, 0.34);
+      background: rgba(251, 191, 36, 0.05);
+    }
+    .thread-item.active {
+      border-left: 3.5px solid var(--accent);
+      background: rgba(110, 168, 254, 0.08);
+    }
+    .thread-info { flex: 1; min-width: 0; }
+    .thread-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+    .thread-pin-tag {
+      color: #fbbf24;
+      font-size: 11px;
+      margin-inline-end: 4px;
+    }
+    .thread-live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      margin-inline-start: 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(110, 168, 254, 0.45);
+      background: rgba(110, 168, 254, 0.14);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      vertical-align: middle;
+    }
+    .thread-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--dim);
+      margin-top: 2px;
+    }
+    .thread-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .thread-icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      padding: 0;
+      cursor: pointer;
+    }
+    .thread-icon-btn svg { width: 13.5px; height: 13.5px; }
+    .thread-icon-btn.pinned {
+      color: #fbbf24;
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.14);
+    }
+    .del-ask {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .mini-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+      line-height: 1;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      color: var(--text);
+      font-size: 11.5px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .mini-btn:active {
+      border-color: rgba(255, 255, 255, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    }
+    .mini-btn.accent {
+      border-color: rgba(110, 168, 254, 0.5);
+      background: var(--accent-bg);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .mini-btn.danger {
+      border-color: rgba(235, 87, 87, 0.45);
+      color: #ff9c9c;
+    }
+    .mini-btn:disabled {
+      opacity: 0.42;
+      pointer-events: none;
+    }
+
+    .snackbar {
+      position: fixed;
+      left: 50%;
+      bottom: 112px;
+      transform: translateX(-50%) translateY(16px);
+      background: #141925;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.18s ease;
+      z-index: 80;
+    }
+    .snackbar.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="top-progress" id="topProgress"></div>
+
+  <div class="app-shell">
+    <header>
+      <div class="brand">
+        <span class="status-dot" id="statusDot"></span>
+        <div class="brand-titles">
+          <h1 class="brand-title" id="headerTitle" dir="auto" title="Tap to rename chat" style="cursor:pointer;">AGY Pocket</h1>
+          <div class="brand-sub" id="headerSub">Ready · Termux Bridge</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" id="btnTrace" title="Toggle Details (Ctrl+O)" aria-label="Toggle Details">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btnThreads" title="Chats & /resume" aria-label="Chats">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btnNewChat" title="New Chat" aria-label="New Chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btnSettings" title="Settings & /model" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btnPower" title="Start Daemon & wake lock" aria-label="Start Daemon" aria-pressed="false">
+          <svg id="powerIconPlay" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>
+          </svg>
+          <svg id="powerIconStop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>
+          </svg>
+          <svg id="powerIconBusy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none;">
+            <path d="M21 12a9 9 0 1 1-6.2-8.56"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="chatStream"></main>
+
+    <button class="scroll-bottom-btn" id="btnScrollBottom" title="Scroll to bottom" aria-label="Scroll to bottom">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>
+      </svg>
+    </button>
+
+    <div class="composer-dock">
+      <div class="slash-menu" id="slashMenu"></div>
+      <div class="btw-card" id="btwCard"></div>
+      <div class="queue-bar" id="queueBar"></div>
+      <div class="attach-bar" id="attachBar"></div>
+      <input type="file" id="imgFileInput" accept="image/*" multiple style="display:none;" />
+      <div class="composer-well">
+        <button class="attach-btn" id="btnAttach" type="button" aria-label="Attach image" title="Attach image">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+          </svg>
+        </button>
+        <textarea id="promptInput" rows="1" dir="auto" placeholder="Message AGY, or /model /resume /usage /shot..."></textarea>
+        <button class="send-btn stop" id="stopBtn" aria-label="Stop" title="Stop generation" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+            <rect x="6" y="6" width="12" height="12" rx="2"/>
+          </svg>
+        </button>
+        <button class="send-btn" id="sendBtn" aria-label="Send">
+          <svg id="sendIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chats & Termux /resume Sheet -->
+  <div class="sheet-backdrop" id="threadsSheet">
+    <div class="sheet">
+      <div class="drag-handle"></div>
+      <div class="sheet-title-row">
+        <h2 class="sheet-title">Conversations</h2>
+        <div style="display:flex;gap:6px;">
+          <button class="mini-btn" id="btnExportMd" title="Copy & save chat as Markdown">Export MD</button>
+          <button class="mini-btn" id="btnRefreshTermuxChats" style="display:none;">Sync</button>
+          <button class="mini-btn" id="btnSheetNew">+ New</button>
+        </div>
+      </div>
+      <div class="tab-row">
+        <button class="tab-btn active" id="tabPocket">Pocket Chats</button>
+        <button class="tab-btn" id="tabTermux">Termux AGY (/resume)</button>
+      </div>
+      <input class="well-input" id="threadSearchInput" type="search" dir="auto" placeholder="Search conversations..." style="margin-bottom:10px;padding:8px 12px;font-size:13px;flex-shrink:0;" />
+      <div class="sheet-body" id="threadList"></div>
+    </div>
+  </div>
+
+  <!-- Settings & /model Sheet -->
+  <div class="sheet-backdrop" id="settingsSheet">
+    <div class="sheet">
+      <div class="drag-handle"></div>
+      <div class="sheet-title-row">
+        <h2 class="sheet-title">Model & Settings</h2>
+        <button class="mini-btn" id="btnSyncModels">Refresh Models</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="setting-group">
+          <span class="setting-label">Model Family</span>
+          <div class="seg-row" id="modelOptions"></div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">
+            <span>Thinking Level</span>
+            <span class="setting-hint" id="effortHint"></span>
+          </span>
+          <div class="seg-row" id="effortOptions"></div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">
+            <span>Engine Mode</span>
+            <span class="setting-hint" id="daemonHint"></span>
+          </span>
+          <div class="seg-row" id="engineOptions"></div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">
+            <span>Daemon &amp; Wake Lock</span>
+            <span class="setting-hint" id="daemonControlHint"></span>
+          </span>
+          <div class="seg-row">
+            <button class="mini-btn accent" id="btnDaemonStart" type="button" style="padding:10px 14px;font-size:12.5px;">Start &amp; Wake Lock</button>
+            <button class="mini-btn danger" id="btnDaemonStop" type="button" style="padding:10px 14px;font-size:12.5px;">Stop &amp; Unlock</button>
+            <button class="mini-btn" id="btnPowerExit" type="button" style="padding:10px 14px;font-size:12.5px;">Power Off App</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">
+            <span>Parallel Chats</span>
+            <span class="setting-hint" id="parallelHint"></span>
+          </span>
+          <div class="seg-row" id="parallelOptions"></div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">Background Reply Alert</span>
+          <div class="seg-row" id="notifyOptions"></div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">Working Folder</span>
+          <input class="well-input" id="cwdInput" type="text" placeholder="/sdcard/Download" />
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">
+            <span>Slash Commands</span>
+            <span class="setting-hint">Tap to run</span>
+          </span>
+          <div class="seg-row" id="slashCmdList"></div>
+          <div id="slashCmdDesc" style="margin-top:8px;font-size:12px;color:var(--dim);line-height:1.5;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Context & Tokens Sheet -->
+  <div class="sheet-backdrop" id="usageSheet">
+    <div class="sheet">
+      <div class="drag-handle"></div>
+      <div class="sheet-title-row">
+        <h2 class="sheet-title">Session Context</h2>
+        <span class="setting-hint" id="usageSessionTag"></span>
+      </div>
+      <div class="sheet-body">
+        <div class="stats-grid" id="usageStatsGrid"></div>
+        <p style="font-size:12px;color:var(--dim);line-height:1.45;margin:4px 0 0;">
+          Live per-turn context &amp; token telemetry from AGY <code>stream-json</code>. <strong>New</strong> = fresh input/output/thinking; <strong>Cached</strong> = reused context across steps (low quota cost).
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Account Quota Sheet (/usage) -->
+  <div class="sheet-backdrop" id="quotaSheet">
+    <div class="sheet">
+      <div class="drag-handle"></div>
+      <div class="sheet-title-row">
+        <h2 class="sheet-title">Account Usage &amp; Quota</h2>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="setting-hint" id="quotaStatusTag">AGY Quota</span>
+          <button class="mini-btn" id="btnRefreshQuota">Refresh</button>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <div id="quotaStatsGrid"></div>
+        <p style="font-size:12px;color:var(--dim);line-height:1.45;margin:6px 0 0;" id="quotaFootNote">
+          Live 5-hour &amp; weekly limits from local <code>agy usage --json</code>.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Conversation Sheet (/rename) -->
+  <div class="sheet-backdrop" id="renameSheet">
+    <div class="sheet">
+      <div class="drag-handle"></div>
+      <div class="sheet-title-row">
+        <h2 class="sheet-title">Rename Conversation</h2>
+        <span class="setting-hint" id="renameTargetHint"></span>
+      </div>
+      <div class="sheet-body">
+        <form id="renameForm" style="display:flex;flex-direction:column;gap:12px;">
+          <input class="well-input" id="renameInput" type="text" dir="auto" maxlength="120" placeholder="Enter chat name..." autocomplete="off" style="font-family:inherit;font-size:14px;padding:11px 13px;" />
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button class="mini-btn" id="btnCancelRename" type="button" style="padding:8px 14px;font-size:12.5px;">Cancel</button>
+            <button class="mini-btn accent" id="btnSaveRename" type="submit" style="padding:8px 16px;font-size:12.5px;">Save Name</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="snackbar" id="snackbar"></div>
+
+  <script>
+    const bridge = window.Android || window.MiniApp || null;
+    const APP_DIR = (bridge && typeof bridge.getAppDir === "function" && bridge.getAppDir()) || "/sdcard/Download/MiniApps/APPs/agy-pocket";
+    const DAEMON_URL = "http://127.0.0.1:18923";
+    const EXPECTED_DAEMON_VERSION = 11;
+    const ENV_PREFIX = "export PATH=/data/data/com.termux/files/usr/bin:/data/data/com.termux/files/home/.gemini/antigravity-cli/bin:$PATH PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home TMPDIR=/data/data/com.termux/files/usr/tmp SSL_CERT_FILE=/data/data/com.termux/files/usr/etc/tls/cert.pem TERMUX_VERSION=0.118.3;";
+
+    const MODEL_FAMILIES = [
+      {
+        key: "helium",
+        label: "Helium",
+        efforts: ["low", "medium", "high", "xhigh"],
+        resolveId: (e) => `gemini-helium-${e}`
+      },
+      {
+        key: "hydrogen",
+        label: "Hydrogen",
+        efforts: ["low", "medium", "high", "xhigh"],
+        resolveId: (e) => `gemini-4-hydrogen-${e}`
+      },
+      {
+        key: "flash",
+        label: "Flash 3.8",
+        efforts: ["low", "medium", "high"],
+        resolveId: (e) => `gemini-3.8-flash-${e === "xhigh" ? "high" : e}`
+      },
+      {
+        key: "sonnet",
+        label: "Sonnet 4.6",
+        efforts: ["low", "medium", "high", "xhigh"],
+        resolveId: () => "claude-sonnet-4-6"
+      },
+      {
+        key: "opus",
+        label: "Opus 4.6",
+        efforts: ["low", "medium", "high", "xhigh"],
+        resolveId: () => "claude-opus-4-6-thinking"
+      },
+      {
+        key: "gptoss",
+        label: "GPT-OSS 120B",
+        efforts: ["medium"],
+        resolveId: () => "gpt-oss-120b-medium"
+      }
+    ];
+
+    const STARTER_PROMPTS = [
+      "What's inside /sdcard/Download?",
+      "Summarize the project files in my working folder",
+      "Write a quick Python one-liner to check disk space"
+    ];
+
+    const state = {
+      prefs: loadJson("prefs", {
+        family: "hydrogen",
+        model: "gemini-4-hydrogen-high",
+        effort: "high",
+        agentMode: "safe",
+        engineMode: "standard",
+        maxParallel: 2,
+        showTrace: false,
+        notifyDone: true,
+        cwd: "/sdcard/Download"
+      }),
+      threads: loadJson("threads", []),
+      termuxChats: loadJson("termux_chats_cache", []),
+      pinnedCids: loadJson("pinned_cids", []),
+      quotaCache: loadJson("quota_cache", null),
+      activeId: localStorage.getItem("active_thread_id") || "",
+      activeRuns: loadJson("active_runs", []),
+      sheetTab: "pocket",
+      daemonInfo: null,
+      daemonStatus: "unknown",
+      daemonAction: "",
+      daemonFailures: 0,
+      daemonProbeSeq: 0,
+      daemonLastOkAt: 0,
+      daemonTimer: null,
+      quotaLoading: false,
+      queue: [],
+      pendingImages: [],
+      pollTimer: null,
+      timerTick: null,
+      confirmDeleteId: "",
+      renameTarget: null,
+      lastStreamRenderKey: ""
+    };
+
+    // Migrate legacy single pending_req & default maxParallel cleanly
+    if (!Array.isArray(state.activeRuns)) state.activeRuns = [];
+    if (!state.activeRuns.length) {
+      const legacyReq = loadJson("pending_req", null);
+      if (legacyReq && legacyReq.reqId && legacyReq.threadId) {
+        state.activeRuns.push(legacyReq);
+      }
+    }
+    if (!state.prefs.maxParallel) state.prefs.maxParallel = 2;
+
+    // Migrate old saved prefs cleanly
+    if (!state.prefs.family) {
+      const m = state.prefs.model || "";
+      if (m.includes("helium")) state.prefs.family = "helium";
+      else if (m.includes("hydrogen")) state.prefs.family = "hydrogen";
+      else if (m.includes("flash")) state.prefs.family = "flash";
+      else if (m.includes("sonnet")) state.prefs.family = "sonnet";
+      else if (m.includes("opus")) state.prefs.family = "opus";
+      else if (m.includes("gpt-oss")) state.prefs.family = "gptoss";
+      else state.prefs.family = m.replace(/-(low|medium|high|xhigh)$/, "") || "hydrogen";
+    }
+
+    function getNotifyMode() {
+      return state.prefs.notifyMode || (state.prefs.notifyDone === false ? "off" : "runner");
+    }
+
+    const EFFORT_ORDER = ["low", "medium", "high", "xhigh"];
+    const EFFORT_LABELS = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh" };
+
+    function setAvailableModels(models) {
+      state.availableModels = models.filter(m => m && m.id);
+      state.availableModelIds = state.availableModels.map(m => m.id);
+    }
+
+    function getAvailableModelIds() {
+      if (Array.isArray(state.availableModelIds) && state.availableModelIds.length) {
+        return state.availableModelIds;
+      }
+      try {
+        const raw = typeof readBridgeFile === "function" ? readBridgeFile("models.json") : "";
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.ok && Array.isArray(parsed.models) && parsed.models.length) {
+            setAvailableModels(parsed.models);
+            return state.availableModelIds;
+          }
+        }
+      } catch {}
+      return null;
+    }
+
+    function formatModelFamilyLabel(baseId, sampleLabel) {
+      if (sampleLabel) {
+        const cleaned = sampleLabel.replace(/\s*\((low|medium|high|xhigh)\)\s*$/i, "").trim();
+        if (cleaned) return cleaned;
+      }
+      return baseId
+        .split("-")
+        .filter(Boolean)
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+    }
+
+    function getAvailableFamilies() {
+      const ids = getAvailableModelIds();
+      if (!ids || !ids.length) {
+        return [MODEL_FAMILIES[0]];
+      }
+      const idSet = new Set(ids);
+      const labelMap = new Map((state.availableModels || []).map(m => [m.id, m.label || ""]));
+      const list = [];
+      for (const fam of MODEL_FAMILIES) {
+        const matchingEfforts = fam.efforts.filter(e => idSet.has(fam.resolveId(e)));
+        if (matchingEfforts.length) {
+          list.push({ ...fam, efforts: matchingEfforts });
+        }
+      }
+      // Group any future/new models returned by agy models by base name + thinking level suffix
+      const covered = new Set(list.flatMap(f => f.efforts.map(e => f.resolveId(e))));
+      const dynamicGroups = new Map();
+      for (const mid of ids) {
+        if (covered.has(mid)) continue;
+        const match = mid.match(/^(.+)-(low|medium|high|xhigh)$/);
+        if (match) {
+          const [, baseId, effort] = match;
+          if (!dynamicGroups.has(baseId)) {
+            dynamicGroups.set(baseId, { baseId, efforts: new Set(), sampleLabel: labelMap.get(mid) || "" });
+          }
+          dynamicGroups.get(baseId).efforts.add(effort);
+        } else {
+          list.push({
+            key: mid,
+            label: formatModelFamilyLabel(mid, labelMap.get(mid)),
+            efforts: ["medium"],
+            fixed: true,
+            resolveId: () => mid
+          });
+        }
+      }
+      for (const grp of dynamicGroups.values()) {
+        const sortedEfforts = EFFORT_ORDER.filter(e => grp.efforts.has(e));
+        list.push({
+          key: grp.baseId,
+          label: formatModelFamilyLabel(grp.baseId, grp.sampleLabel),
+          efforts: sortedEfforts,
+          resolveId: (e) => `${grp.baseId}-${e}`
+        });
+      }
+      return list.length ? list : [MODEL_FAMILIES[0]];
+    }
+
+    function getFamilyObj() {
+      const fams = getAvailableFamilies();
+      const found = fams.find(f => f.key === state.prefs.family) || fams[0];
+      if (found && state.prefs.family !== found.key) {
+        state.prefs.family = found.key;
+      }
+      return found;
+    }
+
+    function syncResolvedModel() {
+      const fam = getFamilyObj();
+      if (!fam.efforts.includes(state.prefs.effort)) {
+        state.prefs.effort = fam.efforts[fam.efforts.length - 1];
+      }
+      state.prefs.model = fam.resolveId(state.prefs.effort);
+    }
+    syncResolvedModel();
+
+    function loadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function savePrefs() {
+      localStorage.setItem("prefs", JSON.stringify(state.prefs));
+    }
+
+    function compactOldThreadsIfNeeded() {
+      if (state.threads.length <= 10) return;
+      for (let i = 10; i < state.threads.length; i++) {
+        const msgs = state.threads[i]?.messages;
+        if (!Array.isArray(msgs)) continue;
+        for (const m of msgs) {
+          if (m.thoughts && m.thoughts.length > 2000) m.thoughts = m.thoughts.slice(0, 2000) + "...";
+          if (Array.isArray(m.trace)) {
+            for (const tr of m.trace) {
+              if (tr.output && tr.output.length > 240) tr.output = tr.output.slice(0, 240) + "...";
+            }
+          }
+        }
+      }
+    }
+
+    function saveThreads() {
+      compactOldThreadsIfNeeded();
+      localStorage.setItem("threads", JSON.stringify(state.threads));
+    }
+
+    function saveTermuxChats() {
+      localStorage.setItem("termux_chats_cache", JSON.stringify(state.termuxChats));
+    }
+
+    function savePinnedCids() {
+      localStorage.setItem("pinned_cids", JSON.stringify(state.pinnedCids));
+    }
+
+    function saveActiveId() {
+      localStorage.setItem("active_thread_id", state.activeId);
+    }
+
+    function saveActiveRuns() {
+      localStorage.removeItem("pending_req");
+      if (state.activeRuns.length) localStorage.setItem("active_runs", JSON.stringify(state.activeRuns));
+      else localStorage.removeItem("active_runs");
+    }
+
+    function getMaxParallel() {
+      return Math.max(1, Math.min(3, Number(state.prefs.maxParallel || 2)));
+    }
+
+    function getRunForThread(threadId) {
+      return state.activeRuns.find(r => r.threadId === threadId) || null;
+    }
+
+    function getRunForReq(reqId) {
+      return state.activeRuns.find(r => String(r.reqId) === String(reqId)) || null;
+    }
+
+    function isThreadRunning(threadId) {
+      return Boolean(getRunForThread(threadId));
+    }
+
+    function isAnyRunning() {
+      return state.activeRuns.length > 0;
+    }
+
+    function saveQuotaCache() {
+      if (state.quotaCache) localStorage.setItem("quota_cache", JSON.stringify(state.quotaCache));
+    }
+
+    function saveState() {
+      savePrefs();
+      saveThreads();
+      saveTermuxChats();
+      savePinnedCids();
+      saveActiveId();
+      saveActiveRuns();
+    }
+
+    function isThreadPinned(t) {
+      return Boolean(t?.pinned || (t?.conversationId && state.pinnedCids.includes(t.conversationId)));
+    }
+
+    function isCidPinned(cid) {
+      return Boolean(cid && (state.pinnedCids.includes(cid) || state.threads.some(t => t.conversationId === cid && t.pinned)));
+    }
+
+    function sortWithPinned(items, checkFn) {
+      const pinned = [];
+      const rest = [];
+      for (const item of items) {
+        if (checkFn(item)) pinned.push(item);
+        else rest.push(item);
+      }
+      return pinned.concat(rest);
+    }
+
+    function getActiveThread() {
+      let t = state.threads.find(x => x.id === state.activeId);
+      if (!t) {
+        t = { id: "t_" + Date.now(), title: "New Chat", conversationId: "", messages: [], updatedAt: Date.now() };
+        state.threads.unshift(t);
+        state.activeId = t.id;
+        saveThreads();
+        saveActiveId();
+      }
+      return t;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("snackbar");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    function formatDuration(secVal, isTick = false) {
+      const n = Number(secVal);
+      if (!Number.isFinite(n) || n < 0) return "0s";
+      if (n >= 3600) {
+        const whole = Math.floor(n);
+        const hrs = Math.floor(whole / 3600);
+        const mins = String(Math.floor((whole % 3600) / 60)).padStart(2, "0");
+        const secs = String(whole % 60).padStart(2, "0");
+        return `${hrs}:${mins}:${secs}`;
+      }
+      if (n >= 60) {
+        const whole = Math.floor(n);
+        const mins = Math.floor(whole / 60);
+        const secs = String(whole % 60).padStart(2, "0");
+        return `${mins}:${secs}`;
+      }
+      return isTick ? `${Math.floor(n)}s` : `${secVal}s`;
+    }
+
+    function escHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function utf8ToBase64(str) {
+      const bytes = new TextEncoder().encode(String(str || ""));
+      let bin = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(bin);
+    }
+
+    function base64ToUtf8(b64) {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+
+    function renderMarkdown(md, streaming = false) {
+      if (!md) return "";
+      const blocks = [];
+      let normalized = String(md).replace(/\r\n?/g, "\n").replace(/\u0000/g, "");
+      if (streaming) {
+        const fenceCount = (normalized.match(/^```/gm) || []).length;
+        if (fenceCount % 2 === 1) normalized += "\n```";
+      }
+      const text = normalized.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+        const idx = blocks.length;
+        blocks.push({ lang: lang || "code", code: code.replace(/\n$/, "") });
+        return `\u0000CB_${idx}\u0000`;
+      });
+
+      const lines = text.split("\n");
+      let html = "";
+      let listTag = "";
+
+      const closeList = () => {
+        if (listTag) {
+          html += `</${listTag}>`;
+          listTag = "";
+        }
+      };
+
+      const formatBasic = (txt) => txt
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+      const formatInline = (s) => {
+        const tokens = [];
+        const stash = (snippet) => {
+          const i = tokens.length;
+          tokens.push(snippet);
+          return `\u0000IT_${i}\u0000`;
+        };
+
+        let out = escHtml(s);
+        out = out.replace(/`([^`]+)`/g, (_, code) => stash(`<code>${code}</code>`));
+        out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|file:\/\/)[^\s)]+)\)/g, (_, label, url) => {
+          const renderedLabel = formatBasic(label);
+          if (/^file:\/\//i.test(url)) {
+            const cleanPath = url.replace(/^file:\/\//i, "").split("#")[0];
+            return stash(`<a class="md-link md-file-link" href="${url}" data-file-path="${cleanPath}">${renderedLabel}</a>`);
+          }
+          return stash(`<a class="md-link" href="${url}" data-ext-url="${url}" rel="noopener noreferrer">${renderedLabel}</a>`);
+        });
+        out = out.replace(/(https?:\/\/[^\s<>"')]+)/g, (fullUrl) => {
+          const m = fullUrl.match(/^(.*?)([.,!?;:]+)$/);
+          const cleanUrl = m ? m[1] : fullUrl;
+          const tail = m ? m[2] : "";
+          return stash(`<a class="md-link" href="${cleanUrl}" data-ext-url="${cleanUrl}" rel="noopener noreferrer">${cleanUrl}</a>`) + tail;
+        });
+
+        out = formatBasic(out);
+        out = out.replace(/\u0000IT_(\d+)\u0000/g, (_, i) => tokens[Number(i)] || "");
+        return out;
+      };
+
+      for (const raw of lines) {
+        const line = raw.trimEnd();
+        const blockMatch = line.match(/^\u0000CB_(\d+)\u0000$/);
+        if (blockMatch) {
+          closeList();
+          const b = blocks[Number(blockMatch[1])];
+          const btnHtml = streaming ? "" : `<button class="copy-code-btn" data-code="${utf8ToBase64(b.code)}">Copy</button>`;
+          html += `<div class="code-wrap"><div class="code-head"><span>${escHtml(b.lang)}</span>${btnHtml}</div><pre>${escHtml(b.code)}</pre></div>`;
+          continue;
+        }
+        if (/^#{1,3}\s+/.test(line)) {
+          closeList();
+          html += `<h3 dir="auto">${formatInline(line.replace(/^#{1,3}\s+/, ""))}</h3>`;
+        } else if (/^[-*_]{3,}\s*$/.test(line.trim())) {
+          closeList();
+          html += "<hr />";
+        } else if (/^>\s?/.test(line)) {
+          closeList();
+          html += `<blockquote dir="auto">${formatInline(line.replace(/^>\s?/, ""))}</blockquote>`;
+        } else if (/^[-*]\s+/.test(line)) {
+          if (listTag !== "ul") { closeList(); html += "<ul>"; listTag = "ul"; }
+          html += `<li dir="auto">${formatInline(line.replace(/^[-*]\s+/, ""))}</li>`;
+        } else if (/^\d+\.\s+/.test(line)) {
+          if (listTag !== "ol") { closeList(); html += "<ol>"; listTag = "ol"; }
+          html += `<li dir="auto">${formatInline(line.replace(/^\d+\.\s+/, ""))}</li>`;
+        } else if (!line.trim()) {
+          closeList();
+        } else {
+          closeList();
+          html += `<p dir="auto">${formatInline(line)}</p>`;
+        }
+      }
+      closeList();
+      return html;
+    }
+
+    function renderDaemonHint() {
+      const dHint = document.getElementById("daemonHint");
+      const cHint = document.getElementById("daemonControlHint");
+      const st = state.daemonStatus;
+      const busy = Boolean(state.daemonAction) || st === "starting" || st === "stopping";
+      let hint = "";
+      if (busy) {
+        hint = (state.daemonAction === "stopping" || st === "stopping") ? "Releasing wake lock..." : "Acquiring wake lock...";
+      } else if (st === "running" && state.daemonInfo?.ok) {
+        const bCnt = state.daemonInfo.busyCount || 0;
+        const wCnt = state.daemonInfo.workerCount || 1;
+        const lockTxt = state.daemonInfo.wakeLock === false ? " · no wake lock" : " · wake lock";
+        hint = bCnt > 0
+          ? `Warm · ${bCnt} active · ${wCnt} slots${lockTxt}`
+          : `Warm · PID ${state.daemonInfo.acpPid || state.daemonInfo.pid}${lockTxt}`;
+      } else if (st === "stopped") {
+        hint = state.prefs.engineMode === "daemon" ? "Stopped · tap Start" : "Off · standard mode";
+      } else {
+        hint = "Checking...";
+      }
+      if (dHint) dHint.textContent = hint;
+      if (cHint) cHint.textContent = hint;
+      const startBtn = document.getElementById("btnDaemonStart");
+      const stopBtn = document.getElementById("btnDaemonStop");
+      const canRun = Boolean(bridge && typeof bridge.runTermuxAsync === "function");
+      if (startBtn) startBtn.disabled = !canRun || busy;
+      if (stopBtn) stopBtn.disabled = !canRun || busy;
+    }
+
+    function updateStatusUI(phaseText) {
+      const dot = document.getElementById("statusDot");
+      const sub = document.getElementById("headerSub");
+      const topBar = document.getElementById("topProgress");
+      const stopBtn = document.getElementById("stopBtn");
+      const threadsBtn = document.getElementById("btnThreads");
+      const powerBtn = document.getElementById("btnPower");
+
+      const t = getActiveThread();
+      const activeRun = getRunForThread(t.id);
+      const activeRunning = Boolean(activeRun);
+      const bgRunningCount = state.activeRuns.filter(r => r.threadId !== t.id).length;
+      const actionStarting = state.daemonAction === "starting";
+      const actionStopping = state.daemonAction === "stopping";
+      const daemonStarting = actionStarting || state.daemonStatus === "starting";
+      const daemonStopping = actionStopping || state.daemonStatus === "stopping";
+      const daemonBusy = daemonStarting || daemonStopping;
+      const daemonRunning = state.daemonStatus === "running" && !daemonBusy;
+      const daemonStopped = state.daemonStatus === "stopped" && !daemonBusy;
+
+      let dotCls = "status-dot";
+      if (activeRunning) dotCls += " busy";
+      else if (!bridge) dotCls += " offline";
+      else if (daemonBusy) dotCls += " starting";
+      else if (bgRunningCount) dotCls += " bg-busy";
+      else if (daemonRunning) dotCls += " online";
+      else if (daemonStopped) dotCls += " stopped";
+      else dotCls += " unknown";
+      dot.className = dotCls;
+
+      topBar.classList.toggle("active", activeRunning);
+      if (stopBtn) stopBtn.style.display = activeRunning ? "grid" : "none";
+      if (threadsBtn) threadsBtn.classList.toggle("has-live", bgRunningCount > 0 || activeRunning);
+
+      if (powerBtn) {
+        const setIcon = (id, on) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.classList.toggle("on", on);
+          el.style.display = on ? "block" : "none";
+        };
+        setIcon("powerIconPlay", !daemonBusy && !daemonRunning);
+        setIcon("powerIconStop", !daemonBusy && daemonRunning);
+        setIcon("powerIconBusy", daemonBusy);
+        powerBtn.classList.toggle("is-busy", daemonBusy);
+        powerBtn.classList.toggle("daemon-on", !daemonBusy && daemonRunning);
+        powerBtn.classList.toggle("daemon-off", !daemonBusy && !daemonRunning);
+        powerBtn.setAttribute("aria-busy", daemonBusy ? "true" : "false");
+        powerBtn.setAttribute("aria-pressed", daemonRunning ? "true" : "false");
+        const tip = daemonBusy
+          ? (daemonStopping ? "Stopping daemon & releasing wake lock..." : "Starting daemon & acquiring wake lock...")
+          : (daemonRunning ? "Stop Daemon & release wake lock" : "Start Daemon & wake lock");
+        powerBtn.title = tip;
+        powerBtn.setAttribute("aria-label", tip);
+      }
+
+      const fam = getFamilyObj();
+      const pinPrefix = isThreadPinned(t) ? "📌 " : "";
+      document.getElementById("headerTitle").textContent = pinPrefix + (t.title || "AGY Pocket");
+
+      const engTag = state.prefs.engineMode === "daemon" ? " ⚡" : "";
+      const bgTag = bgRunningCount > 0 ? ` · ${bgRunningCount} running in bg` : "";
+      const effectivePhase = phaseText || (activeRunning ? t.messages[t.messages.length - 1]?.phase : "");
+      if (effectivePhase) {
+        sub.textContent = effectivePhase + (bgRunningCount > 0 ? ` (+${bgRunningCount} bg)` : "");
+      } else if (!bridge) {
+        sub.textContent = "Preview mode · Open in MiniApp Runner";
+      } else if (daemonStarting) {
+        sub.textContent = "Starting daemon · Acquiring wake lock...";
+      } else if (daemonStopping) {
+        sub.textContent = "Stopping daemon · Releasing wake lock...";
+      } else if (daemonRunning) {
+        const lockNote = state.daemonInfo?.wakeLock === false ? "No wake lock" : "Termux active";
+        sub.textContent = `Daemon on · ${lockNote}${engTag}${bgTag}`;
+      } else if (daemonStopped) {
+        sub.textContent = `Daemon off · ${fam.label} (${state.prefs.effort})${engTag}${bgTag}`;
+      } else {
+        sub.textContent = `Checking Termux daemon...${engTag}`;
+      }
+      renderDaemonHint();
+    }
+
+    function buildTraceHtml(m) {
+      if (!state.prefs.showTrace) return "";
+      const u = m.usage || {};
+      const parts = [];
+      if (u.thinking) parts.push(`Think ${u.thinking.toLocaleString()}`);
+      if (u.input) parts.push(`In ${u.input.toLocaleString()}`);
+      if (u.cacheRead) parts.push(`Cache ${u.cacheRead.toLocaleString()}`);
+      if (u.output) parts.push(`Out ${u.output.toLocaleString()}`);
+      if ((m.tools || []).length) parts.push(`Tools: ${m.tools.join(", ")}`);
+      const summary = parts.length ? parts.join(" · ") : (m.status === "running" ? (m.phase || "Running...") : "No trace telemetry");
+      const traceRows = (m.trace || []).map((step) => {
+        const icon = step.kind === "thinking" ? "🧠" : (step.kind === "note" ? "ℹ" : (step.state === "ACTIVE" ? "⏳" : (step.state === "ERROR" || step.state === "FAILED" ? "✕" : "✓")));
+        const lbl = escHtml(step.label || step.kind || "Step");
+        const cnt = step.count > 1 ? ` ×${step.count}` : "";
+        const dur = step.duration != null ? ` (${step.duration}s)` : "";
+        const det = step.detail ? `<div class="trace-step-detail">${escHtml(step.detail)}</div>` : "";
+        const out = step.output ? `<div class="trace-out">${escHtml(step.output)}</div>` : "";
+        return `<div class="trace-step"><div class="trace-step-head">${icon} ${lbl}${cnt}${escHtml(dur)}</div>${det}${out}</div>`;
+      }).join("");
+      const thoughtNote = m.thoughts
+        ? `<div class="trace-text" dir="auto">${escHtml(m.thoughts)}</div>`
+        : "";
+      const stepsNote = traceRows
+        ? `<div class="trace-text">${traceRows}</div>`
+        : "";
+      return `<div class="trace-box"><div class="trace-head">${escHtml(summary)}</div>${stepsNote}${thoughtNote}</div>`;
+    }
+
+    function buildStepsHtml(m) {
+      const steps = m.steps || [];
+      if (!steps.length) return "";
+      const doneCount = steps.filter(s => s.status === "done").length;
+      const pct = Math.round((doneCount / steps.length) * 100);
+      const rows = steps.map(s => {
+        const st = (s.status || "pending").toLowerCase();
+        let cls = "";
+        let icon = "○";
+        if (st === "done") { cls = "is-done"; icon = "✓"; }
+        else if (st === "in_progress") { cls = "is-active"; icon = "◉"; }
+        else if (st === "failed") { cls = "is-failed"; icon = "✕"; }
+        else if (st === "skipped") { cls = "is-done"; icon = "−"; }
+        return `<div class="step-row ${cls}"><span class="step-icon">${icon}</span><span class="step-title" dir="auto">${escHtml(s.title || "")}</span></div>`;
+      }).join("");
+      return `<div class="steps-box"><div class="steps-head"><span>Steps</span><span>${doneCount}/${steps.length}</span></div><div class="steps-bar"><div class="steps-fill" style="width:${pct}%"></div></div><div class="steps-list">${rows}</div></div>`;
+    }
+
+    function formatCompactTok(n) {
+      const num = Number(n || 0);
+      if (num >= 100000) return `${Math.round(num / 1000)}k`;
+      if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+      return num.toLocaleString();
+    }
+
+    function formatTokenMeta(m) {
+      const u = m.usage || {};
+      const fresh = (u.input || 0) + (u.output || 0) + (u.thinking || 0);
+      const cached = u.cacheRead || 0;
+      if (cached > 0) {
+        return `${formatCompactTok(fresh)} new · ${formatCompactTok(cached)} cached`;
+      }
+      if (fresh > 0) return `${formatCompactTok(fresh)} tok`;
+      if (m.tokens) return `${formatCompactTok(m.tokens)} tok`;
+      return "";
+    }
+
+    function computeAssistantSlots(m, idx) {
+      const toolsHtml = (m.tools || []).map(tl => `<span class="tool-pill">${escHtml(tl)}</span>`).join("");
+      const metaParts = [];
+      if (m.phase && m.status !== "running") metaParts.push(escHtml(m.phase));
+      if (m.duration) metaParts.push(formatDuration(m.duration));
+      const tokMeta = formatTokenMeta(m);
+      if (tokMeta) metaParts.push(tokMeta);
+
+      const errHtml = m.error ? `
+        <div class="error-banner">
+          <span>${escHtml(m.error)}</span>
+          <button class="retry-pill" data-retry="${idx}">Retry</button>
+        </div>` : "";
+
+      let bodyHtml = "";
+      if (m.text) {
+        bodyHtml = `<div class="assistant-body" dir="auto">${renderMarkdown(m.text, m.status === "running")}</div>`;
+      } else if (m.status === "running") {
+        const secStr = m._elapsedSec != null ? ` (${formatDuration(m._elapsedSec, true)})` : "";
+        bodyHtml = `<div class="live-phase"><span class="live-ring"></span><span class="live-phase-text">${escHtml(m.basePhase || m.phase || "Starting AGY...")}</span><span class="live-phase-sec">${secStr}</span></div>`;
+      }
+
+      const copyAction = m.text && m.status !== "running"
+        ? `<button class="quiet-link" data-copy-msg="${idx}">Copy</button>` : "";
+
+      const metaHtml = (metaParts.length || toolsHtml || copyAction)
+        ? `<div class="meta-row">${metaParts.map(x => `<span>${x}</span>`).join("<span>·</span>")}${toolsHtml}${copyAction}</div>`
+        : "";
+
+      const traceSig = state.prefs.showTrace
+        ? `1|${m.status}|${(m.thoughts || "").length}|${(m.trace || []).length}|${JSON.stringify(m.usage || {})}|${m.trace?.length ? `${m.trace[m.trace.length - 1].state}:${m.trace[m.trace.length - 1].count || 1}:${(m.trace[m.trace.length - 1].output || "").length}:${m.trace[m.trace.length - 1].duration ?? ""}` : ""}`
+        : "0";
+      const stepsSig = JSON.stringify(m.steps || []);
+      const bodySig = m.text
+        ? `T|${m.status === "running" ? 1 : 0}|${m.text}`
+        : (m.status === "running" ? `R|${m.basePhase || m.phase || ""}` : "E");
+      const errSig = `${idx}|${m.error || ""}`;
+      const metaSig = `${idx}|${m.status}|${m.phase || ""}|${m.duration || ""}|${m.tokens || 0}|${m.usage?.input || 0}|${m.usage?.cacheRead || 0}|${(m.tools || []).join(",")}|${Boolean(m.text)}`;
+
+      return {
+        traceSig, stepsSig, bodySig, errSig, metaSig,
+        traceHtml: () => buildTraceHtml(m),
+        stepsHtml: () => buildStepsHtml(m),
+        bodyHtml,
+        errHtml,
+        metaHtml
+      };
+    }
+
+    function buildAssistantInnerHtml(m, idx) {
+      const s = computeAssistantSlots(m, idx);
+      return `
+        <div class="slot-trace">${s.traceHtml()}</div>
+        <div class="slot-steps">${s.stepsHtml()}</div>
+        <div class="slot-body">${s.bodyHtml}</div>
+        <div class="slot-err">${s.errHtml}</div>
+        <div class="slot-meta">${s.metaHtml}</div>`;
+    }
+
+    function renderStream(animateNew = false) {
+      const stream = document.getElementById("chatStream");
+      const t = getActiveThread();
+
+      if (t.messages.length === 0) {
+        stream.innerHTML = `
+          <div class="empty-stage">
+            <h2 class="empty-title">AGY in your pocket</h2>
+            <p class="empty-sub">Runs full local <code>agy</code> in Termux background. Switch Hydrogen/Flash/Claude effort, browse <code>/resume</code>, toggle Trace, or inspect <code>/usage</code> &amp; <code>/context</code>.</p>
+            <div class="prompt-chips">
+              ${STARTER_PROMPTS.map(p => `<button class="chip" data-prompt="${escHtml(p)}" dir="auto">${escHtml(p)}</button>`).join("")}
+            </div>
+          </div>`;
+        state.lastStreamRenderKey = t.id + ":0";
+        document.querySelector("header")?.classList.remove("is-hidden");
+        updateStatusUI();
+        if (typeof updateScrollBtn === "function") updateScrollBtn();
+        return;
+      }
+
+      stream.innerHTML = t.messages.map((m, idx) => {
+        const isLast = idx === t.messages.length - 1;
+        const enterCls = animateNew && isLast ? " enter" : "";
+        if (m.role === "user") {
+          const imgs = m.thumbs || (m.thumbUrl || m.imageName ? [{ thumbUrl: m.thumbUrl, imageName: m.imageName }] : []);
+          const thumbHtml = imgs.length
+            ? `<div class="msg-thumbs">${imgs.map(im => im.thumbUrl
+                ? `<img class="msg-thumb" src="${im.thumbUrl}" alt="Attached" />`
+                : `<div class="msg-attach-pill">📸 ${escHtml(im.imageName || "Image")}</div>`
+              ).join("")}</div>`
+            : "";
+          return `<div class="msg user${enterCls}" data-msg-idx="${idx}"><div class="user-bubble" dir="auto">${thumbHtml}${escHtml(m.text)}</div></div>`;
+        }
+        return `<div class="msg assistant${enterCls}" data-msg-idx="${idx}">${buildAssistantInnerHtml(m, idx)}</div>`;
+      }).join("");
+
+      state.lastStreamRenderKey = `${t.id}:${t.messages.length}`;
+      if (window.scrollY <= 16) document.querySelector("header")?.classList.remove("is-hidden");
+      updateStatusUI(isThreadRunning(t.id) ? t.messages[t.messages.length - 1]?.phase : "");
+      if (animateNew) {
+        window.scrollTo({ top: document.body.scrollHeight, behavior: "auto" });
+      }
+      if (typeof updateScrollBtn === "function") updateScrollBtn();
+    }
+
+    function patchActiveMessageInPlace() {
+      const t = getActiveThread();
+      const idx = t.messages.length - 1;
+      if (idx < 0) return;
+      const expectedKey = `${t.id}:${t.messages.length}`;
+      if (state.lastStreamRenderKey !== expectedKey) {
+        renderStream(false);
+        return;
+      }
+      const node = document.querySelector(`.msg.assistant[data-msg-idx="${idx}"]`);
+      if (!node) {
+        renderStream(false);
+        return;
+      }
+      const wasNearBottom = (document.documentElement.scrollHeight - (window.scrollY + window.innerHeight)) < 120;
+      const m = t.messages[idx];
+      const slots = computeAssistantSlots(m, idx);
+      const slotTrace = node.querySelector(".slot-trace");
+      const slotSteps = node.querySelector(".slot-steps");
+      const slotBody = node.querySelector(".slot-body");
+      const slotErr = node.querySelector(".slot-err");
+      const slotMeta = node.querySelector(".slot-meta");
+
+      if (!slotBody) {
+        node.innerHTML = buildAssistantInnerHtml(m, idx);
+      } else {
+        if (slotTrace && node._sigTrace !== slots.traceSig) {
+          slotTrace.innerHTML = slots.traceHtml();
+          node._sigTrace = slots.traceSig;
+        }
+        if (slotSteps && node._sigSteps !== slots.stepsSig) {
+          slotSteps.innerHTML = slots.stepsHtml();
+          node._sigSteps = slots.stepsSig;
+        }
+        if (node._sigBody !== slots.bodySig) {
+          if (!m.text && m.status === "running" && slotBody.querySelector(".live-phase-text")) {
+            slotBody.querySelector(".live-phase-text").textContent = m.basePhase || m.phase || "Starting AGY...";
+          } else {
+            slotBody.innerHTML = slots.bodyHtml;
+          }
+          node._sigBody = slots.bodySig;
+        }
+        if (slotErr && node._sigErr !== slots.errSig) {
+          slotErr.innerHTML = slots.errHtml;
+          node._sigErr = slots.errSig;
+        }
+        if (slotMeta && node._sigMeta !== slots.metaSig) {
+          slotMeta.innerHTML = slots.metaHtml;
+          node._sigMeta = slots.metaSig;
+        }
+      }
+      updateStatusUI(m.status === "running" ? m.phase : "");
+      if (wasNearBottom) {
+        requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "auto" }));
+      } else if (typeof updateScrollBtn === "function") {
+        updateScrollBtn();
+      }
+    }
+
+    function readBridgeFile(name) {
+      if (!bridge || typeof bridge.readFile !== "function") return "";
+      try {
+        return bridge.readFile(`${APP_DIR}/${name}`) || "";
+      } catch {
+        try {
+          return bridge.readFile(name) || "";
+        } catch {
+          return "";
+        }
+      }
+    }
+
+    function syncKeepAlive(active) {
+      try {
+        if (bridge && typeof bridge.setKeepAlive === "function") {
+          bridge.setKeepAlive(Boolean(active && getNotifyMode() === "runner"));
+        }
+      } catch {}
+    }
+
+    function notifyRunner(title, body) {
+      try {
+        if (typeof Notification === "undefined") return;
+        const cleanBody = (body || "").replace(/\s+/g, " ").trim().slice(0, 140) || "Reply ready";
+        if (Notification.permission === "granted") {
+          new Notification(title, { body: cleanBody, id: "agy_pocket_bg" });
+        } else if (Notification.permission === "default") {
+          Notification.requestPermission().then((perm) => {
+            if (perm === "granted") {
+              new Notification(title, { body: cleanBody, id: "agy_pocket_bg" });
+            }
+          }).catch(() => {});
+        }
+      } catch {}
+    }
+
+    async function probeAlive(reqId, applyFn) {
+      if (!reqId) return;
+      if (state.prefs.engineMode === "daemon") {
+        try {
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1400) : 0;
+          const r = await fetch(`${DAEMON_URL}/state?requestId=${encodeURIComponent(reqId)}`, {
+            signal: ctrl ? ctrl.signal : undefined
+          });
+          if (tmr) clearTimeout(tmr);
+          if (r.ok) {
+            const data = await r.json();
+            if (data?.ok && data.state && String(data.state.requestId) === String(reqId)) {
+              if (applyFn) applyFn(data.state);
+              return;
+            }
+          }
+        } catch {}
+      }
+      if (!bridge || typeof bridge.runTermuxAsync !== "function") return;
+      bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" check_alive ${reqId}`).then((res) => {
+        const out = typeof res === "string" ? res : (res?.stdout || "");
+        const idx = out.lastIndexOf("__AGY_ALIVE__");
+        if (idx !== -1) {
+          try {
+            const parsed = JSON.parse(out.slice(idx + 13).trim().split("\n")[0]);
+            if (parsed && String(parsed.requestId) === String(reqId) && applyFn) applyFn(parsed);
+          } catch {}
+        }
+      }).catch(() => {});
+    }
+
+    function stopMultiPollerIfIdle() {
+      if (state.activeRuns.length > 0) return;
+      clearInterval(state.pollTimer);
+      clearInterval(state.timerTick);
+      state.pollTimer = null;
+      state.timerTick = null;
+      syncKeepAlive(false);
+    }
+
+    function drainQueue() {
+      if (!state.queue.length) return;
+      let dispatched = false;
+      for (let i = 0; i < state.queue.length; ) {
+        if (state.activeRuns.length >= getMaxParallel()) break;
+        const item = state.queue[i];
+        const targetId = item.threadId || getActiveThread().id;
+        if (isThreadRunning(targetId)) {
+          i++;
+          continue;
+        }
+        state.queue.splice(i, 1);
+        dispatched = true;
+        setTimeout(() => {
+          sendPrompt(item.text, false, targetId, item.images || []);
+        }, 80);
+      }
+      if (dispatched) renderQueueBar();
+    }
+
+    function applyRunSnapshot(parsed) {
+      if (!parsed || !parsed.requestId) return false;
+      const run = getRunForReq(parsed.requestId);
+      if (!run) return false;
+      const t = state.threads.find(x => x.id === run.threadId);
+      if (!t) return false;
+      const assistantMsg = t.messages[t.messages.length - 1];
+      if (!assistantMsg || assistantMsg.role !== "assistant") return false;
+
+      const wasRunning = assistantMsg.status === "running";
+      if (parsed.conversationId) t.conversationId = parsed.conversationId;
+      const sec = Math.floor((Date.now() - run.started) / 1000);
+      const nextText = parsed.text || "";
+      const nextBasePhase = parsed.phase || "Running...";
+      const nextPhase = `${nextBasePhase} (${formatDuration(sec, true)})`;
+      const isTerminal = parsed.status === "done" || parsed.status === "error" || parsed.status === "stopped";
+      const nextTrace = parsed.trace || [];
+      const nextSteps = parsed.steps || [];
+      const stepsChanged = JSON.stringify(assistantMsg.steps || []) !== JSON.stringify(nextSteps);
+
+      const prevTrace = assistantMsg.trace || [];
+      const prevLast = prevTrace[prevTrace.length - 1];
+      const nextLast = nextTrace[nextTrace.length - 1];
+      const traceChanged =
+        prevTrace.length !== nextTrace.length ||
+        (prevLast?.state !== nextLast?.state) ||
+        ((prevLast?.count || 1) !== (nextLast?.count || 1)) ||
+        ((prevLast?.output || "").length !== (nextLast?.output || "").length) ||
+        ((prevLast?.detail || "") !== (nextLast?.detail || ""));
+
+      const changed =
+        assistantMsg.text !== nextText ||
+        assistantMsg.thoughts !== (parsed.thoughts || "") ||
+        assistantMsg.status !== parsed.status ||
+        assistantMsg.error !== (parsed.error || "") ||
+        traceChanged ||
+        stepsChanged ||
+        (assistantMsg.tools || []).length !== (parsed.tools || []).length ||
+        (!nextText && assistantMsg.basePhase !== nextBasePhase);
+
+      if (changed) run.lastChangeAt = Date.now();
+      if (parsed.updatedAt) run.serverUpdatedAtMs = Number(parsed.updatedAt) * 1000;
+
+      assistantMsg.text = nextText;
+      assistantMsg.thoughts = parsed.thoughts || "";
+      assistantMsg.tools = parsed.tools || [];
+      assistantMsg.steps = nextSteps;
+      assistantMsg.trace = nextTrace;
+      assistantMsg.usage = parsed.usage || assistantMsg.usage || {};
+      assistantMsg.basePhase = nextBasePhase;
+      assistantMsg._elapsedSec = sec;
+      assistantMsg.phase = parsed.status === "running" ? nextPhase : (parsed.phase || "Done");
+      assistantMsg.duration = parsed.duration || ((Date.now() - run.started) / 1000).toFixed(1);
+      assistantMsg.tokens = parsed.tokens || 0;
+      assistantMsg.error = parsed.error || "";
+      assistantMsg.status = parsed.status || "running";
+
+      if (isTerminal) {
+        state.activeRuns = state.activeRuns.filter(r => String(r.reqId) !== String(run.reqId));
+        t.updatedAt = Date.now();
+        saveThreads();
+        saveActiveRuns();
+        stopMultiPollerIfIdle();
+        if (t.id === state.activeId) {
+          patchActiveMessageInPlace();
+        } else {
+          updateStatusUI();
+          if (wasRunning && assistantMsg.status === "done") {
+            showToast(`Reply ready in "${(t.title || "Chat").slice(0, 26)}"`);
+          }
+        }
+        if (document.getElementById("threadsSheet")?.classList.contains("open")) renderThreads();
+        if (wasRunning && getNotifyMode() === "runner" && Number(assistantMsg.duration || 0) >= 3.5) {
+          if (assistantMsg.status === "done") {
+            notifyRunner("AGY Pocket Ready", assistantMsg.text);
+          } else if (assistantMsg.status === "error") {
+            notifyRunner("AGY Pocket Error", assistantMsg.error || "Turn failed");
+          }
+        }
+        drainQueue();
+        return true;
+      }
+
+      if (changed && t.id === state.activeId) {
+        patchActiveMessageInPlace();
+      } else if (t.id === state.activeId) {
+        updateStatusUI(nextPhase);
+      }
+      return true;
+    }
+
+    function readRunSnapshotFromDisk(reqId) {
+      const perRaw = readBridgeFile(`responses/resp_${reqId}.json`);
+      if (perRaw) return { raw: perRaw, isLegacy: false };
+      const legRaw = readBridgeFile("response.json");
+      if (legRaw) {
+        try {
+          const p = JSON.parse(legRaw);
+          if (p && String(p.requestId) === String(reqId)) return { raw: legRaw, isLegacy: true };
+        } catch {}
+      }
+      return { raw: "", isLegacy: false };
+    }
+
+    function ensureMultiPoller() {
+      if (!state.activeRuns.length) return;
+      syncKeepAlive(true);
+
+      const now = Date.now();
+      for (const run of state.activeRuns) {
+        if (!run.lastChangeAt) run.lastChangeAt = now;
+        if (!run.lastProbeAt) run.lastProbeAt = now;
+        if (!run.isLocal) {
+          const { raw } = readRunSnapshotFromDisk(run.reqId);
+          if (raw) {
+            run.lastRaw = raw;
+            try { applyRunSnapshot(JSON.parse(raw)); } catch {}
+          }
+        }
+      }
+      if (!state.activeRuns.length) {
+        stopMultiPollerIfIdle();
+        return;
+      }
+
+      if (!state.timerTick) {
+        state.timerTick = setInterval(() => {
+          if (document.hidden || !state.activeRuns.length) return;
+          const activeRun = getRunForThread(state.activeId);
+          if (!activeRun || activeRun.isLocal) return;
+          const t = state.threads.find(x => x.id === state.activeId);
+          const assistantMsg = t?.messages[t.messages.length - 1];
+          if (!assistantMsg || assistantMsg.status !== "running") return;
+          const sec = Math.floor((Date.now() - activeRun.started) / 1000);
+          if (assistantMsg._elapsedSec === sec) return;
+          assistantMsg._elapsedSec = sec;
+          const base = assistantMsg.basePhase || "Running...";
+          const durTxt = formatDuration(sec, true);
+          const bgCount = state.activeRuns.filter(r => r.threadId !== state.activeId).length;
+          const sub = document.getElementById("headerSub");
+          if (sub) sub.textContent = `${base} (${durTxt})${bgCount > 0 ? ` (+${bgCount} bg)` : ""}`;
+          const secEl = document.querySelector(`.msg.assistant[data-msg-idx="${t.messages.length - 1}"] .live-phase-sec`);
+          if (secEl) secEl.textContent = ` (${durTxt})`;
+        }, 500);
+      }
+
+      if (!state.pollTimer) {
+        let httpInFlight = false;
+        state.pollTimer = setInterval(async () => {
+          if (document.hidden || !state.activeRuns.length) return;
+          const netRuns = state.activeRuns.filter(r => !r.isLocal);
+          if (!netRuns.length) return;
+
+          const handledIds = new Set();
+          if (state.prefs.engineMode === "daemon" && !httpInFlight) {
+            httpInFlight = true;
+            try {
+              const idsParam = netRuns.map(r => r.reqId).join(",");
+              const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+              const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1100) : 0;
+              const r = await fetch(`${DAEMON_URL}/states?requestIds=${encodeURIComponent(idsParam)}`, {
+                signal: ctrl ? ctrl.signal : undefined
+              });
+              if (tmr) clearTimeout(tmr);
+              if (r.ok) {
+                const data = await r.json();
+                const map = data?.states || {};
+                for (const run of [...netRuns]) {
+                  const stObj = map[String(run.reqId)];
+                  if (stObj) {
+                    handledIds.add(String(run.reqId));
+                    applyRunSnapshot(stObj);
+                  }
+                }
+              }
+            } catch {} finally {
+              httpInFlight = false;
+            }
+          }
+
+          const nowTick = Date.now();
+          for (const run of [...state.activeRuns]) {
+            if (run.isLocal) continue;
+            if (!handledIds.has(String(run.reqId))) {
+              const { raw } = readRunSnapshotFromDisk(run.reqId);
+              if (raw && raw !== run.lastRaw) {
+                run.lastRaw = raw;
+                run.lastChangeAt = nowTick;
+                try { applyRunSnapshot(JSON.parse(raw)); } catch {}
+              }
+            }
+            if (!getRunForReq(run.reqId)) continue;
+
+            const idleMs = nowTick - (run.lastChangeAt || run.started);
+            if (idleMs > 25000 && (nowTick - (run.lastProbeAt || 0)) > 25000) {
+              run.lastProbeAt = nowTick;
+              probeAlive(run.reqId, applyRunSnapshot);
+            }
+          }
+        }, 380);
+      }
+    }
+
+    const SLASH_COMMANDS = [
+      { cmd: "/resume", aliases: ["/chats"], desc: "Browse & resume Termux AGY chats", run: () => openTermuxResumeSheet() },
+      { cmd: "/rename", aliases: ["/title"], desc: "Rename current conversation", run: () => openActiveRenameModal() },
+      { cmd: "/pin", aliases: ["/unpin"], desc: "Pin or unpin current conversation", run: () => togglePinTarget({ threadId: getActiveThread().id }) },
+      { cmd: "/model", aliases: ["/models", "/effort"], desc: "Open model, effort & settings", run: () => openSheet("settingsSheet") },
+      { cmd: "/usage", aliases: ["/quota"], desc: "View 5-hour & weekly account quota", run: () => openSheet("quotaSheet") },
+      { cmd: "/context", aliases: ["/tokens"], desc: "View session context & token telemetry", run: () => openSheet("usageSheet") },
+      { cmd: "/compact", aliases: [], desc: "Compact conversation history & free context", remote: true, run: () => sendPrompt("/compact", true) },
+      { cmd: "/btw", aliases: ["/aside"], desc: "Quick side question without stopping active run", run: () => prefillSlashCommand("/btw ") },
+      { cmd: "/thoughts", aliases: ["/trace"], desc: "Toggle step trace & tools (Ctrl+O)", run: () => toggleTrace() },
+      { cmd: "/shot", aliases: ["/screenshot"], desc: "Attach latest screenshot from Screenshots", run: () => attachLatestScreenshot() },
+      { cmd: "/export", aliases: ["/md"], desc: "Copy & save active chat as Markdown", run: () => exportActiveChatMarkdown() },
+      { cmd: "/update", aliases: [], desc: "Update local AGY CLI (agy update -y)", run: () => runCliUpdate() },
+      { cmd: "/off", aliases: ["/exit", "/quit"], desc: "Stop daemon & all background AGY tasks", run: () => powerOffAll() },
+    ];
+
+    function handleLocalSlashCommand(raw, allowRemote = false) {
+      const trimmed = raw.trim();
+      const renameMatch = trimmed.match(/^\/(?:rename|title)\s+([\s\S]+)$/i);
+      if (renameMatch) {
+        const active = getActiveThread();
+        commitRename({ threadId: active.id, cid: active.conversationId || "" }, renameMatch[1]);
+        return true;
+      }
+      const btwMatch = trimmed.match(/^\/(?:btw|aside)\s+([\s\S]+)$/i);
+      if (btwMatch) {
+        runBtwSideQuery(btwMatch[1].trim());
+        return true;
+      }
+      const cmd = trimmed.toLowerCase();
+      const hit = SLASH_COMMANDS.find(c => c.cmd === cmd || (c.aliases || []).includes(cmd));
+      if (!hit || (hit.remote && !allowRemote)) return false;
+      hit.run();
+      return true;
+    }
+
+    let btwSeq = 0;
+
+    function prefillSlashCommand(prefix) {
+      const input = document.getElementById("promptInput");
+      if (!input) return;
+      input.value = prefix;
+      input.focus();
+      input.setSelectionRange(prefix.length, prefix.length);
+    }
+
+    function renderBtwCard({ question, body, loading = false, canCopy = false }) {
+      const card = document.getElementById("btwCard");
+      if (!card) return;
+      card.innerHTML = `
+        <div class="btw-head">
+          <span class="btw-badge">BTW · ${loading ? "Thinking..." : "Side Answer"}</span>
+          <div class="btw-actions">
+            ${canCopy ? `<button class="queue-clear" id="btnBtwCopy" type="button">Copy</button>` : ""}
+            <button class="queue-clear" id="btnBtwClose" type="button">✕</button>
+          </div>
+        </div>
+        <div class="btw-q" dir="auto">${escHtml(question)}</div>
+        <div class="btw-body" dir="auto">${escHtml(body)}</div>
+      `;
+      card.classList.add("visible");
+      card.querySelector("#btnBtwClose")?.addEventListener("click", () => {
+        btwSeq += 1;
+        card.classList.remove("visible");
+      });
+      card.querySelector("#btnBtwCopy")?.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(body);
+          showToast("Copied BTW answer");
+        } catch {}
+      });
+    }
+
+    async function runBtwSideQuery(question) {
+      if (!question) return;
+      if (!bridge || typeof bridge.runTermuxAsync !== "function") {
+        showToast("Open inside MiniApp Runner to run /btw");
+        return;
+      }
+      const seq = ++btwSeq;
+      const t = getActiveThread();
+      const targetThreadId = t.id;
+      const cid = t.conversationId || "";
+      const isBusy = isThreadRunning(targetThreadId);
+      renderBtwCard({
+        question,
+        body: isBusy
+          ? "Running quick side query without interrupting active chat..."
+          : (cid ? "Running /btw in this chat..." : "Running quick side query..."),
+        loading: true
+      });
+
+      syncResolvedModel();
+      const recent = (isBusy || !cid)
+        ? (t?.messages || [])
+            .slice(-6)
+            .map(m => `${m.role === "user" ? "User" : "Assistant"}: ${(m.text || "").slice(0, 350)}`)
+            .join("\n")
+        : "";
+
+      const payloadJson = JSON.stringify({
+        question,
+        conversationId: cid,
+        isBusy,
+        recent,
+        model: state.prefs.model,
+        effort: state.prefs.effort,
+        cwd: state.prefs.cwd || "/sdcard/Download"
+      });
+
+      const btwFile = `${APP_DIR}/btw_${Date.now()}_${seq}.json`;
+      let wroteDirect = false;
+      try {
+        if (typeof bridge.writeFile === "function") {
+          wroteDirect = bridge.writeFile(btwFile, payloadJson) !== false;
+        }
+      } catch {}
+
+      const cmd = wroteDirect
+        ? `${ENV_PREFIX} python3 "${APP_DIR}/worker.py" btw "${btwFile}"`
+        : `${ENV_PREFIX} printf '%s' '${utf8ToBase64(payloadJson)}' | base64 -d | python3 "${APP_DIR}/worker.py" btw -`;
+
+      try {
+        const res = await bridge.runTermuxAsync(cmd);
+        if (seq !== btwSeq) return;
+        const out = typeof res === "string" ? res : (res?.stdout || res?.stderr || "");
+        const idx = out.lastIndexOf("__AGY_BTW__");
+        if (idx !== -1) {
+          const parsed = JSON.parse(out.slice(idx + 11).trim().split("\n")[0]);
+          if (parsed && parsed.ok) {
+            if (parsed.conversationId && !isBusy) {
+              const targetT = state.threads.find(x => x.id === targetThreadId);
+              if (targetT && !targetT.conversationId) {
+                targetT.conversationId = parsed.conversationId;
+                saveThreads();
+              }
+            }
+            const body = (parsed.text || "").trim();
+            renderBtwCard({
+              question,
+              body: body || "(No response returned)",
+              loading: false,
+              canCopy: Boolean(body)
+            });
+            return;
+          }
+          renderBtwCard({
+            question,
+            body: `Failed to run /btw: ${parsed?.error || "Unknown error"}`,
+            loading: false
+          });
+          return;
+        }
+        const fallback = out.trim();
+        renderBtwCard({
+          question,
+          body: fallback || "(No response returned)",
+          loading: false,
+          canCopy: Boolean(fallback)
+        });
+      } catch (err) {
+        if (seq !== btwSeq) return;
+        renderBtwCard({
+          question,
+          body: `Failed to run /btw: ${err?.message || err}`,
+          loading: false
+        });
+      }
+    }
+
+    async function runCliUpdate() {
+      if (!bridge || typeof bridge.runTermuxAsync !== "function") {
+        showToast("Open inside MiniApp Runner to update AGY");
+        return;
+      }
+      const t = getActiveThread();
+      if (isThreadRunning(t.id)) {
+        showToast("Wait for this chat to finish");
+        return;
+      }
+      const userMsg = { role: "user", text: "/update" };
+      const assistantMsg = {
+        role: "assistant",
+        text: "",
+        thoughts: "",
+        status: "running",
+        phase: "Updating AGY CLI...",
+        tools: ["agy update -y"],
+        trace: [{ kind: "tool", label: "agy update -y", detail: "Checking for CLI updates..." }],
+        usage: {},
+        duration: 0,
+        tokens: 0,
+      };
+      t.messages.push(userMsg, assistantMsg);
+      t.updatedAt = Date.now();
+      const updReqId = "upd_" + Date.now();
+      state.activeRuns.push({ reqId: updReqId, threadId: t.id, started: Date.now(), isLocal: true });
+      saveThreads();
+      updateStatusUI("Updating AGY CLI...");
+      renderStream(true);
+      const started = Date.now();
+      try {
+        const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" update`);
+        const out = typeof res === "string" ? res : (res?.stdout || "");
+        const idx = out.lastIndexOf("__AGY_UPDATE__");
+        let parsed = null;
+        if (idx !== -1) {
+          try { parsed = JSON.parse(out.slice(idx + 14).trim().split("\n")[0]); } catch {}
+        }
+        assistantMsg.duration = ((Date.now() - started) / 1000).toFixed(1);
+        if (parsed && parsed.ok) {
+          assistantMsg.status = "done";
+          assistantMsg.phase = "Updated";
+          assistantMsg.text = "```text\n" + parsed.output + "\n```";
+          showToast("AGY CLI update check complete");
+        } else {
+          assistantMsg.status = "error";
+          assistantMsg.phase = "Update failed";
+          assistantMsg.error = parsed?.output || res?.stderr || "Failed to run agy update";
+        }
+      } catch (err) {
+        assistantMsg.status = "error";
+        assistantMsg.phase = "Update failed";
+        assistantMsg.error = err?.message || "Termux update call failed";
+      } finally {
+        if (assistantMsg.status === "running") {
+          assistantMsg.status = "done";
+          assistantMsg.phase = "Finished";
+        }
+        state.activeRuns = state.activeRuns.filter(r => r.reqId !== updReqId);
+        saveThreads();
+        if (t.id === state.activeId) renderStream(false);
+        updateStatusUI();
+      }
+    }
+
+    function renderQueueBar() {
+      const bar = document.getElementById("queueBar");
+      if (!bar) return;
+      if (!state.queue.length) {
+        bar.classList.remove("visible");
+        bar.innerHTML = "";
+        return;
+      }
+      const first = state.queue.find(x => x.threadId === state.activeId) || state.queue[0];
+      const countBadge = state.queue.length > 1 ? ` (+${state.queue.length - 1})` : "";
+      const targetThread = first.threadId && first.threadId !== state.activeId
+        ? state.threads.find(x => x.id === first.threadId)
+        : null;
+      const where = targetThread ? ` [${(targetThread.title || "Chat").slice(0, 14)}]` : "";
+      bar.innerHTML = `
+        <span class="queue-text" dir="auto">⏳ Queued${countBadge}${escHtml(where)}: ${escHtml(first.text)}</span>
+        <button class="queue-clear" id="btnClearQueue" type="button">Clear</button>
+      `;
+      bar.classList.add("visible");
+    }
+
+    let _lastSlashSig = "";
+    function updateSlashMenu() {
+      const menu = document.getElementById("slashMenu");
+      const input = document.getElementById("promptInput");
+      if (!menu || !input) return;
+      const val = input.value;
+      const trimmed = val.trimStart();
+      if (!trimmed.startsWith("/") || /\s/.test(trimmed)) {
+        if (_lastSlashSig !== "") {
+          _lastSlashSig = "";
+          menu.classList.remove("open");
+          menu.innerHTML = "";
+        }
+        return;
+      }
+      const q = trimmed.toLowerCase();
+      const matches = SLASH_COMMANDS.filter(c =>
+        c.cmd.startsWith(q) || (c.aliases || []).some(a => a.startsWith(q))
+      );
+      if (!matches.length) {
+        if (_lastSlashSig !== "") {
+          _lastSlashSig = "";
+          menu.classList.remove("open");
+          menu.innerHTML = "";
+        }
+        return;
+      }
+      const sig = matches.map(c => c.cmd).join("|");
+      if (sig === _lastSlashSig) {
+        menu.classList.add("open");
+        return;
+      }
+      _lastSlashSig = sig;
+      menu.innerHTML = matches.map(c => `
+        <button class="slash-item" type="button" data-slash-pick="${escHtml(c.cmd)}">
+          <span class="slash-item-cmd">${escHtml(c.cmd)}</span>
+          <span class="slash-item-desc">${escHtml(c.desc)}</span>
+        </button>
+      `).join("");
+      menu.classList.add("open");
+    }
+
+    function renderAttachBar() {
+      const bar = document.getElementById("attachBar");
+      if (!bar) return;
+      if (!state.pendingImages.length) {
+        bar.classList.remove("visible");
+        bar.innerHTML = "";
+        return;
+      }
+      bar.innerHTML = state.pendingImages.map((img, idx) => {
+        const thumb = img.thumbUrl
+          ? `<img class="attach-thumb" src="${img.thumbUrl}" alt="Preview" />`
+          : `<span style="font-size:17px;padding:0 4px;">📸</span>`;
+        return `
+          <div class="attach-chip">
+            ${thumb}
+            <span class="attach-name">${escHtml(img.name || "Image")}</span>
+            <button class="attach-del" data-rm-attach="${idx}" type="button" aria-label="Remove">×</button>
+          </div>
+        `;
+      }).join("") + (state.pendingImages.length > 1
+        ? `<button class="queue-clear" id="btnClearAttach" type="button">Clear</button>`
+        : "");
+      bar.classList.add("visible");
+    }
+
+    async function attachLatestScreenshot() {
+      if (!bridge || typeof bridge.runTermuxAsync !== "function") {
+        showToast("MiniApp Runner required");
+        return;
+      }
+      showToast("Finding latest screenshot...");
+      try {
+        const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" latest_screenshot`);
+        const out = typeof res === "string" ? res : (res?.stdout || "");
+        const idx = out.lastIndexOf("__AGY_SHOT__");
+        if (idx !== -1) {
+          const parsed = JSON.parse(out.slice(idx + 12).trim().split("\n")[0]);
+          if (parsed.ok && parsed.path) {
+            if (!state.pendingImages.some(x => x.path === parsed.path)) {
+              state.pendingImages.push({ path: parsed.path, name: parsed.name });
+            }
+            renderAttachBar();
+            showToast(`Attached ${parsed.name}`);
+            return;
+          }
+          showToast(parsed.error || "No screenshots found");
+          return;
+        }
+        showToast("Could not read Screenshots");
+      } catch {
+        showToast("Screenshot lookup failed");
+      }
+    }
+
+    function compressImageFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Read failed"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Invalid image"));
+          img.onload = () => {
+            const makeDataUrl = (maxDim, quality) => {
+              const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+              const w = Math.max(1, Math.round(img.width * scale));
+              const h = Math.max(1, Math.round(img.height * scale));
+              const canvas = document.createElement("canvas");
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+              return canvas.toDataURL("image/jpeg", quality);
+            };
+            const fullUrl = makeDataUrl(1280, 0.84);
+            const thumbUrl = makeDataUrl(180, 0.7);
+            const b64 = fullUrl.split(",", 2)[1] || "";
+            resolve({ b64, thumbUrl, name: file.name || "image.jpg" });
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function nextUniqueReqId() {
+      let id = Date.now() * 100 + Math.floor(Math.random() * 90 + 10);
+      while (getRunForReq(id)) id += 1;
+      return id;
+    }
+
+    async function sendPrompt(overrideText, skipLocalSlash = false, targetThreadId = null, preAttached = null) {
+      const input = document.getElementById("promptInput");
+      const rawText = (overrideText !== undefined ? overrideText : input.value).trim();
+      const attached = Array.isArray(preAttached) ? preAttached.slice() : state.pendingImages.slice();
+      const text = rawText || (attached.length ? "Analyze these images." : "");
+      if (!text) return;
+
+      document.getElementById("slashMenu")?.classList.remove("open");
+
+      if (!skipLocalSlash && !targetThreadId && handleLocalSlashCommand(text)) {
+        if (overrideText === undefined) {
+          input.value = "";
+          input.style.height = "";
+        }
+        return;
+      }
+
+      const t = (targetThreadId ? state.threads.find(x => x.id === targetThreadId) : null) || getActiveThread();
+      const sameThreadBusy = isThreadRunning(t.id);
+      const poolFull = state.activeRuns.length >= getMaxParallel();
+      if (sameThreadBusy || poolFull) {
+        state.queue.push({ text, threadId: t.id, images: attached });
+        if (overrideText === undefined) {
+          input.value = "";
+          input.style.height = "";
+        }
+        if (attached.length && !Array.isArray(preAttached)) {
+          state.pendingImages = [];
+          renderAttachBar();
+        }
+        renderQueueBar();
+        showToast(sameThreadBusy
+          ? "Queued for this chat — sends next"
+          : `All ${getMaxParallel()} slots busy — queued (${state.queue.length})`);
+        return;
+      }
+
+      if (!bridge) {
+        showToast("Open inside MiniApp Runner to run Termux AGY");
+        return;
+      }
+
+      syncResolvedModel();
+      if (t.messages.length === 0 && !t.customTitle) {
+        t.title = text.length > 36 ? text.slice(0, 36) + "..." : text;
+      }
+      const userMsg = { role: "user", text };
+      const pathList = attached.filter(im => im.path).map(im => im.path);
+      if (pathList.length) userMsg.attachmentPaths = pathList;
+      if (attached.length) {
+        userMsg.thumbs = attached.map(im => ({ thumbUrl: im.thumbUrl || "", imageName: im.name || "Image" }));
+      }
+      t.messages.push(userMsg);
+      const assistantMsg = { role: "assistant", text: "", thoughts: "", status: "running", basePhase: "Waking Termux...", phase: "Waking Termux...", tools: [], steps: [], usage: {}, duration: 0, tokens: 0 };
+      t.messages.push(assistantMsg);
+      t.updatedAt = Date.now();
+
+      if (overrideText === undefined) {
+        input.value = "";
+        input.style.height = "";
+      }
+      if (attached.length && !Array.isArray(preAttached)) {
+        state.pendingImages = [];
+        renderAttachBar();
+      }
+
+      const reqId = nextUniqueReqId();
+      const started = Date.now();
+      state.activeRuns.push({ reqId, threadId: t.id, started, lastChangeAt: started, lastProbeAt: started });
+      saveThreads();
+      saveActiveRuns();
+      syncKeepAlive(true);
+
+      if (t.id === state.activeId) renderStream(true);
+      else updateStatusUI();
+
+      ensureMultiPoller();
+
+      const uploadList = attached.filter(im => im.b64).map(im => ({ b64: im.b64, name: im.name || "image.jpg" }));
+      const basePayload = {
+        requestId: reqId,
+        prompt: text,
+        conversationId: t.conversationId || "",
+        model: state.prefs.model,
+        effort: state.prefs.effort,
+        engineMode: state.prefs.engineMode || "standard",
+        maxParallel: getMaxParallel(),
+        notifyMode: getNotifyMode(),
+        notifyDone: getNotifyMode() !== "off",
+        cwd: state.prefs.cwd || "/sdcard/Download",
+        disableSlash: false,
+        hasAttachments: false,
+        attachmentPaths: pathList
+      };
+
+      const runViaTermuxBridge = () => {
+        let hasAttachments = false;
+        if (uploadList.length && typeof bridge.writeFile === "function") {
+          try {
+            const uploadJson = JSON.stringify(uploadList);
+            if (bridge.writeFile(`${APP_DIR}/attachments_upload_${reqId}.json`, uploadJson) !== false) {
+              hasAttachments = true;
+            } else if (bridge.writeFile(`${APP_DIR}/attachments_upload.json`, uploadJson) !== false) {
+              hasAttachments = true;
+            }
+          } catch {}
+        }
+        const termuxPayloadJson = JSON.stringify({ ...basePayload, hasAttachments }, null, 2);
+        const reqFileName = `req_${reqId}.json`;
+        let wroteDirect = false;
+        try {
+          if (typeof bridge.writeFile === "function") {
+            wroteDirect = bridge.writeFile(`${APP_DIR}/${reqFileName}`, termuxPayloadJson) !== false;
+          }
+        } catch {}
+
+        const cmd = wroteDirect
+          ? `${ENV_PREFIX} python3 "${APP_DIR}/worker.py" chat "${APP_DIR}/${reqFileName}"`
+          : `${ENV_PREFIX} echo '${utf8ToBase64(termuxPayloadJson)}' | base64 -d > "${APP_DIR}/${reqFileName}" && python3 "${APP_DIR}/worker.py" chat "${APP_DIR}/${reqFileName}"`;
+
+        if (typeof bridge.runTermuxAsync === "function") {
+          bridge.runTermuxAsync(cmd).then((res) => {
+            const out = typeof res === "string" ? res : (res?.stdout || "");
+            const accIdx = out.lastIndexOf("__AGY_DAEMON_ACCEPTED__");
+            if (accIdx !== -1) {
+              try {
+                const acc = JSON.parse(out.slice(accIdx + 23).trim().split("\n")[0]);
+                if (acc?.daemon?.ok) markDaemonRunning(acc.daemon);
+              } catch {}
+              return;
+            }
+            const idx = out.lastIndexOf("__AGY_RES__");
+            if (idx !== -1) {
+              try {
+                const parsed = JSON.parse(out.slice(idx + 11).trim().split("\n")[0]);
+                applyRunSnapshot(parsed);
+              } catch {}
+            } else if (getRunForReq(reqId)) {
+              let applied = false;
+              const { raw: latestRaw } = readRunSnapshotFromDisk(reqId);
+              if (latestRaw) {
+                try {
+                  const parsed = JSON.parse(latestRaw);
+                  if (parsed && String(parsed.requestId) === String(reqId) && parsed.status !== "running") {
+                    applied = applyRunSnapshot(parsed);
+                  }
+                } catch {}
+              }
+              if (!applied) {
+                applyRunSnapshot({
+                  requestId: reqId,
+                  status: "error",
+                  phase: "Interrupted",
+                  error: (res && res.stderr) ? res.stderr : "Termux task ended unexpectedly. Tap Retry."
+                });
+              }
+            }
+          }).catch((err) => {
+            if (getRunForReq(reqId)) {
+              applyRunSnapshot({ requestId: reqId, status: "error", error: String(err?.message || err) });
+            }
+          });
+        } else if (typeof bridge.runTermux === "function") {
+          bridge.runTermux(cmd);
+        }
+      };
+
+      if (state.prefs.engineMode === "daemon") {
+        const daemonPayloadJson = JSON.stringify(
+          uploadList.length ? { ...basePayload, attachments: uploadList } : basePayload
+        );
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 3200) : 0;
+        fetch(`${DAEMON_URL}/chat`, {
+          method: "POST",
+          body: daemonPayloadJson,
+          signal: ctrl ? ctrl.signal : undefined
+        }).then(async (r) => {
+          if (abortTimer) clearTimeout(abortTimer);
+          if (!r.ok) throw new Error("Daemon HTTP " + r.status);
+          const data = await r.json();
+          if (data && data.state) {
+            applyRunSnapshot(data.state);
+          } else if (!data || !data.accepted) {
+            throw new Error("Invalid daemon response");
+          }
+        }).catch(() => {
+          if (abortTimer) clearTimeout(abortTimer);
+          if (getRunForReq(reqId)) runViaTermuxBridge();
+        });
+      } else {
+        runViaTermuxBridge();
+      }
+    }
+
+    function stopGeneration() {
+      const t = getActiveThread();
+      const run = getRunForThread(t.id);
+      if (!run) return;
+      state.activeRuns = state.activeRuns.filter(r => String(r.reqId) !== String(run.reqId));
+      saveActiveRuns();
+      stopMultiPollerIfIdle();
+      if (state.prefs.engineMode === "daemon") {
+        fetch(`${DAEMON_URL}/stop`, {
+          method: "POST",
+          body: JSON.stringify({ requestId: run.reqId })
+        }).catch(() => {});
+      }
+      if (bridge) {
+        const stopCmd = `${ENV_PREFIX} python3 "${APP_DIR}/worker.py" stop ${run.reqId}`;
+        if (typeof bridge.runTermuxAsync === "function") bridge.runTermuxAsync(stopCmd).catch(() => {});
+        else if (typeof bridge.runTermux === "function") bridge.runTermux(stopCmd);
+      }
+      const last = t.messages[t.messages.length - 1];
+      if (last && last.role === "assistant" && last.status === "running") {
+        last.status = "stopped";
+        last.phase = "Stopped";
+      }
+      saveThreads();
+      patchActiveMessageInPlace();
+      drainQueue();
+    }
+
+    function startNewChat() {
+      const t = { id: "t_" + Date.now(), title: "New Chat", conversationId: "", messages: [], updatedAt: Date.now() };
+      state.threads.unshift(t);
+      state.activeId = t.id;
+      saveThreads();
+      saveActiveId();
+      renderStream(false);
+    }
+
+    function toggleTrace() {
+      const anchor = Array.from(document.querySelectorAll(".msg")).find(el => el.getBoundingClientRect().bottom > 72);
+      const anchorIdx = anchor ? anchor.dataset.msgIdx : null;
+      const anchorTarget = anchor ? (anchor.querySelector(".assistant-body") || anchor) : null;
+      const oldTop = anchorTarget ? anchorTarget.getBoundingClientRect().top : null;
+
+      state.prefs.showTrace = !state.prefs.showTrace;
+      const btn = document.getElementById("btnTrace");
+      if (btn) btn.style.color = state.prefs.showTrace ? "var(--accent)" : "";
+      savePrefs();
+      renderStream(false);
+
+      if (anchorIdx !== null && oldTop !== null) {
+        const nextMsg = document.querySelector(`.msg[data-msg-idx="${anchorIdx}"]`);
+        const nextTarget = nextMsg ? (nextMsg.querySelector(".assistant-body") || nextMsg) : null;
+        if (nextTarget) {
+          const delta = nextTarget.getBoundingClientRect().top - oldTop;
+          if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+        }
+      }
+      showToast(state.prefs.showTrace ? "Trace & Tools visible" : "Trace & Tools hidden");
+    }
+
+    function renderSettings() {
+      syncResolvedModel();
+      const fam = getFamilyObj();
+
+      const fams = getAvailableFamilies();
+      document.getElementById("modelOptions").innerHTML = fams.map(f => `
+        <button class="seg-btn ${fam.key === f.key ? "active" : ""}" data-family="${f.key}">${escHtml(f.label)}</button>
+      `).join("");
+
+      document.getElementById("effortHint").textContent = (fam.key === "gptoss" || fam.fixed) ? `Fixed · ${state.prefs.model}` : `Using ${state.prefs.model}`;
+      document.getElementById("effortOptions").innerHTML = EFFORT_ORDER.map(e => {
+        const supported = fam.efforts.includes(e);
+        return `<button class="seg-btn ${state.prefs.effort === e ? "active" : ""} ${!supported ? "disabled" : ""}" data-effort="${e}">${EFFORT_LABELS[e] || e}</button>`;
+      }).join("");
+
+      const eng = state.prefs.engineMode || "standard";
+      const engines = [
+        { id: "standard", label: "Standard (Stable)" },
+        { id: "daemon", label: "Fast Daemon (ACP ⚡)" }
+      ];
+      document.getElementById("engineOptions").innerHTML = engines.map(en => `
+        <button class="seg-btn ${eng === en.id ? "active" : ""}" data-engine="${en.id}">${en.label}</button>
+      `).join("");
+      renderDaemonHint();
+
+      const maxPar = getMaxParallel();
+      const parOpts = [
+        { id: 1, label: "1 (Single)" },
+        { id: 2, label: "2 Parallel ⚡" },
+        { id: 3, label: "3 Max" }
+      ];
+      const parBox = document.getElementById("parallelOptions");
+      if (parBox) {
+        parBox.innerHTML = parOpts.map(o => `
+          <button class="seg-btn ${maxPar === o.id ? "active" : ""}" data-parallel="${o.id}">${o.label}</button>
+        `).join("");
+      }
+      const pHint = document.getElementById("parallelHint");
+      if (pHint) {
+        pHint.textContent = maxPar === 1 ? "One chat at a time" : `Up to ${maxPar} isolated chats · Shared quota`;
+      }
+
+      const nMode = getNotifyMode();
+      const notifOpts = [
+        { id: "runner", label: "Runner Alert" },
+        { id: "termux", label: "Termux API" },
+        { id: "off", label: "Silent" }
+      ];
+      document.getElementById("notifyOptions").innerHTML = notifOpts.map(o => `
+        <button class="seg-btn ${nMode === o.id ? "active" : ""}" data-notify="${o.id}">${o.label}</button>
+      `).join("");
+
+      document.getElementById("cwdInput").value = state.prefs.cwd || "";
+
+      document.getElementById("slashCmdList").innerHTML = SLASH_COMMANDS.map(c =>
+        `<button class="seg-btn" data-slash="${escHtml(c.cmd)}">${escHtml(c.cmd)}</button>`
+      ).join("");
+      document.getElementById("slashCmdDesc").innerHTML = SLASH_COMMANDS.map(c => {
+        const allNames = [c.cmd, ...(c.aliases || [])].map(x => `<code>${escHtml(x)}</code>`).join(", ");
+        return `<div>${allNames} — ${escHtml(c.desc)}</div>`;
+      }).join("");
+    }
+
+    function renderUsageSheet() {
+      const t = getActiveThread();
+      const assistantMsgs = t.messages.filter(m => m.role === "assistant");
+      const last = assistantMsgs[assistantMsgs.length - 1] || {};
+      const u = last.usage || {};
+      const lastContext = (u.input || 0) + (u.cacheRead || 0);
+      const totalNewTok = assistantMsgs.reduce((acc, m) => {
+        const mu = m.usage || {};
+        const fresh = (mu.input || 0) + (mu.output || 0) + (mu.thinking || 0);
+        return acc + (fresh || (mu.cacheRead ? 0 : (m.tokens || 0)));
+      }, 0);
+      const totalCacheRead = assistantMsgs.reduce((acc, m) => acc + (m.usage?.cacheRead || 0), 0);
+
+      document.getElementById("usageSessionTag").textContent = t.conversationId ? t.conversationId.slice(0, 8) : "New session";
+      document.getElementById("usageStatsGrid").innerHTML = `
+        <div class="stat-card"><div class="stat-k">Context Size (Last)</div><div class="stat-v">${lastContext.toLocaleString()}</div></div>
+        <div class="stat-card"><div class="stat-k">New In / Cached (Last)</div><div class="stat-v">${(u.input || 0).toLocaleString()} / ${formatCompactTok(u.cacheRead || 0)}</div></div>
+        <div class="stat-card"><div class="stat-k">Output / Think (Last)</div><div class="stat-v">${(u.output || 0).toLocaleString()} / ${(u.thinking || 0).toLocaleString()}</div></div>
+        <div class="stat-card"><div class="stat-k">Session New Tokens</div><div class="stat-v">${totalNewTok.toLocaleString()}</div></div>
+        <div class="stat-card"><div class="stat-k">Session Cached Reads</div><div class="stat-v">${formatCompactTok(totalCacheRead)}</div></div>
+        <div class="stat-card"><div class="stat-k">Active Model (${t.messages.length} msgs)</div><div class="stat-v" style="font-size:12.5px;">${escHtml(state.prefs.model)}</div></div>
+      `;
+    }
+
+    function renderQuotaSheet() {
+      const tag = document.getElementById("quotaStatusTag");
+      const grid = document.getElementById("quotaStatsGrid");
+      if (!grid) return;
+
+      let data = state.quotaCache;
+      if (!data) {
+        try {
+          const raw = readBridgeFile("quota.json");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.ok && Array.isArray(parsed.groups)) {
+              data = parsed;
+              state.quotaCache = parsed;
+              saveQuotaCache();
+            }
+          }
+        } catch {}
+      }
+
+      if (state.quotaLoading) {
+        tag.textContent = "Checking...";
+      } else if (data?.updatedAt) {
+        const minsAgo = Math.max(0, Math.round((Date.now() / 1000 - data.updatedAt) / 60));
+        tag.textContent = minsAgo < 1 ? "Just now" : `${minsAgo}m ago`;
+      } else {
+        tag.textContent = escHtml(state.prefs.model);
+      }
+
+      if (!data || !Array.isArray(data.groups) || !data.groups.length) {
+        grid.innerHTML = `
+          <div class="quota-card">
+            <div class="quota-head">
+              <span class="quota-name">${state.quotaLoading ? "Fetching live quota..." : "No quota snapshot yet"}</span>
+              <span class="quota-pct">—</span>
+            </div>
+            <div class="quota-desc">${escHtml(data?.error || "Tap Refresh to query agy usage --json from Termux.")}</div>
+          </div>`;
+        return;
+      }
+
+      const cards = [];
+      for (const grp of data.groups) {
+        for (const b of (grp.buckets || [])) {
+          const frac = Math.max(0, Math.min(1, Number(b.remaining_fraction ?? 0)));
+          const pct = Math.round(frac * 100);
+          const lowCls = pct <= 20 ? "low" : "";
+          const resetTxt = b.reset_time ? new Date(b.reset_time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+          cards.push(`
+            <div class="quota-card">
+              <div class="quota-head">
+                <span class="quota-name">${escHtml(b.name || b.window || "Limit")} · ${escHtml(grp.name || "")}</span>
+                <span class="quota-pct">${pct}%</span>
+              </div>
+              <div class="quota-bar"><div class="quota-fill ${lowCls}" style="width:${pct}%"></div></div>
+              <div class="quota-desc">${escHtml(b.description || "")}${resetTxt ? ` · Resets ${escHtml(resetTxt)}` : ""}</div>
+            </div>`);
+        }
+      }
+      grid.innerHTML = cards.join("");
+    }
+
+    async function refreshQuota(quiet = false) {
+      if (state.quotaLoading) return;
+      if (!bridge || typeof bridge.runTermuxAsync !== "function") {
+        if (!quiet) showToast("MiniApp Runner required");
+        return;
+      }
+      state.quotaLoading = true;
+      renderQuotaSheet();
+      try {
+        const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" quota`);
+        const out = typeof res === "string" ? res : (res?.stdout || "");
+        let raw = readBridgeFile("quota.json");
+        if (!raw && out.includes("__AGY_QUOTA__")) {
+          raw = out.split("__AGY_QUOTA__").pop().trim().split("\n")[0];
+        }
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.ok) {
+            state.quotaCache = parsed;
+            saveQuotaCache();
+            if (!quiet) showToast("Quota updated ✓");
+          } else if (!quiet) {
+            showToast(parsed?.error || "Could not read quota");
+          }
+        }
+      } catch {
+        if (!quiet) showToast("Quota refresh failed");
+      } finally {
+        state.quotaLoading = false;
+        renderQuotaSheet();
+      }
+    }
+
+    function encodeUtf8Base64(str) {
+      return utf8ToBase64(str);
+    }
+
+    function togglePinTarget({ threadId = "", cid = "" }) {
+      const t = threadId
+        ? state.threads.find(x => x.id === threadId)
+        : (cid ? state.threads.find(x => x.conversationId === cid) : null);
+      const targetCid = cid || t?.conversationId || "";
+      const nextPinned = !(t ? isThreadPinned(t) : isCidPinned(targetCid));
+
+      if (t) t.pinned = nextPinned;
+      if (targetCid) {
+        state.threads.forEach(x => {
+          if (x.conversationId === targetCid) x.pinned = nextPinned;
+        });
+        if (nextPinned) {
+          if (!state.pinnedCids.includes(targetCid)) state.pinnedCids.push(targetCid);
+        } else {
+          state.pinnedCids = state.pinnedCids.filter(id => id !== targetCid);
+        }
+      }
+      saveThreads();
+      savePinnedCids();
+      renderThreads();
+      updateStatusUI();
+      showToast(nextPinned ? "Chat pinned 📌" : "Chat unpinned");
+    }
+
+    function openRenameModal({ threadId = "", cid = "", currentTitle = "" }) {
+      state.renameTarget = { threadId, cid };
+      const input = document.getElementById("renameInput");
+      const hint = document.getElementById("renameTargetHint");
+      if (hint) {
+        hint.textContent = cid ? (threadId ? "Synced" : "Termux") : "Pocket";
+      }
+      if (input) {
+        input.value = currentTitle || "";
+      }
+      openSheet("renameSheet");
+      setTimeout(() => {
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }, 60);
+    }
+
+    function openActiveRenameModal() {
+      const t = getActiveThread();
+      openRenameModal({
+        threadId: t.id,
+        cid: t.conversationId || "",
+        currentTitle: t.title || ""
+      });
+    }
+
+    function commitRename(target, rawTitle) {
+      const clean = String(rawTitle || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!clean || !target) return false;
+      const t = target.threadId
+        ? state.threads.find(x => x.id === target.threadId)
+        : (target.cid ? state.threads.find(x => x.conversationId === target.cid) : null);
+      const targetCid = target.cid || t?.conversationId || "";
+
+      if (t) {
+        t.title = clean;
+        t.customTitle = true;
+        t.updatedAt = Date.now();
+      }
+      if (targetCid) {
+        state.threads.forEach(x => {
+          if (x.conversationId === targetCid) {
+            x.title = clean;
+            x.customTitle = true;
+          }
+        });
+        state.termuxChats.forEach(c => {
+          if (c.id === targetCid) c.title = clean;
+        });
+        if (bridge && typeof bridge.runTermuxAsync === "function") {
+          const b64 = encodeUtf8Base64(clean);
+          bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" rename_chat "${targetCid}" --b64 "${b64}"`).catch(() => {});
+        }
+      }
+      saveThreads();
+      saveTermuxChats();
+      renderThreads();
+      updateStatusUI();
+      showToast("Chat renamed ✓");
+      return true;
+    }
+
+    function threadActionsHtml(idAttr, val, pinned, isDel, delHtml) {
+      if (isDel) return delHtml;
+      const escVal = escHtml(val);
+      return `
+        <div class="thread-actions">
+          <button class="thread-icon-btn ${pinned ? "pinned" : ""}" data-pin-${idAttr}="${escVal}" title="${pinned ? "Unpin" : "Pin to top"}" aria-label="Pin chat">
+            <svg viewBox="0 0 24 24" fill="${pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </button>
+          <button class="thread-icon-btn" data-rename-${idAttr}="${escVal}" title="Rename chat" aria-label="Rename chat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+            </svg>
+          </button>
+          <button class="mini-btn" data-ask-del="${idAttr === "cid" ? "t_" : ""}${escVal}">Del</button>
+        </div>`;
+    }
+
+    function threadRecency(t) {
+      const ts = Number(t?.updatedAt);
+      if (Number.isFinite(ts) && ts > 0) return ts;
+      const fromId = Number(String(t?.id || "").replace(/^t_/, ""));
+      return Number.isFinite(fromId) ? fromId : 0;
+    }
+
+    function renderThreads() {
+      const isTermux = state.sheetTab === "termux";
+      document.getElementById("tabPocket").classList.toggle("active", !isTermux);
+      document.getElementById("tabTermux").classList.toggle("active", isTermux);
+      document.getElementById("btnRefreshTermuxChats").style.display = isTermux ? "inline-block" : "none";
+
+      const q = (document.getElementById("threadSearchInput")?.value || "").trim().toLowerCase();
+      const box = document.getElementById("threadList");
+      if (!isTermux) {
+        const matching = q
+          ? state.threads.filter(t =>
+              (t.title || "").toLowerCase().includes(q) ||
+              (t.conversationId || "").toLowerCase().includes(q) ||
+              (t.messages || []).some(m => (m.text || "").toLowerCase().includes(q))
+            )
+          : state.threads;
+        const sortedByRecent = [...matching].sort((a, b) => threadRecency(b) - threadRecency(a));
+        const filtered = sortWithPinned(sortedByRecent, isThreadPinned);
+        if (!filtered.length) {
+          box.innerHTML = `<p style="color:var(--muted);font-size:13px;">${q ? "No matching chats." : "No saved chats yet."}</p>`;
+          return;
+        }
+        box.innerHTML = filtered.map(t => {
+          const isDel = state.confirmDeleteId === t.id;
+          const pinned = isThreadPinned(t);
+          const runningHere = isThreadRunning(t.id);
+          const liveBadge = runningHere ? `<span class="thread-live-badge">● LIVE</span>` : "";
+          const delHtml = `
+            <div class="del-ask">
+              <button class="mini-btn" data-keep-thread="${t.id}">Keep</button>
+              <button class="mini-btn" data-hide-thread="${t.id}" title="Remove from Pocket only">Hide</button>
+              <button class="mini-btn danger" data-del-thread="${t.id}" title="Delete from Pocket & Termux">Forever</button>
+            </div>`;
+          return `
+            <div class="thread-item ${pinned ? "pinned" : ""} ${t.id === state.activeId ? "active" : ""}" data-thread="${t.id}">
+              <div class="thread-info">
+                <div class="thread-name" dir="auto">${pinned ? `<span class="thread-pin-tag">📌</span>` : ""}${escHtml(t.title || "New Chat")}${liveBadge}</div>
+                <div class="thread-meta">${t.messages.length} msgs${t.conversationId ? " · " + t.conversationId.slice(0, 8) : ""}</div>
+              </div>
+              ${threadActionsHtml("thread", t.id, pinned, isDel, delHtml)}
+            </div>`;
+        }).join("");
+        return;
+      }
+
+      if (!state.termuxChats.length) {
+        box.innerHTML = `<p style="color:var(--muted);font-size:13px;">Tap Sync to load your Termux AGY sessions.</p>`;
+        return;
+      }
+      const filteredTermux = sortWithPinned(
+        q
+          ? state.termuxChats.filter(c =>
+              (c.title || "").toLowerCase().includes(q) ||
+              (c.id || "").toLowerCase().includes(q) ||
+              (c.updatedAt || "").toLowerCase().includes(q)
+            )
+          : state.termuxChats,
+        c => isCidPinned(c.id)
+      );
+      if (!filteredTermux.length) {
+        box.innerHTML = `<p style="color:var(--muted);font-size:13px;">No matching Termux chats.</p>`;
+        return;
+      }
+      box.innerHTML = filteredTermux.map(c => {
+        const isDel = state.confirmDeleteId === "t_" + c.id;
+        const pinned = isCidPinned(c.id);
+        const delHtml = `
+          <div class="del-ask">
+            <button class="mini-btn" data-keep-thread="1">Keep</button>
+            <button class="mini-btn danger" data-del-termux="${escHtml(c.id)}">Delete</button>
+          </div>`;
+        return `
+        <div class="thread-item ${pinned ? "pinned" : ""}" data-termux-cid="${escHtml(c.id)}">
+          <div class="thread-info">
+            <div class="thread-name" dir="auto">${pinned ? `<span class="thread-pin-tag">📌</span>` : ""}${escHtml(c.title)}</div>
+            <div class="thread-meta">${c.steps} steps · ${escHtml(c.updatedAt)} · ${escHtml(c.id.slice(0, 8))}</div>
+          </div>
+          ${threadActionsHtml("cid", c.id, pinned, isDel, delHtml)}
+        </div>`;
+      }).join("");
+    }
+
+    async function syncTermuxChats() {
+      if (!bridge) return showToast("MiniApp Runner required");
+      document.getElementById("threadList").innerHTML = `<p style="color:var(--muted);font-size:13px;">Loading Termux AGY chats...</p>`;
+      const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" list_chats`);
+      let raw = readBridgeFile("termux_chats.json");
+      if (!raw && res?.stdout?.includes("__AGY_CHATS__")) {
+        raw = res.stdout.split("__AGY_CHATS__").pop().trim().split("\n")[0];
+      }
+      if (raw) {
+        try {
+          const data = JSON.parse(raw);
+          if (data.ok && Array.isArray(data.chats)) {
+            state.termuxChats = data.chats;
+            saveTermuxChats();
+            renderThreads();
+            return;
+          }
+        } catch {}
+      }
+      showToast("Couldn't read Termux chats");
+      renderThreads();
+    }
+
+    async function resumeTermuxChat(cid) {
+      if (!bridge) return;
+      showToast("Syncing conversation...");
+      const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" load_chat "${cid}"`);
+      let raw = readBridgeFile("termux_chat_detail.json");
+      if (!raw && res?.stdout?.includes("__AGY_CHAT_DETAIL__")) {
+        raw = res.stdout.split("__AGY_CHAT_DETAIL__").pop().trim().split("\n")[0];
+      }
+      let detail = null;
+      if (raw) {
+        try { detail = JSON.parse(raw); } catch {}
+      }
+
+      const fallbackMeta = state.termuxChats.find(x => x.id === cid);
+      const existing = state.threads.find(t => t.conversationId === cid);
+      if (existing) {
+        if (detail?.messages?.length && detail.messages.length > (existing.messages?.length || 0)) {
+          existing.messages = detail.messages;
+        }
+        if (detail?.title && !existing.customTitle) existing.title = detail.title;
+        if (isCidPinned(cid)) existing.pinned = true;
+        existing.updatedAt = Date.now();
+        state.activeId = existing.id;
+      } else {
+        const t = {
+          id: "t_" + Date.now(),
+          title: detail?.title || fallbackMeta?.title || "Termux Chat",
+          conversationId: cid,
+          pinned: isCidPinned(cid),
+          messages: detail?.messages?.length ? detail.messages : [
+            { role: "assistant", text: `Resumed Termux AGY session \`${cid.slice(0, 8)}\`. Send a message to continue.`, status: "done", phase: "Resumed" }
+          ],
+          updatedAt: Date.now()
+        };
+        state.threads.unshift(t);
+        state.activeId = t.id;
+      }
+      saveThreads();
+      saveActiveId();
+      closeSheets();
+      renderStream(false);
+      showToast("Session synced with --resume");
+    }
+
+    async function refreshModels() {
+      if (!bridge) return showToast("MiniApp Runner required");
+      showToast("Checking agy models...");
+      const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" models`);
+      let raw = readBridgeFile("models.json");
+      if (!raw && res?.stdout?.includes("__AGY_MODELS__")) {
+        raw = res.stdout.split("__AGY_MODELS__").pop().trim().split("\n")[0];
+      }
+      if (raw) {
+        try {
+          const data = JSON.parse(raw);
+          if (data.ok && data.models?.length) {
+            setAvailableModels(data.models);
+            renderSettings();
+            updateStatusUI();
+            showToast(`${data.models.length} AGY models online`);
+            return;
+          }
+        } catch {}
+      }
+      showToast("Couldn't refresh models");
+    }
+
+    function openSheet(id) {
+      if (id === "settingsSheet") renderSettings();
+      if (id === "threadsSheet") renderThreads();
+      if (id === "usageSheet") renderUsageSheet();
+      if (id === "quotaSheet") {
+        renderQuotaSheet();
+        const stale = !state.quotaCache?.updatedAt || (Date.now() / 1000 - state.quotaCache.updatedAt) > 120;
+        if (stale) refreshQuota(true);
+      }
+      document.getElementById(id).classList.add("open");
+    }
+
+    function openTermuxResumeSheet() {
+      state.sheetTab = "termux";
+      openSheet("threadsSheet");
+      if (!state.termuxChats.length) syncTermuxChats();
+    }
+
+    function closeSheets() {
+      document.querySelectorAll(".sheet-backdrop").forEach(s => s.classList.remove("open"));
+      state.confirmDeleteId = "";
+    }
+
+    function recoverPendingIfNeeded() {
+      if (!state.activeRuns.length) return;
+      const validRuns = [];
+      for (const run of state.activeRuns) {
+        const t = state.threads.find(x => x.id === run.threadId);
+        const last = t?.messages[t.messages.length - 1];
+        if (last && last.role === "assistant" && last.status === "running") {
+          validRuns.push(run);
+        }
+      }
+      if (validRuns.length !== state.activeRuns.length) {
+        state.activeRuns = validRuns;
+        saveActiveRuns();
+      }
+      if (!state.activeRuns.length) return;
+      ensureMultiPoller();
+      for (const run of [...state.activeRuns]) {
+        const { raw } = readRunSnapshotFromDisk(run.reqId);
+        let parsed = null;
+        if (raw) {
+          try { parsed = JSON.parse(raw); } catch {}
+        }
+        if (!parsed || String(parsed.requestId) !== String(run.reqId) || (parsed.status === "running" && (Date.now() / 1000 - Number(parsed.updatedAt || 0)) > 12)) {
+          probeAlive(run.reqId, applyRunSnapshot);
+        }
+      }
+    }
+
+    document.getElementById("sendBtn").addEventListener("click", () => sendPrompt());
+    document.getElementById("stopBtn").addEventListener("click", stopGeneration);
+    document.getElementById("btnAttach").addEventListener("click", () => document.getElementById("imgFileInput").click());
+    document.getElementById("imgFileInput").addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (!files.length) return;
+      let added = 0;
+      for (const file of files) {
+        try {
+          const compressed = await compressImageFile(file);
+          state.pendingImages.push(compressed);
+          added++;
+        } catch {}
+      }
+      if (added) {
+        renderAttachBar();
+      } else {
+        showToast("Could not read selected image");
+      }
+    });
+    document.getElementById("btnTrace").addEventListener("click", toggleTrace);
+    if (state.prefs.showTrace) document.getElementById("btnTrace").style.color = "var(--accent)";
+    document.getElementById("btnNewChat").addEventListener("click", startNewChat);
+    function markDaemonRunning(info) {
+      if (!info || !info.ok) return;
+      state.daemonStatus = "running";
+      state.daemonInfo = info;
+      state.daemonFailures = 0;
+      state.daemonLastOkAt = Date.now();
+      renderDaemonHint();
+    }
+
+    async function fetchDaemonHealth(timeoutMs = 1400) {
+      try {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tmr = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+        try {
+          const r = await fetch(`${DAEMON_URL}/health`, {
+            cache: "no-store",
+            signal: ctrl ? ctrl.signal : undefined
+          });
+          if (!r.ok) return null;
+          const data = await r.json();
+          return (data && data.ok) ? data : null;
+        } finally {
+          if (tmr) clearTimeout(tmr);
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    async function probeDaemon() {
+      if (!bridge) {
+        state.daemonStatus = "unknown";
+        state.daemonInfo = null;
+        updateStatusUI();
+        return null;
+      }
+      if (state.daemonAction) return null;
+      const seq = ++state.daemonProbeSeq;
+      const info = await fetchDaemonHealth(1400);
+      if (seq !== state.daemonProbeSeq || state.daemonAction) return null;
+      if (info) {
+        state.daemonFailures = 0;
+        state.daemonLastOkAt = Date.now();
+        state.daemonInfo = info;
+        state.daemonStatus = "running";
+      } else {
+        state.daemonFailures = Math.min(9, (state.daemonFailures || 0) + 1);
+        if (state.daemonStatus === "unknown") {
+          if (state.daemonFailures >= 2) {
+            state.daemonStatus = "stopped";
+            state.daemonInfo = null;
+          }
+        } else if (state.daemonStatus === "running" && state.daemonFailures >= 2) {
+          state.daemonStatus = "stopped";
+          state.daemonInfo = null;
+        }
+      }
+      updateStatusUI();
+      return info;
+    }
+
+    async function refreshDaemonStatus() {
+      await probeDaemon();
+      renderDaemonHint();
+    }
+
+    async function startDaemonFromUI({ announce = true } = {}) {
+      if (state.daemonAction) return false;
+      if (!bridge || typeof bridge.runTermuxAsync !== "function") {
+        if (announce) showToast("Open inside MiniApp Runner to start daemon");
+        return false;
+      }
+      const prevMode = state.prefs.engineMode;
+      state.daemonAction = "starting";
+      state.daemonStatus = "starting";
+      state.daemonFailures = 0;
+      state.prefs.engineMode = "daemon";
+      savePrefs();
+      renderSettings();
+      updateStatusUI();
+      if (announce) showToast("Starting daemon & wake lock...");
+      let parsed = null;
+      try {
+        const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_start`);
+        const out = typeof res === "string" ? res : (res?.stdout || res?.stderr || "");
+        const idx = out.lastIndexOf("__AGY_DAEMON__");
+        if (idx !== -1) {
+          try { parsed = JSON.parse(out.slice(idx + 14).trim().split("\n")[0]); } catch {}
+        }
+      } catch {}
+      const live = await fetchDaemonHealth(1500);
+      const info = live || (parsed && parsed.ok ? parsed : null);
+      state.daemonAction = "";
+      if (info && info.ok) {
+        markDaemonRunning(info);
+        renderSettings();
+        updateStatusUI();
+        if (announce) {
+          const lockOk = info.wakeLock !== false;
+          showToast(lockOk ? "Daemon started · Termux wake lock on" : "Daemon started · wake lock unavailable");
+        }
+        return true;
+      }
+      state.daemonStatus = "stopped";
+      state.daemonInfo = null;
+      state.daemonFailures = 2;
+      if (prevMode && prevMode !== "daemon") {
+        state.prefs.engineMode = prevMode;
+        savePrefs();
+      }
+      renderSettings();
+      updateStatusUI();
+      if (announce) showToast((parsed && parsed.error) || "Daemon failed to start");
+      return false;
+    }
+
+    function markActiveRunsStopped() {
+      const stoppedThreadIds = new Set(state.activeRuns.map(r => r.threadId));
+      state.activeRuns = [];
+      stopMultiPollerIfIdle();
+      state.queue = [];
+      renderQueueBar();
+      if (!stoppedThreadIds.size) return;
+      for (const tid of stoppedThreadIds) {
+        const tObj = state.threads.find(x => x.id === tid);
+        const lastMsg = tObj?.messages[tObj.messages.length - 1];
+        if (lastMsg && lastMsg.role === "assistant" && lastMsg.status === "running") {
+          lastMsg.status = "stopped";
+          lastMsg.phase = "Stopped";
+        }
+      }
+      saveThreads();
+      saveActiveRuns();
+      const t = getActiveThread();
+      if (t && t.id === state.activeId) patchActiveMessageInPlace();
+      else updateStatusUI();
+    }
+
+    function parseDaemonMarker(res) {
+      try {
+        const out = typeof res === "string" ? res : (res?.stdout || res?.stderr || "");
+        const idx = out.lastIndexOf("__AGY_DAEMON__");
+        if (idx !== -1) return JSON.parse(out.slice(idx + 14).trim().split("\n")[0]);
+      } catch {}
+      return null;
+    }
+
+    function daemonStopToastText(stopParsed, stopTimedOut, { toastText = "", opencodeToastText = "" } = {}) {
+      if (stopTimedOut || !stopParsed) {
+        return toastText || "Stop sent · Waiting for wake unlock confirmation";
+      }
+      const wakeKept = stopParsed.wakeUnlockSkipped === "opencode_active" || !!stopParsed.opencodeActive;
+      if (wakeKept) {
+        return opencodeToastText || "Daemon stopped · Wake lock kept for OpenCode";
+      }
+      return toastText || (stopParsed.wakeUnlockOk !== false
+        ? "Daemon stopped · Wake lock released"
+        : "Daemon stopped · Wake unlock not confirmed");
+    }
+
+    async function stopDaemonFromUI({ announce = true, closeApp = false, stopTasks = true, toastText = "", opencodeToastText = "" } = {}) {
+      if (state.daemonAction) return false;
+      if (!bridge) {
+        if (announce) showToast("Open inside MiniApp Runner");
+        return false;
+      }
+      state.daemonAction = "stopping";
+      state.daemonStatus = "stopping";
+      state.daemonProbeSeq += 1;
+      updateStatusUI();
+      if (stopTasks) markActiveRunsStopped();
+      if (announce) showToast("Stopping daemon...");
+      const tasks = [];
+      tasks.push((async () => {
+        try {
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1600) : 0;
+          try {
+            await fetch(`${DAEMON_URL}/shutdown`, {
+              method: "POST",
+              signal: ctrl ? ctrl.signal : undefined
+            });
+          } finally {
+            if (tmr) clearTimeout(tmr);
+          }
+        } catch {}
+      })());
+      let stopParsed = null;
+      if (typeof bridge.runTermuxAsync === "function") {
+        tasks.push(bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`).then((res) => {
+          const parsed = parseDaemonMarker(res);
+          if (parsed) stopParsed = parsed;
+        }).catch(() => {}));
+      } else if (typeof bridge.runTermux === "function") {
+        try { bridge.runTermux(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`); } catch {}
+      }
+      let stopTimedOut = false;
+      await Promise.race([
+        Promise.allSettled(tasks),
+        new Promise((r) => { setTimeout(() => { stopTimedOut = true; r(); }, 12000); })
+      ]);
+      state.daemonAction = "";
+      state.daemonStatus = "stopped";
+      state.daemonInfo = null;
+      state.daemonFailures = 2;
+      state.daemonProbeSeq += 1;
+      renderSettings();
+      updateStatusUI();
+      if (announce) {
+        showToast(daemonStopToastText(stopParsed, stopTimedOut, { toastText, opencodeToastText }));
+      }
+      if (closeApp) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (bridge && typeof bridge.closeApp === "function") {
+          bridge.closeApp();
+        } else {
+          try { window.close(); } catch {}
+        }
+      }
+      return true;
+    }
+
+    async function toggleEngineDaemon(nextMode) {
+      if (nextMode === "daemon") {
+        await startDaemonFromUI({ announce: true });
+        renderSettings();
+        return;
+      }
+      state.prefs.engineMode = "standard";
+      savePrefs();
+      renderSettings();
+      updateStatusUI();
+      if (!bridge) return;
+      if (state.daemonStatus !== "stopped") {
+        await stopDaemonFromUI({
+          announce: true,
+          stopTasks: true,
+          toastText: "Standard mode · Daemon stopped & wake lock released",
+          opencodeToastText: "Standard mode · Daemon stopped · Wake lock kept for OpenCode"
+        });
+      } else if (typeof bridge.runTermuxAsync === "function") {
+        try {
+          const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`);
+          const parsed = parseDaemonMarker(res);
+          const wakeKept = !!(parsed && (parsed.wakeUnlockSkipped === "opencode_active" || parsed.opencodeActive));
+          if (wakeKept) showToast("Standard mode · Wake lock kept for OpenCode");
+          else if (parsed && parsed.wakeUnlockOk === false) showToast("Standard mode · Wake unlock not confirmed");
+          else showToast("Standard mode · Wake lock released");
+        } catch {
+          showToast("Standard mode");
+        }
+      } else {
+        showToast("Standard mode");
+      }
+      renderSettings();
+    }
+
+    async function powerOffAll() {
+      if (!bridge) {
+        try { window.close(); } catch {}
+        return;
+      }
+      await stopDaemonFromUI({
+        announce: true,
+        closeApp: true,
+        stopTasks: true,
+        toastText: "Power off · Daemon stopped & wake lock released",
+        opencodeToastText: "Power off · Daemon stopped · Wake lock kept for OpenCode"
+      });
+    }
+
+    async function exportActiveChatMarkdown() {
+      const t = getActiveThread();
+      if (!t || !t.messages.length) {
+        showToast("Current chat is empty");
+        return;
+      }
+      const lines = [
+        `# ${t.title || "AGY Pocket Chat"}`,
+        ``,
+        `- **Session:** ${t.conversationId || "local"}`,
+        `- **Model:** ${state.prefs.model}`,
+        `- **Exported:** ${new Date().toISOString()}`,
+        ``,
+        `---`,
+        ``
+      ];
+      for (const m of t.messages) {
+        const who = m.role === "user" ? "## You" : "## AGY";
+        lines.push(who, "", (m.text || "").trim(), "");
+        if (m.role === "assistant" && m.duration) {
+          lines.push(`*${formatDuration(m.duration)}${m.tokens ? ` · ${m.tokens.toLocaleString()} tok` : ""}*`, "");
+        }
+      }
+      const md = lines.join("\n");
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(md);
+        copied = true;
+      } catch {}
+
+      let savedPath = "";
+      if (bridge && typeof bridge.writeFile === "function") {
+        const safeName = (t.title || "chat").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "chat";
+        const targetPath = `/sdcard/Download/AGY-Pocket-Exports/${safeName}_${Date.now().toString().slice(-4)}.md`;
+        try {
+          bridge.writeFile(targetPath, md);
+          savedPath = targetPath;
+        } catch {}
+      }
+      if (!savedPath && !copied) {
+        const blob = new Blob([md], { type: "text/markdown" });
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = "agy-chat.md";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      }
+      showToast(savedPath ? "Copied & saved .md to Downloads ✓" : "Copied chat as Markdown ✓");
+    }
+
+    document.getElementById("btnSettings").addEventListener("click", () => { openSheet("settingsSheet"); renderSettings(); refreshDaemonStatus(); });
+    document.getElementById("headerTitle").addEventListener("click", openActiveRenameModal);
+    document.getElementById("btnCancelRename").addEventListener("click", closeSheets);
+    document.getElementById("renameForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = document.getElementById("renameInput").value;
+      if (commitRename(state.renameTarget, val)) {
+        closeSheets();
+      } else {
+        showToast("Enter a chat name");
+      }
+    });
+    document.getElementById("btnPower").addEventListener("click", async () => {
+      if (state.daemonAction) return;
+      if (!bridge) {
+        showToast("Open inside MiniApp Runner to control daemon");
+        return;
+      }
+      if (state.daemonStatus === "running") {
+        await powerOffAll();
+        return;
+      }
+      if (state.daemonStatus === "unknown") {
+        const info = await probeDaemon();
+        if (info?.ok) {
+          await powerOffAll();
+          return;
+        }
+      }
+      await startDaemonFromUI({ announce: true });
+    });
+    document.getElementById("btnDaemonStart")?.addEventListener("click", () => startDaemonFromUI({ announce: true }));
+    document.getElementById("btnDaemonStop")?.addEventListener("click", () => stopDaemonFromUI({ announce: true, stopTasks: true }));
+    document.getElementById("btnPowerExit")?.addEventListener("click", powerOffAll);
+    document.getElementById("btnExportMd").addEventListener("click", () => { closeSheets(); exportActiveChatMarkdown(); });
+    let _threadSearchTimer = null;
+    document.getElementById("threadSearchInput").addEventListener("input", () => {
+      clearTimeout(_threadSearchTimer);
+      _threadSearchTimer = setTimeout(renderThreads, 120);
+    });
+    document.getElementById("btnThreads").addEventListener("click", () => { state.sheetTab = "pocket"; openSheet("threadsSheet"); });
+    document.getElementById("btnSyncModels").addEventListener("click", refreshModels);
+    document.getElementById("btnRefreshQuota")?.addEventListener("click", () => refreshQuota(false));
+    document.getElementById("btnRefreshTermuxChats").addEventListener("click", syncTermuxChats);
+    document.getElementById("btnSheetNew").addEventListener("click", () => { closeSheets(); startNewChat(); });
+
+    const scrollBtn = document.getElementById("btnScrollBottom");
+    const headerEl = document.querySelector("header");
+    let lastScrollY = window.scrollY;
+    let lastScrollTs = performance.now();
+    let downAccum = 0;
+    let upAccum = 0;
+    let _scrollRaf = 0;
+    const updateScrollBtn = () => {
+      if (_scrollRaf) return;
+      _scrollRaf = requestAnimationFrame(() => {
+        _scrollRaf = 0;
+        const y = window.scrollY;
+        const now = performance.now();
+        const dt = Math.max(1, now - lastScrollTs);
+        const dy = y - lastScrollY;
+        const speed = Math.abs(dy) / dt;
+        if (headerEl) {
+          headerEl.classList.toggle("scrolled", y > 12);
+          if (y <= 16) {
+            headerEl.classList.remove("is-hidden");
+            downAccum = 0;
+            upAccum = 0;
+          } else if (dy > 0) {
+            downAccum += dy;
+            upAccum = 0;
+            if (downAccum >= 18) headerEl.classList.add("is-hidden");
+          } else if (dy < 0) {
+            upAccum += -dy;
+            downAccum = 0;
+            if (upAccum >= 72 && speed >= 0.45) headerEl.classList.remove("is-hidden");
+          }
+        }
+        lastScrollY = y;
+        lastScrollTs = now;
+        const distFromBottom = document.documentElement.scrollHeight - (y + window.innerHeight);
+        scrollBtn.classList.toggle("visible", distFromBottom > 180);
+      });
+    };
+    window.addEventListener("scroll", updateScrollBtn, { passive: true });
+    scrollBtn.addEventListener("click", () => {
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    });
+
+    document.getElementById("tabPocket").addEventListener("click", () => {
+      state.sheetTab = "pocket";
+      renderThreads();
+    });
+    document.getElementById("tabTermux").addEventListener("click", () => {
+      state.sheetTab = "termux";
+      renderThreads();
+      if (!state.termuxChats.length) syncTermuxChats();
+    });
+
+    const inputEl = document.getElementById("promptInput");
+    let resizeRaf = 0;
+    let prevInputLen = 0;
+    let prevInputHeight = 0;
+    inputEl.addEventListener("input", () => {
+      updateSlashMenu();
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        const len = inputEl.value.length;
+        if (len === 0) {
+          if (prevInputHeight !== 0) {
+            inputEl.style.height = "";
+            prevInputHeight = 0;
+          }
+          prevInputLen = 0;
+          return;
+        }
+        if (len < prevInputLen || inputEl.scrollHeight > inputEl.clientHeight) {
+          inputEl.style.height = "auto";
+          const nextH = Math.min(inputEl.scrollHeight, 120);
+          if (nextH !== prevInputHeight) {
+            inputEl.style.height = nextH + "px";
+            prevInputHeight = nextH;
+          } else {
+            inputEl.style.height = prevInputHeight + "px";
+          }
+        }
+        prevInputLen = len;
+      });
+    }, { passive: true });
+
+    document.getElementById("cwdInput").addEventListener("change", (e) => {
+      state.prefs.cwd = e.target.value.trim() || "/sdcard/Download";
+      savePrefs();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeSheets();
+        document.getElementById("slashMenu")?.classList.remove("open");
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        toggleTrace();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && document.activeElement === inputEl) {
+        e.preventDefault();
+        sendPrompt();
+      }
+    });
+
+    document.querySelectorAll(".sheet-backdrop").forEach(bd => {
+      bd.addEventListener("click", (e) => {
+        if (e.target === bd) closeSheets();
+      });
+    });
+
+    let _lastResumeSyncTs = 0;
+    const syncPendingOnResume = () => {
+      if (document.hidden || !state.activeRuns.length) return;
+      const now = Date.now();
+      if (now - _lastResumeSyncTs < 600) return;
+      _lastResumeSyncTs = now;
+      ensureMultiPoller();
+      for (const run of [...state.activeRuns]) {
+        if (run.isLocal) continue;
+        const { raw } = readRunSnapshotFromDisk(run.reqId);
+        let parsed = null;
+        if (raw) {
+          try { parsed = JSON.parse(raw); } catch {}
+        }
+        if (parsed && String(parsed.requestId) === String(run.reqId)) {
+          applyRunSnapshot(parsed);
+        }
+        if (getRunForReq(run.reqId) && (!parsed || (parsed.status === "running" && (Date.now() / 1000 - Number(parsed.updatedAt || 0)) > 12))) {
+          probeAlive(run.reqId, applyRunSnapshot);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", syncPendingOnResume);
+    window.addEventListener("focus", syncPendingOnResume);
+    window.addEventListener("pageshow", syncPendingOnResume);
+    const probeDaemonOnResume = () => {
+      if (!document.hidden && bridge) probeDaemon();
+    };
+    document.addEventListener("visibilitychange", probeDaemonOnResume);
+    window.addEventListener("focus", probeDaemonOnResume);
+    window.addEventListener("pageshow", probeDaemonOnResume);
+
+    document.addEventListener("click", async (e) => {
+      const mdLink = e.target.closest("a.md-link");
+      if (mdLink) {
+        e.preventDefault();
+        const extUrl = mdLink.dataset.extUrl;
+        const filePath = mdLink.dataset.filePath;
+        if (extUrl) {
+          if (bridge && typeof bridge.openExternalUrl === "function") {
+            bridge.openExternalUrl(extUrl);
+          } else {
+            window.open(extUrl, "_blank", "noopener,noreferrer");
+          }
+        } else if (filePath) {
+          try {
+            await navigator.clipboard.writeText(filePath);
+            showToast("Copied path: " + (filePath.split("/").pop() || filePath));
+          } catch {
+            showToast(filePath);
+          }
+        }
+        return;
+      }
+
+      const chip = e.target.closest("[data-prompt]");
+      if (chip) return sendPrompt(chip.dataset.prompt);
+
+      const copyCode = e.target.closest("[data-code]");
+      if (copyCode) {
+        const txt = base64ToUtf8(copyCode.dataset.code);
+        await navigator.clipboard.writeText(txt);
+        copyCode.textContent = "Copied ✓";
+        setTimeout(() => copyCode.textContent = "Copy", 1400);
+        return;
+      }
+
+      const copyMsg = e.target.closest("[data-copy-msg]");
+      if (copyMsg) {
+        const m = getActiveThread().messages[Number(copyMsg.dataset.copyMsg)];
+        if (m) {
+          await navigator.clipboard.writeText(m.text);
+          copyMsg.textContent = "Copied ✓";
+          setTimeout(() => copyMsg.textContent = "Copy", 1400);
+        }
+        return;
+      }
+
+      const retry = e.target.closest("[data-retry]");
+      if (retry) {
+        const idx = Number(retry.dataset.retry);
+        const t = getActiveThread();
+        if (isThreadRunning(t.id)) {
+          showToast("Wait for this chat to finish");
+          return;
+        }
+        const prevUser = t.messages[idx - 1];
+        if (prevUser && prevUser.role === "user") {
+          const savedPaths = Array.isArray(prevUser.attachmentPaths) ? prevUser.attachmentPaths : [];
+          if (savedPaths.length) {
+            savedPaths.forEach(p => {
+              if (!state.pendingImages.some(x => x.path === p)) {
+                state.pendingImages.push({ path: p, name: p.split("/").pop() || "Image" });
+              }
+            });
+            renderAttachBar();
+          }
+          t.messages.splice(idx - 1, 2);
+          saveThreads();
+          sendPrompt(prevUser.text);
+        }
+        return;
+      }
+
+      const fBtn = e.target.closest("[data-family]");
+      if (fBtn) {
+        state.prefs.family = fBtn.dataset.family;
+        syncResolvedModel();
+        savePrefs();
+        renderSettings();
+        updateStatusUI();
+        return;
+      }
+
+      const eBtn = e.target.closest("[data-effort]");
+      if (eBtn) {
+        if (eBtn.classList.contains("disabled")) return;
+        state.prefs.effort = eBtn.dataset.effort;
+        syncResolvedModel();
+        savePrefs();
+        renderSettings();
+        updateStatusUI();
+        return;
+      }
+
+      const engBtn = e.target.closest("[data-engine]");
+      if (engBtn) {
+        toggleEngineDaemon(engBtn.dataset.engine);
+        return;
+      }
+
+      const parBtn = e.target.closest("[data-parallel]");
+      if (parBtn) {
+        state.prefs.maxParallel = Math.max(1, Math.min(3, Number(parBtn.dataset.parallel || 2)));
+        savePrefs();
+        renderSettings();
+        drainQueue();
+        return;
+      }
+
+      const notifBtn = e.target.closest("[data-notify]");
+      if (notifBtn) {
+        state.prefs.notifyMode = notifBtn.dataset.notify;
+        state.prefs.notifyDone = notifBtn.dataset.notify !== "off";
+        savePrefs();
+        renderSettings();
+        return;
+      }
+
+      const slashBtn = e.target.closest("[data-slash]");
+      if (slashBtn) {
+        closeSheets();
+        handleLocalSlashCommand(slashBtn.dataset.slash, true);
+        return;
+      }
+
+      const slashPick = e.target.closest("[data-slash-pick]");
+      if (slashPick) {
+        const cmd = slashPick.dataset.slashPick;
+        inputEl.value = "";
+        inputEl.style.height = "";
+        updateSlashMenu();
+        handleLocalSlashCommand(cmd, true);
+        return;
+      }
+
+      if (e.target.closest("#btnClearQueue")) {
+        state.queue = [];
+        renderQueueBar();
+        showToast("Queue cleared");
+        return;
+      }
+
+      const rmAttach = e.target.closest("[data-rm-attach]");
+      if (rmAttach) {
+        const idx = Number(rmAttach.dataset.rmAttach);
+        if (!Number.isNaN(idx)) state.pendingImages.splice(idx, 1);
+        renderAttachBar();
+        return;
+      }
+
+      if (e.target.closest("#btnClearAttach")) {
+        state.pendingImages = [];
+        renderAttachBar();
+        return;
+      }
+
+      const pinThread = e.target.closest("[data-pin-thread]");
+      if (pinThread) {
+        e.stopPropagation();
+        togglePinTarget({ threadId: pinThread.dataset.pinThread });
+        return;
+      }
+
+      const pinCid = e.target.closest("[data-pin-cid]");
+      if (pinCid) {
+        e.stopPropagation();
+        togglePinTarget({ cid: pinCid.dataset.pinCid });
+        return;
+      }
+
+      const renThread = e.target.closest("[data-rename-thread]");
+      if (renThread) {
+        e.stopPropagation();
+        const t = state.threads.find(x => x.id === renThread.dataset.renameThread);
+        if (t) openRenameModal({ threadId: t.id, cid: t.conversationId || "", currentTitle: t.title || "" });
+        return;
+      }
+
+      const renCid = e.target.closest("[data-rename-cid]");
+      if (renCid) {
+        e.stopPropagation();
+        const cid = renCid.dataset.renameCid;
+        const c = state.termuxChats.find(x => x.id === cid);
+        const linked = state.threads.find(x => x.conversationId === cid);
+        openRenameModal({ threadId: linked?.id || "", cid, currentTitle: c?.title || linked?.title || "" });
+        return;
+      }
+
+      const askDel = e.target.closest("[data-ask-del]");
+      if (askDel) {
+        e.stopPropagation();
+        state.confirmDeleteId = askDel.dataset.askDel;
+        renderThreads();
+        return;
+      }
+
+      const keepBtn = e.target.closest("[data-keep-thread]");
+      if (keepBtn) {
+        e.stopPropagation();
+        state.confirmDeleteId = "";
+        renderThreads();
+        return;
+      }
+
+      const hideBtn = e.target.closest("[data-hide-thread]");
+      if (hideBtn) {
+        e.stopPropagation();
+        const id = hideBtn.dataset.hideThread;
+        state.activeRuns = state.activeRuns.filter(r => r.threadId !== id);
+        state.queue = state.queue.filter(q => q.threadId !== id);
+        state.threads = state.threads.filter(x => x.id !== id);
+        if (state.activeId === id) state.activeId = state.threads[0]?.id || "";
+        state.confirmDeleteId = "";
+        saveThreads();
+        saveActiveId();
+        saveActiveRuns();
+        stopMultiPollerIfIdle();
+        renderQueueBar();
+        renderThreads();
+        renderStream(false);
+        showToast("Removed from Pocket (kept in Termux)");
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-del-thread]");
+      if (delBtn) {
+        e.stopPropagation();
+        const id = delBtn.dataset.delThread;
+        const activeRun = getRunForThread(id);
+        if (activeRun) {
+          if (state.prefs.engineMode === "daemon") {
+            fetch(`${DAEMON_URL}/stop`, { method: "POST", body: JSON.stringify({ requestId: activeRun.reqId }) }).catch(() => {});
+          }
+          if (bridge && typeof bridge.runTermuxAsync === "function") {
+            bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" stop ${activeRun.reqId}`).catch(() => {});
+          }
+        }
+        state.activeRuns = state.activeRuns.filter(r => r.threadId !== id);
+        state.queue = state.queue.filter(q => q.threadId !== id);
+        const target = state.threads.find(x => x.id === id);
+        if (target?.conversationId && bridge && typeof bridge.runTermuxAsync === "function") {
+          bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" delete_chat "${target.conversationId}"`).catch(() => {});
+          state.termuxChats = state.termuxChats.filter(c => c.id !== target.conversationId);
+          saveTermuxChats();
+        }
+        state.threads = state.threads.filter(x => x.id !== id);
+        if (state.activeId === id) state.activeId = state.threads[0]?.id || "";
+        state.confirmDeleteId = "";
+        saveThreads();
+        saveActiveId();
+        saveActiveRuns();
+        stopMultiPollerIfIdle();
+        renderQueueBar();
+        renderThreads();
+        renderStream(false);
+        showToast("Deleted from Pocket & AGY");
+        return;
+      }
+
+      const delTermux = e.target.closest("[data-del-termux]");
+      if (delTermux) {
+        e.stopPropagation();
+        const cid = delTermux.dataset.delTermux;
+        if (bridge && typeof bridge.runTermuxAsync === "function") {
+          bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" delete_chat "${cid}"`).catch(() => {});
+        }
+        state.termuxChats = state.termuxChats.filter(c => c.id !== cid);
+        state.threads = state.threads.filter(t => t.conversationId !== cid);
+        if (!state.threads.some(t => t.id === state.activeId)) state.activeId = state.threads[0]?.id || "";
+        state.confirmDeleteId = "";
+        saveTermuxChats();
+        saveThreads();
+        saveActiveId();
+        renderThreads();
+        renderStream(false);
+        showToast("Deleted from Termux AGY");
+        return;
+      }
+
+      const termuxRow = e.target.closest("[data-termux-cid]");
+      if (termuxRow) {
+        resumeTermuxChat(termuxRow.dataset.termuxCid);
+        return;
+      }
+
+      const threadRow = e.target.closest("[data-thread]");
+      if (threadRow) {
+        state.activeId = threadRow.dataset.thread;
+        saveActiveId();
+        closeSheets();
+        renderStream(false);
+      }
+    });
+
+    function handleShared(txt) {
+      if (!txt) return;
+      inputEl.value = txt;
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + "px";
+      inputEl.focus();
+    }
+    const urlShared = new URLSearchParams(window.location.search).get("sharedText");
+    if (window.SHARED_TEXT || urlShared) handleShared(window.SHARED_TEXT || urlShared);
+    window.addEventListener("miniapp_shared_text", (e) => handleShared(e.detail?.text));
+
+    function cleanupStaleRunningMessages() {
+      let dirty = false;
+      for (const t of state.threads) {
+        t.messages.forEach((m, idx) => {
+          if (m.role !== "assistant" || m.status !== "running") return;
+          const run = getRunForThread(t.id);
+          const isPendingLast = Boolean(run && idx === t.messages.length - 1);
+          if (!isPendingLast) {
+            m.status = "done";
+            m.phase = "Finished";
+            if (!m.text) {
+              m.text = (m.tools || []).includes("agy update -y") ? "AGY CLI update check completed." : "Session resumed.";
+            }
+            dirty = true;
+          }
+        });
+      }
+      if (dirty) saveThreads();
+    }
+
+    async function initDaemonMonitor() {
+      updateStatusUI();
+      if (!bridge) return;
+      const info = await probeDaemon();
+      if (state.prefs.engineMode === "daemon") {
+        const healthy = Boolean(info && info.ok && info.version === EXPECTED_DAEMON_VERSION);
+        if (!healthy && !(info && info.busy) && !state.daemonAction) {
+          await startDaemonFromUI({ announce: false });
+        }
+      }
+      if (!state.daemonTimer) {
+        state.daemonTimer = setInterval(() => {
+          if (!document.hidden) probeDaemon();
+        }, 3200);
+      }
+    }
+
+    cleanupStaleRunningMessages();
+    renderStream(false);
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "auto" });
+    recoverPendingIfNeeded();
+    initDaemonMonitor();
+  </script>
+</body>
+</html>
