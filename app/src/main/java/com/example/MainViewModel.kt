@@ -14,6 +14,7 @@ import com.example.storage.MiniAppBackupManager
 import com.example.storage.MiniAppStorageManager
 import com.example.storage.StorageKeyEntry
 import com.example.storage.StorageOverview
+import com.example.util.LaunchDisplayConfig
 import com.example.util.ShortcutHelper
 import com.example.widget.MiniAppWidgetProvider
 import com.example.widget.WidgetCanvasEngine
@@ -48,8 +49,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val selectedFolderPath: StateFlow<String> = _selectedFolderPath.asStateFlow()
 
-    private val _openInFullscreen = MutableStateFlow(prefs.getBoolean("open_in_fullscreen", false))
-    val openInFullscreen: StateFlow<Boolean> = _openInFullscreen.asStateFlow()
+    private val _launchDisplayConfig = MutableStateFlow(LaunchDisplayConfig.load(prefs))
+    val launchDisplayConfig: StateFlow<LaunchDisplayConfig> = _launchDisplayConfig.asStateFlow()
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
@@ -875,9 +876,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setOpenInFullscreen(enabled: Boolean) {
-        prefs.edit().putBoolean("open_in_fullscreen", enabled).apply()
-        _openInFullscreen.value = enabled
+    fun updateLaunchDisplayConfig(config: LaunchDisplayConfig) {
+        LaunchDisplayConfig.save(prefs, config)
+        _launchDisplayConfig.value = config
     }
 
     fun refreshHomeWidgets(context: Context) {

@@ -74,7 +74,7 @@ app/src/main/java/com/example/
 │   └── SniffedMediaItem.kt          # Data model for captured media URLs & metadata
 │
 ├── storage/                         # Scoped App Storage & Automated Backups
-│   ├── MiniAppStorageManager.kt     # Per-MiniApp isolated KV storage, IDB registry, disk usage accounting
+│   ├── MiniAppStorageManager.kt     # Per-MiniApp isolated KV storage (debounced atomic writes), IDB registry, disk usage accounting
 │   ├── MiniAppStorageModels.kt      # Storage identity & stats models
 │   ├── MiniAppBackupManager.kt      # Export/import MiniApp storage & backups
 │   └── AutoBackupScheduler.kt       # Alarm-based automatic backup scheduler & receiver
@@ -92,6 +92,7 @@ app/src/main/java/com/example/
 ├── util/
 │   ├── NotificationEngine.kt        # Basic, progress, rich canvas/image/action, and scheduled notifications
 │   ├── NotificationReceivers.kt     # Action/Reply, Scheduled, BootRestore, and HeadlessAction receivers
+│   ├── LaunchDisplayConfig.kt       # Granular MiniApp launch bar visibility (toolbar/status/nav; Back reveals hidden toolbar)
 │   └── ShortcutHelper.kt            # Pinned Home Screen shortcut creator with custom icons & deep links
 │
 ├── scanner/
@@ -105,7 +106,7 @@ app/src/main/java/com/example/
     ├── MiniAppCards.kt              # MiniApp list/grid cards & reorder controls
     ├── MiniAppIconLoader.kt         # Loads favicons/local icons for MiniApp cards
     ├── RenameMiniAppDialog.kt       # Dialog for updating HTML <title> & renaming source file/folder
-    ├── SettingsSheet.kt             # Root directory & runner configuration sheet
+    ├── SettingsSheet.kt             # Root directory, granular launch bar visibility & runner settings sheet
     ├── ShareAndPinComponents.kt     # Share Sheet target picker & shortcut/widget pinning UI
     ├── StorageManagerSheet.kt       # Per-app storage inspection, backup, and clear controls
     └── theme/                       # Color.kt, Theme.kt, Type.kt (AMOLED dark theme)
@@ -201,10 +202,10 @@ Renders a `TextureView`-backed Media3 `PlayerView` (`useController = false`) dir
 | `inlinePlayerSetResizeMode(mode)` | `mode: 'fit'\|'zoom'\|'fill'\|'fixed_width'\|'fixed_height'` | `boolean` | Changes video aspect ratio / crop mode. |
 | `inlinePlayerSetBounds(x, y, width, height)` | CSS px / dp numbers | `boolean` | Positions & resizes the underlay `PlayerView` via smooth translation + stage clipping. Pass `0, 0, 0, 0` for fullscreen. |
 | `inlinePlayerSyncElement(elOrSelector)` *(JS helper)* | `Element \| string` | `boolean` | Reads `getBoundingClientRect()` of a DOM element and aligns the underlay video behind it. |
-| `inlinePlayerSetSubtitle(subtitleUrl, language?)` | `subtitleUrl?`, `language?` | `boolean` | Hot-swaps or removes (`""`/`null`) external `.srt`/`.vtt`/`.ass` subtitle mid-playback without losing position. |
+| `inlinePlayerSetSubtitle(subtitleUrl, language?)` | `subtitleUrl?`, `language?` | `boolean` | Idempotent subtitle switcher: clearing (`""`/`null`) or re-enabling the same URL toggles `TRACK_TYPE_TEXT` without stalling/re-preparing; a new URL hot-swaps mid-playback while preserving position. |
 | `inlinePlayerGetTracks()` / `inlinePlayerGetTracksObj()` | — | `string` (JSON) / `object` | Returns `{ audio: [...], subtitles: [...] }` with `{ id, groupIndex, trackIndex, label, language, selected }`. |
 | `inlinePlayerSelectTrack(trackType, groupIndex, trackIndex)` | `trackType: 'audio'\|'subtitle'`, `groupIndex`, `trackIndex` | `boolean` | Selects an audio/subtitle track. Pass `-1, -1` to disable subtitles or reset audio to Auto. |
-| `inlinePlayerGetState()` / `inlinePlayerGetStateObj()` | — | `string` (JSON) / `object` | Instant state snapshot (`active`, `isPlaying`, `state`, `positionMs`, `durationMs`, `bufferedPositionMs`, `speed`, `volume`, `muted`, `videoWidth`, `videoHeight`, `resizeMode`, `cacheKey`, `offlineMode`, `cachedBytes`). |
+| `inlinePlayerGetState()` / `inlinePlayerGetStateObj()` | — | `string` (JSON) / `object` | Instant state snapshot (`sessionId`, `active`, `isPlaying`, `state`, `positionMs`, `durationMs`, `bufferedPositionMs`, `speed`, `volume`, `muted`, `videoWidth`, `videoHeight`, `resizeMode`, `cacheKey`, `offlineMode`, `cachedBytes`). |
 | `inlinePlayerBufferRange(optionsJson, callbackName?)` / `inlinePlayerBufferRangeAsync(options)` | `{ startMs?, startSec?, startMinute?, durationMinutes?, minutes?, durationSec?, durationMs?, sizeMb?, url?, cacheKey?, title?, totalDurationMs?, totalBytes?, headers? }` | `Promise<object>` | Pre-buffers an exact minute/MB window starting from `startMs` (defaults to current playback position) + 2 MB header/tail index into persistent disk cache, then stops cleanly. Emits live `prebuffer` events. |
 | `inlinePlayerCancelBuffer()` | — | `boolean` | Cancels an active `inlinePlayerBufferRange` job while keeping already-buffered bytes on disk. |
 | `inlinePlayerSetAudioPreset(preset)` | `'off'\|'voice'\|'cinema'\|'night'\|'bass'` | `boolean` | Applies universal Media3 PCM DSP preset (biquad EQ + optional RMS dynamic compressor + soft-knee limiter) directly in ExoPlayer's audio pipeline. |
@@ -216,8 +217,8 @@ Renders a `TextureView`-backed Media3 `PlayerView` (`useController = false`) dir
 | `videoCacheDelete(cacheKey, callbackName?)` / `videoCacheDeleteAsync(cacheKey)` | `cacheKey: string` | `Promise<object>` | Permanently deletes one video's offline cache from disk (`{ ok, cacheKey, freedBytes, freedMb }`). |
 | `videoCacheClearAll(callbackName?)` / `videoCacheClearAllAsync()` | — | `Promise<object>` | Clears all persistent offline video caches (`{ ok, removedCount, freedBytes, freedMb }`). |
 
-**Inline Player Events (dispatched every 300ms for `timeupdate` & on state transitions):**
-- Listen via `window.addEventListener('miniapp_inline_player', (e) => { ... })` or define `window.onInlinePlayerEvent = (detail) => { ... }` (latest snapshot also stored in `window.INLINE_PLAYER_STATE`).
+**Inline Player Events (dispatched every 300ms while foreground & playing/buffering; paused in background/screen-off & when idle, with native `MediaSessionCompat` `PlaybackStateCompat` synced directly from ExoPlayer):**
+- Listen via `window.addEventListener('miniapp_inline_player', (e) => { ... })` or define `window.onInlinePlayerEvent = (detail) => { ... }` (latest snapshot also stored in `window.INLINE_PLAYER_STATE`, tagged with monotonic `sessionId` to guard rapid `stopEx()`/`startEx()` switches).
 - `detail.type`: `'started' | 'buffering' | 'ready' | 'playing' | 'paused' | 'timeupdate' | 'ended' | 'tracks' | 'videoSize' | 'speed' | 'volume' | 'resize' | 'prebuffer' | 'offline_buffer_end' | 'error' | 'stopped'`.
 - Fullscreen toggle event: `window.addEventListener('miniapp_inline_fullscreen', (e) => { /* e.detail.fullscreen */ })`.
 
@@ -542,3 +543,4 @@ const sh = await MiniApp.runShizukuAsync("pm list packages -3");
 - **Tech Stack**: Kotlin, Jetpack Compose (Material 3 AMOLED dark theme), AndroidX WebKit, OkHttp 4, Jetpack Media3 ExoPlayer (`1.8.0` — core, HLS, DASH, OkHttp DataSource, UI), NextLib Media3 FFmpeg Extensions (`io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0` via Maven Central for EAC3/AC3/DTS/TrueHD software decoding), Embedded TorrServer (`YouROK/TorrServer` `arm64-v8a` fetched in GitHub Actions as `libtorrserver.so`), Shizuku API (`13.1.5`), AndroidX Media (`1.7.0`).
 - **ABI & Packaging Support**: `debug` builds remain universal (all ABIs for emulators and test devices), while `release` builds filter strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`) with `packaging.jniLibs.useLegacyPackaging = true` and `keepDebugSymbols += "**/libtorrserver.so"`.
 - **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
+

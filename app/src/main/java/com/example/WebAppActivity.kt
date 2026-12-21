@@ -72,6 +72,7 @@ import com.example.media.MiniAppMediaService
 import com.example.player.InlineExoPlayerController
 import com.example.sniffer.SnifferBrowserController
 import com.example.storage.MiniAppStorageManager
+import com.example.util.LaunchDisplayConfig
 import com.example.util.NotificationEngine
 import com.example.util.ShortcutHelper
 import org.json.JSONObject
@@ -475,7 +476,15 @@ class WebAppActivity : ComponentActivity() {
     private var isWebViewPaused = false
     private var lastRendererPriorityImportant: Boolean? = null
     private var lastTaskDescriptionKey: Pair<String, String>? = null
-    private var appliedFullscreenBarsState: Boolean? = null
+    private data class ChromeApplyState(
+        val isImmersive: Boolean,
+        val hideStatus: Boolean,
+        val hideNav: Boolean
+    )
+
+    private var launchDisplayConfig = LaunchDisplayConfig()
+    private var isToolbarTemporarilyRevealed = false
+    private var appliedChromeState: ChromeApplyState? = null
     private var lastConfigOrientation: Int = Configuration.ORIENTATION_UNDEFINED
     private var lastScreenWidthDp: Int = 0
     private var lastScreenHeightDp: Int = 0
@@ -570,6 +579,9 @@ class WebAppActivity : ComponentActivity() {
             },
             ownerTitleProvider = {
                 currentTitleSnapshot.ifBlank { initialTitle }
+            },
+            ownerAppPathProvider = {
+                currentUrlSnapshot.ifBlank { appPath }
             }
         )
         // Pre-warm embedded TorrServer in parallel if miniapp.json declares "torrServer": true
@@ -761,9 +773,13 @@ class WebAppActivity : ComponentActivity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             updateOrientationButton()
         }
-        val openInFullscreen = getSharedPreferences("miniapp_runner_prefs", Context.MODE_PRIVATE)
-            .getBoolean("open_in_fullscreen", false)
-        if ((openInFullscreen || manifest?.fullscreen == true) && !inPipMode && !isFullscreen) {
+        val latestConfig = LaunchDisplayConfig.load(this)
+        launchDisplayConfig = latestConfig
+        isToolbarTemporarilyRevealed = false
+        if (!inPipMode && !isFullscreen && customView == null) {
+            applyCurrentChromeState(force = true)
+        }
+        if (manifest?.fullscreen == true && !inPipMode && !isFullscreen) {
             toggleFullscreen(true)
         }
     }
@@ -845,10 +861,14 @@ class WebAppActivity : ComponentActivity() {
             needsResumeVisualSync = false
             armResumeVisualSync()
         }
+        if (::inlineExoPlayerController.isInitialized) {
+            inlineExoPlayerController.setHostVisible(true)
+        }
     }
 
     override fun onPause() {
         isActivityResumed = false
+        MiniAppStorageManager.flushAllPendingAsync()
         super.onPause()
         webView?.let { LiveMiniAppHostRegistry.markForeground(it, false) }
         // Do NOT call webView.onPause() here: during Recents gestures, notification shade, or dialogs
@@ -857,6 +877,7 @@ class WebAppActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        MiniAppStorageManager.flushAllPendingAsync()
         super.onStop()
         releaseResumeVisualSync(forceInvalidate = false)
         // Android destroys the Activity's BLAST surface once STOPPED; arm visual-state sync on next start
@@ -902,6 +923,14 @@ class WebAppActivity : ComponentActivity() {
             isWebViewPaused = false
             webView?.onResume()
             webView?.resumeTimers()
+        }
+        if (!inPipMode && !isFullscreen && customView == null) {
+            val latestConfig = LaunchDisplayConfig.load(this)
+            if (latestConfig != launchDisplayConfig) {
+                launchDisplayConfig = latestConfig
+                isToolbarTemporarilyRevealed = false
+                applyCurrentChromeState(force = false)
+            }
         }
     }
 
@@ -996,21 +1025,10 @@ class WebAppActivity : ComponentActivity() {
         if (isInPictureInPictureMode) {
             releaseResumeVisualSync(forceInvalidate = false)
         }
-        if (::topBarCard.isInitialized) {
-            topBarCard.visibility = if (isInPictureInPictureMode || isFullscreen) View.GONE else View.VISIBLE
-        }
-        if (::statusBarSpacer.isInitialized) {
-            statusBarSpacer.visibility = if (isInPictureInPictureMode || isFullscreen) View.GONE else View.VISIBLE
-        }
-        if (::navigationBarSpacer.isInitialized) {
-            navigationBarSpacer.visibility = if (isInPictureInPictureMode || isFullscreen) View.GONE else View.VISIBLE
-        }
         if (::progressBar.isInitialized && isInPictureInPictureMode) {
             progressBar.visibility = View.GONE
         }
-        if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
-            ViewCompat.requestApplyInsets(rootContainer)
-        }
+        applyCurrentChromeState(force = false)
         webView?.evaluateJavascript(
             "window.dispatchEvent(new CustomEvent('miniapp_pip_changed', { detail: { isInPictureInPictureMode: $isInPictureInPictureMode } }));",
             null
@@ -1204,9 +1222,13 @@ class WebAppActivity : ComponentActivity() {
         }
         rootContainer.addView(customViewContainer)
 
-        // WindowInsets handling: in non-fullscreen, preserve safe area around status bar, display cutout,
-        // and navigation bar. In immersive fullscreen or PiP, remove all cutout/system-bar spacers and
-        // side paddings so video playback extends 100% edge-to-edge behind any camera cutout.
+        launchDisplayConfig = LaunchDisplayConfig.load(this)
+
+        // WindowInsets handling:
+        // - In explicit immersive/video fullscreen or PiP: remove ALL spacers and side cutout paddings
+        //   so video playback extends 100% edge-to-edge underneath the selfie camera cutout.
+        // - In normal mode: respect the user's granular LaunchDisplayConfig toggles independently
+        //   while keeping portrait display cutouts safe so content never collides with the punch-hole.
         // Diff-guard all mutations so Recents resume inset re-dispatches never trigger spurious WebView re-layouts.
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
@@ -1221,26 +1243,34 @@ class WebAppActivity : ComponentActivity() {
             }
             val safeTop = if (measuredTop > 0) measuredTop else cachedSafeTopPx
 
-            val trueFullscreen = isFullscreen || inPipMode
-            val desiredTopVis = if (trueFullscreen) View.GONE else View.VISIBLE
+            val trueImmersive = isTrueImmersiveMode()
+            val hideStatus = effectiveHideStatusBar()
+            val hideNav = effectiveHideNavigationBar()
+
+            val targetTopHeight = when {
+                trueImmersive -> 0
+                hideStatus -> cutout.top
+                else -> safeTop
+            }
+            val desiredTopVis = if (targetTopHeight > 0 && !trueImmersive) View.VISIBLE else View.GONE
             if (statusBarSpacer.visibility != desiredTopVis) {
                 statusBarSpacer.visibility = desiredTopVis
             }
-            if (!trueFullscreen && statusBarSpacer.layoutParams.height != safeTop) {
+            if (!trueImmersive && statusBarSpacer.layoutParams.height != targetTopHeight) {
                 statusBarSpacer.layoutParams = statusBarSpacer.layoutParams.apply {
-                    height = safeTop
+                    height = targetTopHeight
                 }
             }
 
-            // In immersive fullscreen or PiP, zero out horizontal cutout & nav-bar padding so PlayerView
-            // and WebView occupy 100% of the physical display width (eliminating black pillar bars).
-            val sideLeft = if (trueFullscreen) 0 else maxOf(cutout.left, navBars.left)
-            val sideRight = if (trueFullscreen) 0 else maxOf(cutout.right, navBars.right)
+            // In explicit immersive/video fullscreen or PiP, zero out horizontal cutout & nav-bar padding
+            // so PlayerView and WebView occupy 100% of the physical display width (no black pillar bars).
+            val sideLeft = if (trueImmersive) 0 else maxOf(cutout.left, if (!hideNav) navBars.left else 0)
+            val sideRight = if (trueImmersive) 0 else maxOf(cutout.right, if (!hideNav) navBars.right else 0)
             if (contentLinearLayout.paddingLeft != sideLeft || contentLinearLayout.paddingRight != sideRight) {
                 contentLinearLayout.setPadding(sideLeft, 0, sideRight, 0)
             }
 
-            val bottomHeight = if (!trueFullscreen) {
+            val bottomHeight = if (!hideNav && !trueImmersive) {
                 maxOf(navBars.bottom, ime.bottom)
             } else {
                 ime.bottom
@@ -1257,7 +1287,7 @@ class WebAppActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        applyFullscreenWindowMode(false)
+        applyCurrentChromeState(force = true)
         setContentView(rootContainer)
     }
 
@@ -1514,10 +1544,19 @@ class WebAppActivity : ComponentActivity() {
         }
     }
 
-    private fun applyFullscreenWindowMode(enabled: Boolean) {
+    private fun isTrueImmersiveMode(): Boolean = isFullscreen || inPipMode || customView != null
+
+    private fun effectiveHideToolbar(): Boolean =
+        isTrueImmersiveMode() || (launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed)
+
+    private fun effectiveHideStatusBar(): Boolean = isTrueImmersiveMode() || launchDisplayConfig.hideStatusBar
+
+    private fun effectiveHideNavigationBar(): Boolean = isTrueImmersiveMode() || launchDisplayConfig.hideNavigationBar
+
+    private fun applyWindowChromeState(state: ChromeApplyState) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val targetCutoutMode = if (enabled) {
+            val targetCutoutMode = if (state.isImmersive) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 } else {
@@ -1532,51 +1571,90 @@ class WebAppActivity : ComponentActivity() {
                 window.attributes = attrs
             }
         }
+
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        if (enabled) {
+        val hideMask = (if (state.hideStatus) WindowInsetsCompat.Type.statusBars() else 0) or
+            (if (state.hideNav) WindowInsetsCompat.Type.navigationBars() else 0)
+        val showMask = (if (!state.hideStatus) WindowInsetsCompat.Type.statusBars() else 0) or
+            (if (!state.hideNav) WindowInsetsCompat.Type.navigationBars() else 0)
+
+        if (hideMask != 0) {
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            insetsController.hide(hideMask)
         } else {
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-            insetsController.show(WindowInsetsCompat.Type.systemBars())
+        }
+        if (showMask != 0) {
+            insetsController.show(showMask)
         }
     }
 
-    private fun toggleFullscreen(enabled: Boolean) {
-        val targetTopBarVis = if (enabled) View.GONE else View.VISIBLE
-        if (isFullscreen == enabled &&
-            appliedFullscreenBarsState == enabled &&
-            ::topBarCard.isInitialized &&
-            topBarCard.visibility == targetTopBarVis
-        ) {
-            return
-        }
-        isFullscreen = enabled
-
-        if (appliedFullscreenBarsState != enabled) {
-            appliedFullscreenBarsState = enabled
-            applyFullscreenWindowMode(enabled)
+    private fun applyCurrentChromeState(force: Boolean) {
+        val desired = ChromeApplyState(
+            isImmersive = isTrueImmersiveMode(),
+            hideStatus = effectiveHideStatusBar(),
+            hideNav = effectiveHideNavigationBar()
+        )
+        if (force || appliedChromeState != desired) {
+            appliedChromeState = desired
+            applyWindowChromeState(desired)
         }
 
-        if (enabled) {
-            if (topBarCard.visibility != View.GONE) topBarCard.visibility = View.GONE
-            if (statusBarSpacer.visibility != View.GONE) statusBarSpacer.visibility = View.GONE
-            if (navigationBarSpacer.visibility != View.GONE) navigationBarSpacer.visibility = View.GONE
-            if (contentLinearLayout.paddingLeft != 0 || contentLinearLayout.paddingRight != 0) {
-                contentLinearLayout.setPadding(0, 0, 0, 0)
+        if (::topBarCard.isInitialized) {
+            val targetTopBarVis = if (effectiveHideToolbar()) View.GONE else View.VISIBLE
+            if (topBarCard.visibility != targetTopBarVis) {
+                topBarCard.visibility = targetTopBarVis
             }
-        } else {
-            if (topBarCard.visibility != View.VISIBLE) topBarCard.visibility = View.VISIBLE
-            if (statusBarSpacer.visibility != View.VISIBLE) statusBarSpacer.visibility = View.VISIBLE
-            if (navigationBarSpacer.layoutParams.height > 0 && navigationBarSpacer.visibility != View.VISIBLE) {
-                navigationBarSpacer.visibility = View.VISIBLE
+        }
+        if (desired.isImmersive) {
+            if (::statusBarSpacer.isInitialized && statusBarSpacer.visibility != View.GONE) {
+                statusBarSpacer.visibility = View.GONE
+            }
+            if (::navigationBarSpacer.isInitialized && navigationBarSpacer.visibility != View.GONE) {
+                navigationBarSpacer.visibility = View.GONE
+            }
+            if (::contentLinearLayout.isInitialized &&
+                (contentLinearLayout.paddingLeft != 0 || contentLinearLayout.paddingRight != 0)
+            ) {
+                contentLinearLayout.setPadding(0, 0, 0, 0)
             }
         }
         if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
             ViewCompat.requestApplyInsets(rootContainer)
         }
+    }
+
+    private fun toggleFullscreen(enabled: Boolean) {
+        val desiredState = if (enabled) {
+            ChromeApplyState(isImmersive = true, hideStatus = true, hideNav = true)
+        } else {
+            ChromeApplyState(
+                isImmersive = inPipMode || customView != null,
+                hideStatus = inPipMode || customView != null || launchDisplayConfig.hideStatusBar,
+                hideNav = inPipMode || customView != null || launchDisplayConfig.hideNavigationBar
+            )
+        }
+        val nextRevealed = if (enabled) false else isToolbarTemporarilyRevealed
+        val targetTopBarVis = if (
+            enabled || inPipMode || customView != null || (launchDisplayConfig.hideRunnerToolbar && !nextRevealed)
+        ) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
+        if (isFullscreen == enabled &&
+            isToolbarTemporarilyRevealed == nextRevealed &&
+            appliedChromeState == desiredState &&
+            ::topBarCard.isInitialized &&
+            topBarCard.visibility == targetTopBarVis
+        ) {
+            return
+        }
+        isToolbarTemporarilyRevealed = nextRevealed
+        isFullscreen = enabled
+        applyCurrentChromeState(force = false)
     }
 
     private fun setOrientationMode(rawMode: String) {
@@ -1636,8 +1714,7 @@ class WebAppActivity : ComponentActivity() {
         contentLinearLayout.visibility = View.GONE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        applyFullscreenWindowMode(true)
-        appliedFullscreenBarsState = true
+        applyCurrentChromeState(force = true)
 
         isLandscapeLocked = true
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -1673,11 +1750,7 @@ class WebAppActivity : ComponentActivity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         updateOrientationButton()
 
-        applyFullscreenWindowMode(isFullscreen)
-        appliedFullscreenBarsState = isFullscreen
-        if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
-            ViewCompat.requestApplyInsets(rootContainer)
-        }
+        applyCurrentChromeState(force = true)
     }
 
     private var useSoftwareFallback = false
@@ -2412,6 +2485,9 @@ class WebAppActivity : ComponentActivity() {
                         )
                     }
                     toggleFullscreen(false)
+                } else if (!inPipMode && launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed) {
+                    isToolbarTemporarilyRevealed = true
+                    applyCurrentChromeState(force = false)
                 } else if (webView?.canGoBack() == true) {
                     webView?.goBack()
                 } else {
@@ -2491,6 +2567,7 @@ class WebAppActivity : ComponentActivity() {
         if (::nativeBridge.isInitialized) {
             nativeBridge.cleanup()
         }
+        MiniAppStorageManager.flushAllPending()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         destroyWebView()

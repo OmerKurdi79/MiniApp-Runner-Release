@@ -16,6 +16,10 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.regex.Pattern
 
 /**
@@ -32,13 +36,16 @@ object MiniAppStorageManager {
     private const val KEY_SELECTED_DIR = "selected_dir"
 
     private const val META_TOUCH_THROTTLE_MS = 15_000L
+    private const val LOCAL_STORAGE_DEBOUNCE_MS = 1_500L
+    private const val LOCAL_STORAGE_MAX_DELAY_MS = 5_000L
 
     private data class LocalStorageCacheEntry(
         val filePath: String,
         val lastModified: Long,
         val length: Long,
-        val rawJson: String,
-        val data: Map<String, String>
+        val rawJson: String?,
+        val data: Map<String, String>,
+        val dirty: Boolean = false
     )
 
     private data class MetaTouchState(
@@ -50,9 +57,24 @@ object MiniAppStorageManager {
         val touchedAtMs: Long
     )
 
+    private class PendingLocalStorageWrite(
+        val context: Context,
+        val identity: AppStorageIdentity,
+        var version: Long,
+        val firstDirtyMs: Long,
+        var scheduledTask: ScheduledFuture<*>? = null,
+        var updateMeta: Boolean = true,
+        var metaForce: Boolean = false
+    )
+
     private val appLocks = ConcurrentHashMap<String, Any>()
     private val localStorageCache = ConcurrentHashMap<String, LocalStorageCacheEntry>()
     private val metaTouchCache = ConcurrentHashMap<String, MetaTouchState>()
+    private val pendingWrites = ConcurrentHashMap<String, PendingLocalStorageWrite>()
+    private val writeVersions = ConcurrentHashMap<String, AtomicLong>()
+    private val diskWriterExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "MiniAppStorageWriter").apply { isDaemon = true }
+    }
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private val HEAD_OPEN_PATTERN = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE)
@@ -71,8 +93,123 @@ object MiniAppStorageManager {
     private fun lockFor(storageId: String): Any = appLocks.computeIfAbsent(storageId) { Any() }
 
     private fun invalidateCachesLocked(storageId: String) {
+        cancelPendingFlushLocked(storageId)
         localStorageCache.remove(storageId)
         metaTouchCache.remove(storageId)
+    }
+
+    private fun cancelPendingFlushLocked(storageId: String) {
+        pendingWrites.remove(storageId)?.let { pending ->
+            pending.scheduledTask?.cancel(false)
+            pending.scheduledTask = null
+        }
+    }
+
+    private fun nextWriteVersion(storageId: String): Long {
+        return writeVersions.computeIfAbsent(storageId) { AtomicLong(0L) }.incrementAndGet()
+    }
+
+    private fun serializeDataMap(data: Map<String, String>): String {
+        val obj = JSONObject()
+        for ((k, v) in data) {
+            obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    private fun scheduleDebouncedFlushLocked(
+        appContext: Context,
+        identity: AppStorageIdentity,
+        version: Long,
+        updateMeta: Boolean = true,
+        metaForce: Boolean = false
+    ) {
+        val sid = identity.storageId
+        val now = System.currentTimeMillis()
+        val existing = pendingWrites[sid]
+        val pending = if (existing != null) {
+            existing.scheduledTask?.cancel(false)
+            existing.version = version
+            existing.updateMeta = existing.updateMeta || updateMeta
+            existing.metaForce = existing.metaForce || metaForce
+            existing
+        } else {
+            PendingLocalStorageWrite(
+                context = appContext,
+                identity = identity,
+                version = version,
+                firstDirtyMs = now,
+                updateMeta = updateMeta,
+                metaForce = metaForce
+            ).also { pendingWrites[sid] = it }
+        }
+
+        val elapsed = (now - pending.firstDirtyMs).coerceAtLeast(0L)
+        val remainingMax = (LOCAL_STORAGE_MAX_DELAY_MS - elapsed).coerceAtLeast(0L)
+        val delayMs = minOf(LOCAL_STORAGE_DEBOUNCE_MS, remainingMax)
+
+        pending.scheduledTask = runCatching {
+            diskWriterExecutor.schedule(
+                { flushStorage(sid) },
+                delayMs,
+                TimeUnit.MILLISECONDS
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Immediately flushes any pending debounced `local_storage.json` write for [storageId].
+     */
+    fun flushStorage(storageId: String) {
+        synchronized(lockFor(storageId)) {
+            val pending = pendingWrites.remove(storageId) ?: return
+            pending.scheduledTask?.cancel(false)
+            pending.scheduledTask = null
+
+            val entry = localStorageCache[storageId] ?: return
+            if (!entry.dirty) return
+
+            try {
+                val dir = getAppDataDir(pending.context, storageId)
+                if (!dir.exists()) dir.mkdirs()
+                val file = getLocalStorageFile(pending.context, storageId)
+                val serialized = entry.rawJson ?: serializeDataMap(entry.data)
+                atomicWriteText(file, serialized)
+                localStorageCache[storageId] = LocalStorageCacheEntry(
+                    filePath = file.absolutePath,
+                    lastModified = file.lastModified(),
+                    length = file.length(),
+                    rawJson = serialized,
+                    data = entry.data,
+                    dirty = false
+                )
+                if (pending.updateMeta) {
+                    touchMetaLocked(pending.context, pending.identity, force = pending.metaForce)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed flushing debounced local_storage.json for $storageId", e)
+            }
+        }
+    }
+
+    /**
+     * Synchronously flushes all pending debounced `local_storage.json` writes across all MiniApps.
+     */
+    fun flushAllPending() {
+        val ids = pendingWrites.keys.toList()
+        for (sid in ids) {
+            flushStorage(sid)
+        }
+    }
+
+    /**
+     * Asynchronously flushes all pending debounced writes off the main thread.
+     */
+    fun flushAllPendingAsync() {
+        if (pendingWrites.isEmpty()) return
+        runCatching {
+            diskWriterExecutor.execute { flushAllPending() }
+        }
     }
 
     fun getDataRootDir(context: Context): File {
@@ -229,6 +366,11 @@ object MiniAppStorageManager {
     // =========================================================================
 
     private fun loadCacheEntryLocked(context: Context, storageId: String): LocalStorageCacheEntry? {
+        val cached = localStorageCache[storageId]
+        // Always serve dirty in-memory state immediately so readers see unflushed writes.
+        if (cached != null && cached.dirty) {
+            return cached
+        }
         val file = getLocalStorageFile(context, storageId)
         if (!file.exists() || !file.canRead()) {
             localStorageCache.remove(storageId)
@@ -237,7 +379,6 @@ object MiniAppStorageManager {
         val path = file.absolutePath
         val mod = file.lastModified()
         val len = file.length()
-        val cached = localStorageCache[storageId]
         if (cached != null && cached.filePath == path && cached.lastModified == mod && cached.length == len) {
             return cached
         }
@@ -271,20 +412,27 @@ object MiniAppStorageManager {
         storageId: String,
         file: File,
         rawJson: String,
-        dataSnapshot: Map<String, String>
+        dataSnapshot: Map<String, String>,
+        dirty: Boolean = false
     ) {
         localStorageCache[storageId] = LocalStorageCacheEntry(
             filePath = file.absolutePath,
             lastModified = file.lastModified(),
             length = file.length(),
             rawJson = rawJson,
-            data = LinkedHashMap(dataSnapshot)
+            data = LinkedHashMap(dataSnapshot),
+            dirty = dirty
         )
     }
 
     fun loadLocalStorageJson(context: Context, storageId: String): String {
         synchronized(lockFor(storageId)) {
-            return loadCacheEntryLocked(context, storageId)?.rawJson ?: "{}"
+            val entry = loadCacheEntryLocked(context, storageId) ?: return "{}"
+            val cachedJson = entry.rawJson
+            if (cachedJson != null) return cachedJson
+            val serialized = serializeDataMap(entry.data)
+            localStorageCache[storageId] = entry.copy(rawJson = serialized)
+            return serialized
         }
     }
 
@@ -297,60 +445,85 @@ object MiniAppStorageManager {
 
     fun writeLocalStorageMap(context: Context, identity: AppStorageIdentity, data: Map<String, String>) {
         synchronized(lockFor(identity.storageId)) {
+            cancelPendingFlushLocked(identity.storageId)
+            nextWriteVersion(identity.storageId)
             val dir = getAppDataDir(context, identity.storageId)
             if (!dir.exists()) dir.mkdirs()
 
-            val obj = JSONObject()
-            for ((k, v) in data) {
-                obj.put(k, v)
-            }
-            val serialized = obj.toString()
+            val serialized = serializeDataMap(data)
             val file = getLocalStorageFile(context, identity.storageId)
             atomicWriteText(file, serialized)
-            saveCacheEntryLocked(identity.storageId, file, serialized, data)
+            saveCacheEntryLocked(identity.storageId, file, serialized, data, dirty = false)
             touchMetaLocked(context, identity, force = true)
         }
     }
 
     fun setItem(context: Context, identity: AppStorageIdentity, key: String, value: String) {
-        synchronized(lockFor(identity.storageId)) {
-            val map = readLocalStorageMap(context, identity.storageId)
-            if (map[key] == value && getLocalStorageFile(context, identity.storageId).exists()) {
-                touchMetaLocked(context, identity, force = false)
+        val sid = identity.storageId
+        synchronized(lockFor(sid)) {
+            val existingEntry = loadCacheEntryLocked(context, sid)
+            val file = getLocalStorageFile(context, sid)
+            if (existingEntry != null && existingEntry.data[key] == value && (existingEntry.dirty || file.exists())) {
+                if (!existingEntry.dirty) {
+                    scheduleDebouncedFlushLocked(context.applicationContext, identity, nextWriteVersion(sid), updateMeta = true)
+                }
                 return
             }
-            map[key] = value
-            val dir = getAppDataDir(context, identity.storageId)
-            if (!dir.exists()) dir.mkdirs()
-
-            val obj = JSONObject()
-            for ((k, v) in map) obj.put(k, v)
-            val serialized = obj.toString()
-            val file = getLocalStorageFile(context, identity.storageId)
-            atomicWriteText(file, serialized)
-            saveCacheEntryLocked(identity.storageId, file, serialized, map)
-            touchMetaLocked(context, identity, force = false)
+            val updatedMap = if (existingEntry != null) LinkedHashMap(existingEntry.data) else LinkedHashMap()
+            updatedMap[key] = value
+            localStorageCache[sid] = LocalStorageCacheEntry(
+                filePath = file.absolutePath,
+                lastModified = existingEntry?.lastModified ?: 0L,
+                length = existingEntry?.length ?: 0L,
+                rawJson = null,
+                data = updatedMap,
+                dirty = true
+            )
+            scheduleDebouncedFlushLocked(
+                appContext = context.applicationContext,
+                identity = identity,
+                version = nextWriteVersion(sid),
+                updateMeta = true,
+                metaForce = false
+            )
         }
     }
 
     fun removeItem(context: Context, storageId: String, key: String): Boolean {
         synchronized(lockFor(storageId)) {
-            val map = readLocalStorageMap(context, storageId)
-            val removed = map.remove(key) != null
-            if (!removed) return false
+            val existingEntry = loadCacheEntryLocked(context, storageId) ?: return false
+            if (!existingEntry.data.containsKey(key)) return false
 
-            val dir = getAppDataDir(context, storageId)
-            if (!dir.exists()) dir.mkdirs()
-            val obj = JSONObject()
-            for ((k, v) in map) obj.put(k, v)
-            val serialized = obj.toString()
+            val updatedMap = LinkedHashMap(existingEntry.data)
+            updatedMap.remove(key)
             val file = getLocalStorageFile(context, storageId)
-            atomicWriteText(file, serialized)
-            saveCacheEntryLocked(storageId, file, serialized, map)
+            localStorageCache[storageId] = LocalStorageCacheEntry(
+                filePath = file.absolutePath,
+                lastModified = existingEntry.lastModified,
+                length = existingEntry.length,
+                rawJson = null,
+                data = updatedMap,
+                dirty = true
+            )
 
-            val meta = readMetaLocked(context, storageId)
-            meta.put("lastUpdatedAt", System.currentTimeMillis())
-            atomicWriteText(getMetaFile(context, storageId), meta.toString(2))
+            val existingPending = pendingWrites[storageId]
+            val identity = existingPending?.identity ?: run {
+                val meta = readMetaLocked(context, storageId)
+                AppStorageIdentity(
+                    storageId = storageId,
+                    displayName = meta.optString("title", ""),
+                    folderName = meta.optString("folderName", ""),
+                    appRootPath = meta.optString("appRootPath", ""),
+                    isFolderApp = meta.optBoolean("isFolderApp", false)
+                )
+            }
+            scheduleDebouncedFlushLocked(
+                appContext = context.applicationContext,
+                identity = identity,
+                version = nextWriteVersion(storageId),
+                updateMeta = true,
+                metaForce = false
+            )
             return true
         }
     }
@@ -667,6 +840,8 @@ object MiniAppStorageManager {
             if (item.folderName.isNotBlank()) {
                 deleteOrphanedHeavyDataDir(rootDirPath, item.folderName)
             }
+        } else if (item.storageId.isNotBlank()) {
+            flushStorage(item.storageId)
         }
 
         val kind = if (item.isFolderApp) "folder '${target.name}'" else "file '${target.name}'"
@@ -944,6 +1119,7 @@ object MiniAppStorageManager {
         if (oldStorageId.isBlank() || newStorageId.isBlank()) return
 
         if (oldStorageId == newStorageId) {
+            flushStorage(newStorageId)
             synchronized(lockFor(newStorageId)) {
                 val dir = getAppDataDir(context, newStorageId)
                 if (dir.exists()) {
@@ -952,6 +1128,9 @@ object MiniAppStorageManager {
             }
             return
         }
+
+        flushStorage(oldStorageId)
+        flushStorage(newStorageId)
 
         val firstId = if (oldStorageId < newStorageId) oldStorageId else newStorageId
         val secondId = if (oldStorageId < newStorageId) newStorageId else oldStorageId
@@ -1039,6 +1218,7 @@ object MiniAppStorageManager {
         cachedWebViewBytes: Long = 0L,
         cachedLegacyBytes: Long = 0L
     ): StorageOverview {
+        flushAllPending()
         val perAppMap = LinkedHashMap<String, MiniAppStorageUsage>()
         val knownStorageIds = HashSet<String>()
         val knownFolderNames = HashSet<String>()

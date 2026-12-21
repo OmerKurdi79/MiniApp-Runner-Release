@@ -66,10 +66,11 @@ class OptimizationRegressionTest {
             tempRootDir.absolutePath
         )
 
-        // Write & repeated reads (hits in-memory cache)
+        // Write & repeated reads (hits in-memory cache immediately)
         MiniAppStorageManager.setItem(context, identity, "draft", "hello")
         assertEquals("hello", MiniAppStorageManager.getItem(context, identity.storageId, "draft"))
         assertEquals("hello", MiniAppStorageManager.getItem(context, identity.storageId, "draft"))
+        MiniAppStorageManager.flushStorage(identity.storageId)
 
         // External file overwrite with different length must bypass stale cache immediately
         val lsFile = File(MiniAppStorageManager.getAppDataDir(context, identity.storageId), "local_storage.json")

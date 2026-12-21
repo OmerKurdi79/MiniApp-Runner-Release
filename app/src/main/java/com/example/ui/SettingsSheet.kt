@@ -27,10 +27,13 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,9 +42,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.formatFileSize
 import com.example.storage.StorageOverview
+import com.example.util.LaunchDisplayConfig
 import com.example.ui.theme.BurntAmber
 import com.example.ui.theme.BurntAmberSatinBottom
 import com.example.ui.theme.BurntAmberSatinTop
@@ -79,7 +85,7 @@ import com.example.ui.theme.StealthBlue
 @Composable
 fun SettingsModalSheet(
     selectedFolderPath: String,
-    openInFullscreen: Boolean,
+    launchDisplayConfig: LaunchDisplayConfig,
     storageOverview: StorageOverview,
     isTermuxInstalled: Boolean,
     isTermuxPermissionGranted: Boolean,
@@ -90,7 +96,7 @@ fun SettingsModalSheet(
     totalCommonPermissions: Int,
     isBatteryUnrestricted: Boolean,
     onDismiss: () -> Unit,
-    onToggleOpenInFullscreen: (Boolean) -> Unit,
+    onUpdateLaunchDisplayConfig: (LaunchDisplayConfig) -> Unit,
     onPickFolder: () -> Unit,
     onApplyManualPath: (String) -> Unit,
     onRefreshIntegrations: () -> Unit,
@@ -247,31 +253,136 @@ fun SettingsModalSheet(
                 color = CraftTextSecondary
             )
 
-            SettingsIntegrationRow(
-                icon = Icons.Default.Fullscreen,
-                iconTint = if (openInFullscreen) MutedSage else CraftTextSecondary,
-                title = "Launch in Fullscreen",
-                subtitle = if (openInFullscreen) {
-                    "Hide Runner bar & system bars when opening any MiniApp"
-                } else {
-                    "Show Runner bar & system bars when opening MiniApps"
-                },
-                subtitleColor = if (openInFullscreen) MutedSage else CraftTextSecondary,
-                onClick = { onToggleOpenInFullscreen(!openInFullscreen) },
-                trailing = {
-                    Switch(
-                        checked = openInFullscreen,
-                        onCheckedChange = onToggleOpenInFullscreen,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = CraftSurfaceSolid,
-                            checkedTrackColor = MutedSage,
-                            uncheckedThumbColor = CraftTextSecondary,
-                            uncheckedTrackColor = CraftDeepWell,
-                            uncheckedBorderColor = CraftBorder
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .craftDeepWell(cornerRadius = 16.dp, borderColor = CraftBorderSubtle)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = null,
+                        tint = if (launchDisplayConfig.anyHidden) MutedSage else CraftTextSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "MiniApp Screen Visibility",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = CraftTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = launchDisplayConfig.summaryLabel(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (launchDisplayConfig.anyHidden) MutedSage else CraftTextSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Quick presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DisplayPresetChip(
+                        label = "Show All",
+                        selected = !launchDisplayConfig.anyHidden,
+                        onClick = { onUpdateLaunchDisplayConfig(LaunchDisplayConfig()) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("display_preset_show_all")
+                    )
+                    DisplayPresetChip(
+                        label = "No Toolbar",
+                        selected = launchDisplayConfig.hideRunnerToolbar &&
+                            !launchDisplayConfig.hideStatusBar &&
+                            !launchDisplayConfig.hideNavigationBar,
+                        onClick = {
+                            onUpdateLaunchDisplayConfig(
+                                LaunchDisplayConfig(hideRunnerToolbar = true)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("display_preset_no_toolbar")
+                    )
+                    DisplayPresetChip(
+                        label = "Hide All",
+                        selected = launchDisplayConfig.allHidden,
+                        onClick = {
+                            onUpdateLaunchDisplayConfig(
+                                LaunchDisplayConfig(
+                                    hideRunnerToolbar = true,
+                                    hideStatusBar = true,
+                                    hideNavigationBar = true
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("display_preset_hide_all")
                     )
                 }
-            )
+
+                FadingEdgeDivider()
+
+                DisplayToggleItem(
+                    icon = Icons.Default.WebAssetOff,
+                    title = "Hide Runner Toolbar",
+                    subtitle = "Top bar with Back, Reload, Rotate & Close",
+                    checked = launchDisplayConfig.hideRunnerToolbar,
+                    testTag = "toggle_hide_runner_toolbar",
+                    onCheckedChange = { checked ->
+                        onUpdateLaunchDisplayConfig(
+                            launchDisplayConfig.copy(hideRunnerToolbar = checked)
+                        )
+                    }
+                )
+
+                DisplayToggleItem(
+                    icon = Icons.Default.Smartphone,
+                    title = "Hide Status Bar",
+                    subtitle = "System clock, notifications & battery icons",
+                    checked = launchDisplayConfig.hideStatusBar,
+                    testTag = "toggle_hide_status_bar",
+                    onCheckedChange = { checked ->
+                        onUpdateLaunchDisplayConfig(
+                            launchDisplayConfig.copy(hideStatusBar = checked)
+                        )
+                    }
+                )
+
+                DisplayToggleItem(
+                    icon = Icons.Default.SpaceBar,
+                    title = "Hide Navigation Bar",
+                    subtitle = "Gesture pill or Back / Home / Recents buttons",
+                    checked = launchDisplayConfig.hideNavigationBar,
+                    testTag = "toggle_hide_navigation_bar",
+                    onCheckedChange = { checked ->
+                        onUpdateLaunchDisplayConfig(
+                            launchDisplayConfig.copy(hideNavigationBar = checked)
+                        )
+                    }
+                )
+
+                Text(
+                    text = "Landscape video fullscreen is unaffected and always fills the entire screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CraftTextMuted,
+                    fontSize = 11.sp
+                )
+            }
 
             FadingEdgeDivider(modifier = Modifier.padding(vertical = 4.dp))
 
@@ -626,5 +737,98 @@ private fun SettingsIntegrationRow(
         }
         Spacer(modifier = Modifier.width(4.dp))
         trailing()
+    }
+}
+
+@Composable
+private fun DisplayPresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MutedSage.copy(alpha = 0.16f) else CraftSurfaceSolid,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .border(
+                width = 1.dp,
+                color = if (selected) MutedSage.copy(alpha = 0.7f) else CraftBorderSubtle,
+                shape = RoundedCornerShape(10.dp)
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) MutedSage else CraftTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DisplayToggleItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (checked) MutedSage else CraftTextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = CraftTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (checked) MutedSage else CraftTextMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = CraftSurfaceSolid,
+                checkedTrackColor = MutedSage,
+                uncheckedThumbColor = CraftTextSecondary,
+                uncheckedTrackColor = CraftSurfaceSolid,
+                uncheckedBorderColor = CraftBorder
+            )
+        )
     }
 }

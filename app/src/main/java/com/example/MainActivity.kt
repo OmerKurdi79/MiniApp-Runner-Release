@@ -197,7 +197,7 @@ fun MainScreen(
     val density = LocalDensity.current
 
     val selectedFolderPath by viewModel.selectedFolderPath.collectAsStateWithLifecycle()
-    val openInFullscreen by viewModel.openInFullscreen.collectAsStateWithLifecycle()
+    val launchDisplayConfig by viewModel.launchDisplayConfig.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val localApps by viewModel.filteredLocalApps.collectAsStateWithLifecycle()
     val allLocalApps by viewModel.localApps.collectAsStateWithLifecycle()
@@ -816,7 +816,7 @@ fun MainScreen(
     if (showSettingsSheet) {
         SettingsModalSheet(
             selectedFolderPath = selectedFolderPath,
-            openInFullscreen = openInFullscreen,
+            launchDisplayConfig = launchDisplayConfig,
             storageOverview = storageOverview,
             isTermuxInstalled = isTermuxInstalled,
             isTermuxPermissionGranted = isTermuxPermissionGranted,
@@ -827,7 +827,7 @@ fun MainScreen(
             totalCommonPermissions = totalCommonPermissions,
             isBatteryUnrestricted = isBatteryUnrestricted,
             onDismiss = { showSettingsSheet = false },
-            onToggleOpenInFullscreen = { viewModel.setOpenInFullscreen(it) },
+            onUpdateLaunchDisplayConfig = { viewModel.updateLaunchDisplayConfig(it) },
             onPickFolder = { folderPickerLauncher.launch(null) },
             onApplyManualPath = { viewModel.setDirectoryPath(it) },
             onRefreshIntegrations = {

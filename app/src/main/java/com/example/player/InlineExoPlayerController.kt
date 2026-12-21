@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.media.MiniAppMediaService
 import com.example.torrent.TorrServerManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import org.json.JSONArray
@@ -51,6 +52,7 @@ import java.io.FileNotFoundException
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Isolated controller for the inline/underlay Media3 ExoPlayer hosted directly behind
@@ -71,7 +73,8 @@ class InlineExoPlayerController(
     private val hostWebViewProvider: () -> WebView?,
     private val onActiveStateChanged: (active: Boolean) -> Unit,
     private val ownerStorageIdProvider: () -> String = { "" },
-    private val ownerTitleProvider: () -> String = { "" }
+    private val ownerTitleProvider: () -> String = { "" },
+    private val ownerAppPathProvider: () -> String = { "" }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prebufferExecutor = Executors.newSingleThreadExecutor { r ->
@@ -81,6 +84,7 @@ class InlineExoPlayerController(
         Thread(r, "InlineExoCacheStats").apply { isDaemon = true }
     }
     private val activePrebufferCancel = AtomicBoolean(false)
+    private val commandSeq = AtomicLong(0L)
     private val audioDspProcessor = InlineAudioDspProcessor()
 
     private var player: ExoPlayer? = null
@@ -93,6 +97,8 @@ class InlineExoPlayerController(
     private var recoveryBypassCache: Boolean = false
     private var pendingRecoveryRunnable: Runnable? = null
 
+    @Volatile private var activeSessionId: Long = 0L
+    @Volatile private var isHostVisible: Boolean = true
     @Volatile private var currentAudioPreset: String = "off"
     @Volatile private var currentAudioDspJson: String? = null
     @Volatile private var isActiveFlag: Boolean = false
@@ -106,6 +112,8 @@ class InlineExoPlayerController(
     @Volatile private var currentHeaders: Map<String, String> = emptyMap()
     @Volatile private var currentSubtitleUrl: String? = null
     @Volatile private var currentSubtitleLang: String = "und"
+    private var appliedSubtitleUrl: String? = null
+    private var appliedSubtitleLang: String = "und"
     @Volatile private var currentResizeModeName: String = "fit"
     @Volatile private var currentSpeed: Float = 1.0f
     @Volatile private var currentVolume: Float = 1.0f
@@ -125,8 +133,10 @@ class InlineExoPlayerController(
     private val timeUpdateRunnable = object : Runnable {
         override fun run() {
             val p = player ?: return
-            if (!isActiveFlag) return
+            if (!isActiveFlag || !isHostVisible) return
             syncSnapshotFromPlayer(p)
+            // Stop periodic IPC polling when playback is paused/ended/idle; event listeners report transitions.
+            if (!lastIsPlaying && lastStateName != "buffering") return
             maybeRefreshCachedBytesAsync()
             emitEvent("timeupdate")
             mainHandler.postDelayed(this, TIME_UPDATE_INTERVAL_MS)
@@ -211,11 +221,14 @@ class InlineExoPlayerController(
         val wDp = opts?.optDouble("width", 0.0) ?: 0.0
         val hDp = opts?.optDouble("height", 0.0) ?: 0.0
 
+        val seq = commandSeq.incrementAndGet()
         mainHandler.post {
+            if (seq != commandSeq.get()) return@post
             if (activity.isFinishing || activity.isDestroyed) return@post
             val container = underlayContainerProvider() ?: return@post
 
             releasePlayerInternal(resetUi = false)
+            activeSessionId = seq
 
             currentUrl = cleanUrl
             currentTitle = title
@@ -227,6 +240,8 @@ class InlineExoPlayerController(
             currentHeaders = headers
             currentSubtitleUrl = subtitleUrl
             currentSubtitleLang = subtitleLang
+            appliedSubtitleUrl = subtitleUrl
+            appliedSubtitleLang = subtitleLang
             currentResizeModeName = resizeMode
             currentSpeed = speed
             currentVolume = volume
@@ -293,6 +308,7 @@ class InlineExoPlayerController(
 
             startTimeUpdates()
             emitEvent("started")
+            syncMediaSessionState(exo)
         }
         return true
     }
@@ -415,6 +431,7 @@ class InlineExoPlayerController(
             }
             lastPositionMs = target
             emitEvent("timeupdate")
+            syncMediaSessionState(p)
         }
         return true
     }
@@ -424,8 +441,10 @@ class InlineExoPlayerController(
         val clamped = speed.coerceIn(0.25f, 4.0f)
         currentSpeed = clamped
         mainHandler.post {
-            player?.playbackParameters = PlaybackParameters(clamped)
+            val p = player ?: return@post
+            p.playbackParameters = PlaybackParameters(clamped)
             emitEvent("speed")
+            syncMediaSessionState(p)
         }
         return true
     }
@@ -488,18 +507,53 @@ class InlineExoPlayerController(
     fun setSubtitle(subtitleUrl: String?, language: String? = null): Boolean {
         if (!isActiveFlag) return false
         val cleanSub = subtitleUrl?.trim()?.takeIf { it.isNotEmpty() }
-        val lang = language?.trim()?.takeIf { it.isNotEmpty() } ?: currentSubtitleLang
-        currentSubtitleUrl = cleanSub
-        currentSubtitleLang = lang
+        val requestedLang = language?.trim()?.takeIf { it.isNotEmpty() }
 
         mainHandler.post {
             val p = player ?: return@post
             if (currentUrl.isBlank()) return@post
+            val effectiveLang = requestedLang ?: currentSubtitleLang
+
+            // Case 1: Clearing subtitles (empty/null) — never re-prepare the MediaItem!
+            // Simply disable C.TRACK_TYPE_TEXT if not already disabled.
+            if (cleanSub == null) {
+                currentSubtitleUrl = null
+                if (!p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                }
+                return@post
+            }
+
+            // Case 2: Same external subtitle URL & language is already attached to the MediaItem —
+            // just make sure text tracks are enabled without stalling playback or re-preparing.
+            if (cleanSub == appliedSubtitleUrl && effectiveLang == appliedSubtitleLang) {
+                currentSubtitleUrl = cleanSub
+                currentSubtitleLang = effectiveLang
+                if (p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .build()
+                }
+                return@post
+            }
+
+            // Case 3: Genuinely new external subtitle URL or language — hot-swap MediaItem.
+            currentSubtitleUrl = cleanSub
+            currentSubtitleLang = effectiveLang
+            appliedSubtitleUrl = cleanSub
+            appliedSubtitleLang = effectiveLang
+            if (p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            }
             val resumePos = (p.currentPosition.takeIf { it > 0L } ?: lastPositionMs).coerceAtLeast(0L)
             val wasPlaying = p.playWhenReady
             val useCacheNow = currentCacheEnabled && !recoveryBypassCache
             val key = currentCacheKey.takeIf { useCacheNow && it.isNotBlank() }
-            val mediaItem = buildMediaItem(currentUrl, cleanSub, lang, key)
+            val mediaItem = buildMediaItem(currentUrl, cleanSub, effectiveLang, key)
             pendingStartSeekMs = resumePos
             p.setMediaItem(mediaItem)
             p.playWhenReady = wasPlaying
@@ -564,17 +618,44 @@ class InlineExoPlayerController(
 
     fun stop(): Boolean {
         activePrebufferCancel.set(true)
+        val seq = commandSeq.incrementAndGet()
         mainHandler.post {
+            // If start() (or another stop()) was already called after this stop(),
+            // do not reset UI or emit a stale "stopped" event over the newer session.
+            if (seq != commandSeq.get()) return@post
             val wasActive = isActiveFlag
+            val stoppedSessionId = activeSessionId
             releasePlayerInternal(resetUi = true)
             if (wasActive) {
-                emitEvent("stopped")
+                emitEvent("stopped", sessionIdOverride = stoppedSessionId)
             }
         }
         return true
     }
 
+    /**
+     * Pauses/resumes periodic JS `timeupdate` IPC polling based on host Activity visibility
+     * (screen off / background audio) without interrupting playback or native MediaSession updates.
+     */
+    fun setHostVisible(visible: Boolean) {
+        if (isHostVisible == visible) return
+        isHostVisible = visible
+        mainHandler.post {
+            if (!visible) {
+                mainHandler.removeCallbacks(timeUpdateRunnable)
+            } else if (isActiveFlag) {
+                val p = player ?: return@post
+                syncSnapshotFromPlayer(p)
+                emitEvent("timeupdate")
+                if (lastIsPlaying || lastStateName == "buffering") {
+                    startTimeUpdates()
+                }
+            }
+        }
+    }
+
     fun onHostStop(keepPlaying: Boolean) {
+        setHostVisible(false)
         if (!isActiveFlag) return
         if (!keepPlaying) {
             player?.pause()
@@ -828,6 +909,8 @@ class InlineExoPlayerController(
                 fresh.playbackParameters = PlaybackParameters(currentSpeed)
                 fresh.volume = if (isMuted) 0f else currentVolume
                 pendingStartSeekMs = resumePositionMs
+                appliedSubtitleUrl = currentSubtitleUrl
+                appliedSubtitleLang = currentSubtitleLang
                 fresh.setMediaItem(buildMediaItem(currentUrl, currentSubtitleUrl, currentSubtitleLang, null))
                 fresh.playWhenReady = wasPlaying
                 fresh.addListener(playerListener)
@@ -838,6 +921,8 @@ class InlineExoPlayerController(
                 val p = player ?: return@Runnable
                 val key = if (shouldUseCache) currentCacheKey.takeIf { it.isNotBlank() } else null
                 pendingStartSeekMs = resumePositionMs
+                appliedSubtitleUrl = currentSubtitleUrl
+                appliedSubtitleLang = currentSubtitleLang
                 p.setMediaItem(buildMediaItem(currentUrl, currentSubtitleUrl, currentSubtitleLang, key))
                 p.playWhenReady = wasPlaying
                 p.prepare()
@@ -887,7 +972,13 @@ class InlineExoPlayerController(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val p = player ?: return
             syncSnapshotFromPlayer(p)
+            if (isPlaying && isHostVisible) {
+                startTimeUpdates()
+            } else if (!isPlaying && lastStateName != "buffering") {
+                mainHandler.removeCallbacks(timeUpdateRunnable)
+            }
             emitEvent(if (isPlaying) "playing" else "paused")
+            syncMediaSessionState(p)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -905,10 +996,14 @@ class InlineExoPlayerController(
                     p.seekTo(clamped)
                     lastPositionMs = clamped
                     syncSnapshotFromPlayer(p)
+                    syncMediaSessionState(p)
                     return
                 }
                 recoveryAttempts = 0
                 syncSnapshotFromPlayer(p)
+                if (isHostVisible && (lastIsPlaying || lastStateName == "buffering")) {
+                    startTimeUpdates()
+                }
                 if (currentCacheKey.isNotBlank() && lastDurationMs > 0L) {
                     VideoOfflineCacheManager.touchManifest(
                         context = activity,
@@ -922,13 +1017,22 @@ class InlineExoPlayerController(
                 }
                 maybeRefreshCachedBytesAsync(force = true)
                 emitEvent("ready")
+                syncMediaSessionState(p)
                 return
             }
 
             syncSnapshotFromPlayer(p)
             when (playbackState) {
-                Player.STATE_BUFFERING -> emitEvent("buffering")
-                Player.STATE_ENDED -> emitEvent("ended")
+                Player.STATE_BUFFERING -> {
+                    if (isHostVisible) startTimeUpdates()
+                    emitEvent("buffering")
+                    syncMediaSessionState(p)
+                }
+                Player.STATE_ENDED -> {
+                    mainHandler.removeCallbacks(timeUpdateRunnable)
+                    emitEvent("ended")
+                    syncMediaSessionState(p)
+                }
                 else -> {}
             }
         }
@@ -1024,7 +1128,21 @@ class InlineExoPlayerController(
 
     private fun startTimeUpdates() {
         mainHandler.removeCallbacks(timeUpdateRunnable)
+        if (!isActiveFlag || !isHostVisible) return
         mainHandler.postDelayed(timeUpdateRunnable, TIME_UPDATE_INTERVAL_MS)
+    }
+
+    private fun syncMediaSessionState(p: ExoPlayer) {
+        val appPath = ownerAppPathProvider()
+        if (appPath.isBlank()) return
+        MiniAppMediaService.syncNativePlayerPlayback(
+            appPath = appPath,
+            isPlaying = p.isPlaying,
+            isBuffering = p.playbackState == Player.STATE_BUFFERING,
+            positionMs = p.currentPosition.coerceAtLeast(0L),
+            durationMs = if (p.duration > 0L && p.duration != C.TIME_UNSET) p.duration else lastDurationMs,
+            playbackRate = currentSpeed
+        )
     }
 
     private fun maybeRefreshCachedBytesAsync(force: Boolean = false) {
@@ -1045,10 +1163,11 @@ class InlineExoPlayerController(
         }
     }
 
-    private fun buildStateJsonObject(type: String): JSONObject {
+    private fun buildStateJsonObject(type: String, sessionIdOverride: Long? = null): JSONObject {
         val cachedBytes = if (currentCacheKey.isNotBlank()) lastCachedBytes else 0L
         return JSONObject().apply {
             put("type", type)
+            put("sessionId", sessionIdOverride ?: activeSessionId)
             put("active", isActiveFlag)
             put("isPlaying", lastIsPlaying)
             put("state", lastStateName)
@@ -1068,8 +1187,12 @@ class InlineExoPlayerController(
         }
     }
 
-    private fun emitEvent(type: String, extra: (JSONObject.() -> Unit)? = null) {
-        val payload = buildStateJsonObject(type).apply {
+    private fun emitEvent(
+        type: String,
+        sessionIdOverride: Long? = null,
+        extra: (JSONObject.() -> Unit)? = null
+    ) {
+        val payload = buildStateJsonObject(type, sessionIdOverride).apply {
             extra?.invoke(this)
         }.toString()
         val wv = hostWebViewProvider() ?: return

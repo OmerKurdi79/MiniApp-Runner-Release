@@ -241,6 +241,7 @@ class MiniAppMediaService : Service() {
 
         private val mediaActivelyPlaying = AtomicBoolean(false)
         @Volatile private var activeMediaAppPath: String = ""
+        @Volatile private var activeInstance: MiniAppMediaService? = null
         private val playbackListeners = CopyOnWriteArraySet<(String, Boolean) -> Unit>()
 
         fun addPlaybackStateListener(listener: (String, Boolean) -> Unit) {
@@ -333,6 +334,39 @@ class MiniAppMediaService : Service() {
             }
         }
 
+        /**
+         * Lightweight in-process fast-path allowing [com.example.player.InlineExoPlayerController]
+         * to keep lockscreen / Magic Capsule PlaybackStateCompat timing and duration accurate
+         * without spawning Intents, polling JS, or rebuilding Notification/Bitmap objects.
+         */
+        fun syncNativePlayerPlayback(
+            appPath: String,
+            isPlaying: Boolean,
+            isBuffering: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+            playbackRate: Float
+        ) {
+            val instance = activeInstance ?: return
+            val owner = activeMediaAppPath
+            if (owner.isBlank() || appPath.isBlank()) return
+            if (!LiveMiniAppHostRegistry.matchesAppPath(owner, appPath)) return
+            val safeRate = if (playbackRate.isFinite() && playbackRate > 0f) playbackRate else 1.0f
+            val nextPbString = when {
+                isPlaying -> "playing"
+                isBuffering -> "buffering"
+                else -> "paused"
+            }
+            instance.serviceScope.launch {
+                instance.applyNativePlayerSync(
+                    nextPlaybackState = nextPbString,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    durationMs = durationMs,
+                    playbackRate = safeRate
+                )
+            }
+        }
+
         internal fun buildPlaybackActionsMask(actions: Set<String>): Long {
             var mask = PlaybackStateCompat.ACTION_PLAY_PAUSE
             if ("play" in actions) mask = mask or PlaybackStateCompat.ACTION_PLAY
@@ -368,6 +402,7 @@ class MiniAppMediaService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         ensureMediaChannel()
         initMediaSession()
     }
@@ -409,7 +444,15 @@ class MiniAppMediaService : Service() {
     }
 
     override fun onDestroy() {
-        mediaActivelyPlaying.set(false)
+        val prevOwner = activeMediaAppPath
+        val wasPlaying = mediaActivelyPlaying.getAndSet(false)
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        activeMediaAppPath = ""
+        if (wasPlaying) {
+            notifyPlaybackListeners(prevOwner, false)
+        }
         releaseWakeLock()
         unregisterNoisyReceiver()
         artworkFetchJob?.cancel()
@@ -488,19 +531,99 @@ class MiniAppMediaService : Service() {
         applyMediaState(next)
     }
 
-    private fun applyMediaState(state: MediaSessionState) {
+    private fun isPositionOnlyUpdate(prev: MediaSessionState?, next: MediaSessionState): Boolean {
+        if (prev == null) return false
+        return prev.title == next.title &&
+            prev.artist == next.artist &&
+            prev.album == next.album &&
+            prev.artwork == next.artwork &&
+            prev.playbackState == next.playbackState &&
+            prev.durationMs == next.durationMs &&
+            prev.actions == next.actions &&
+            prev.appPath == next.appPath &&
+            prev.appTitle == next.appTitle
+    }
+
+    private fun updateSessionPlaybackStateOnly(session: MediaSessionCompat, state: MediaSessionState) {
+        val pbState = when (state.playbackState) {
+            "playing" -> PlaybackStateCompat.STATE_PLAYING
+            "paused" -> PlaybackStateCompat.STATE_PAUSED
+            "buffering" -> PlaybackStateCompat.STATE_BUFFERING
+            else -> PlaybackStateCompat.STATE_STOPPED
+        }
+        val speed = if (pbState == PlaybackStateCompat.STATE_PLAYING) state.playbackRate else 0f
+        val playbackState = PlaybackStateCompat.Builder()
+            .setActions(buildPlaybackActionsMask(state.actions))
+            .setState(pbState, state.positionMs.coerceAtLeast(0L), speed, SystemClock.elapsedRealtime())
+            .build()
+        session.setPlaybackState(playbackState)
+        if (!session.isActive) {
+            session.isActive = true
+        }
+    }
+
+    private fun applyNativePlayerSync(
+        nextPlaybackState: String,
+        positionMs: Long,
+        durationMs: Long,
+        playbackRate: Float
+    ) {
+        val prev = currentState ?: return
+        val session = mediaSession ?: return
+        val resolvedDuration = if (durationMs > 0L) durationMs else prev.durationMs
+        val next = prev.copy(
+            playbackState = nextPlaybackState,
+            positionMs = positionMs,
+            durationMs = resolvedDuration,
+            playbackRate = playbackRate
+        )
+        if (prev.playbackState != next.playbackState) {
+            applyMediaState(next)
+            return
+        }
+        currentState = next
+        if (resolvedDuration != prev.durationMs && resolvedDuration > 0L) {
+            val displayTitle = next.title.ifBlank { next.appTitle.ifBlank { "MiniApp" } }
+            val displayArtist = next.artist.ifBlank { next.appTitle.ifBlank { "MiniApp Runner" } }
+            val metadataBuilder = MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, displayTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displayArtist)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, displayArtist)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, next.album)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, resolvedDuration)
+            cachedArtworkBitmap?.let { bmp ->
+                metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
+                metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bmp)
+            }
+            session.setMetadata(metadataBuilder.build())
+        }
+        updateSessionPlaybackStateOnly(session, next)
+    }
+
+    private fun applyMediaState(state: MediaSessionState, forceRefresh: Boolean = false) {
+        val prev = currentState
         currentState = state
         mediaActivelyPlaying.set(state.isPlaying)
         if (state.appPath.isNotBlank()) {
             activeMediaAppPath = state.appPath
         }
-        notifyPlaybackListeners(activeMediaAppPath, state.isPlaying)
+        if (prev?.isPlaying != state.isPlaying) {
+            notifyPlaybackListeners(activeMediaAppPath, state.isPlaying)
+        }
         syncWakeLock(state.isPlaying)
 
         val session = mediaSession ?: run {
             initMediaSession()
             mediaSession
         } ?: return
+
+        // Fast-path: when only position or playbackRate changed (e.g. from setPositionState()),
+        // avoid re-uploading the 512x512 artwork Bitmap and rebuilding the MediaStyle notification.
+        if (!forceRefresh && isPositionOnlyUpdate(prev, state)) {
+            updateSessionPlaybackStateOnly(session, state)
+            return
+        }
 
         val contentIntent = createReturnToMiniAppPendingIntent(state)
         session.setSessionActivity(contentIntent)
@@ -526,21 +649,7 @@ class MiniAppMediaService : Service() {
         session.setMetadata(metadataBuilder.build())
 
         // Populate PlaybackStateCompat (Playing/Paused, Position, Rate, Supported Actions)
-        val pbState = when (state.playbackState) {
-            "playing" -> PlaybackStateCompat.STATE_PLAYING
-            "paused" -> PlaybackStateCompat.STATE_PAUSED
-            "buffering" -> PlaybackStateCompat.STATE_BUFFERING
-            else -> PlaybackStateCompat.STATE_STOPPED
-        }
-        val speed = if (pbState == PlaybackStateCompat.STATE_PLAYING) state.playbackRate else 0f
-        val playbackState = PlaybackStateCompat.Builder()
-            .setActions(buildPlaybackActionsMask(state.actions))
-            .setState(pbState, state.positionMs.coerceAtLeast(0L), speed, SystemClock.elapsedRealtime())
-            .build()
-        session.setPlaybackState(playbackState)
-        if (!session.isActive) {
-            session.isActive = true
-        }
+        updateSessionPlaybackStateOnly(session, state)
 
         val notification = buildMediaNotification(state, session, contentIntent, artworkBitmap)
         if (state.isPlaying) {
@@ -730,7 +839,7 @@ class MiniAppMediaService : Service() {
                         cachedArtworkBitmap = bmp
                         currentState?.let { latest ->
                             if (latest.artwork.trim() == source) {
-                                applyMediaState(latest)
+                                applyMediaState(latest, forceRefresh = true)
                             }
                         }
                     }

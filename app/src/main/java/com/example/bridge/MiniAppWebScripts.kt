@@ -611,7 +611,12 @@ object MiniAppWebScripts {
                         this.uiEl = null;
                         this.slotEl = null;
                         this.keepElements = null;
-                    }
+                    },
+                    uiActive: false,
+                    expectingStart: false,
+                    activeSessionId: -1,
+                    lastSeenSessionId: 0,
+                    minAcceptedSessionId: 0
                 };
 
                 function __miniAppInlineSyncHandler() {
@@ -628,7 +633,30 @@ object MiniAppWebScripts {
                 if (!window.__miniAppInlineEventsBound) {
                     window.__miniAppInlineEventsBound = true;
                     window.addEventListener('miniapp_inline_player', function(e) {
-                        if (e && e.detail && e.detail.type === 'stopped') {
+                        var detail = e && e.detail ? e.detail : null;
+                        if (!detail) return;
+                        var hasSid = typeof detail.sessionId === 'number' && detail.sessionId > 0;
+                        if (hasSid) {
+                            if (detail.sessionId < __miniAppInlineUi.minAcceptedSessionId) {
+                                return;
+                            }
+                            if (detail.sessionId > __miniAppInlineUi.lastSeenSessionId) {
+                                __miniAppInlineUi.lastSeenSessionId = detail.sessionId;
+                            }
+                        }
+                        if (detail.type === 'started') {
+                            __miniAppInlineUi.expectingStart = false;
+                            if (hasSid) __miniAppInlineUi.activeSessionId = detail.sessionId;
+                            return;
+                        }
+                        if (detail.type === 'stopped') {
+                            if (__miniAppInlineUi.expectingStart) return;
+                            if (!__miniAppInlineUi.uiActive) return;
+                            if (hasSid && __miniAppInlineUi.activeSessionId > 0 && detail.sessionId !== __miniAppInlineUi.activeSessionId) {
+                                return;
+                            }
+                            __miniAppInlineUi.uiActive = false;
+                            __miniAppInlineUi.activeSessionId = -1;
                             __miniAppInlineUi.teardown(true);
                         }
                     });
@@ -694,16 +722,36 @@ object MiniAppWebScripts {
                             }
                         }
 
+                        var prevSid = (window.INLINE_PLAYER_STATE && typeof window.INLINE_PLAYER_STATE.sessionId === 'number')
+                            ? window.INLINE_PLAYER_STATE.sessionId : 0;
+                        var floorSid = Math.max(__miniAppInlineUi.lastSeenSessionId || 0, prevSid);
+                        __miniAppInlineUi.minAcceptedSessionId = floorSid + 1;
+                        __miniAppInlineUi.activeSessionId = -1;
+                        __miniAppInlineUi.expectingStart = true;
+                        __miniAppInlineUi.uiActive = true;
+
                         var ok = window.Android.inlinePlayerStart(String(url || ''), JSON.stringify(cleanOpts));
-                        if (ok && wantFullscreen) {
+                        if (!ok) {
+                            __miniAppInlineUi.expectingStart = false;
+                            __miniAppInlineUi.uiActive = false;
+                        } else if (wantFullscreen) {
+                            var startFloor = __miniAppInlineUi.minAcceptedSessionId;
                             setTimeout(function() {
+                                if (!__miniAppInlineUi.uiActive || !__miniAppInlineUi.isFullscreen) return;
+                                if (__miniAppInlineUi.minAcceptedSessionId !== startFloor) return;
                                 try { window.Android.inlinePlayerSetBounds(0, 0, 0, 0); } catch(e) {}
                             }, 120);
-                        } else if (ok && slotEl && !wantFullscreen) {
-                            setTimeout(__miniAppInlineSyncHandler, 80);
+                        } else if (slotEl && !wantFullscreen) {
+                            var slotFloor = __miniAppInlineUi.minAcceptedSessionId;
+                            setTimeout(function() {
+                                if (!__miniAppInlineUi.uiActive || __miniAppInlineUi.isFullscreen) return;
+                                if (__miniAppInlineUi.minAcceptedSessionId !== slotFloor) return;
+                                __miniAppInlineSyncHandler();
+                            }, 80);
                         }
                         return ok;
                     } catch(e) {
+                        __miniAppInlineUi.expectingStart = false;
                         console.error('inlinePlayerStartEx error:', e);
                         return false;
                     }
@@ -742,7 +790,10 @@ object MiniAppWebScripts {
                                 __miniAppInlineUi.changedOrientation = true;
                             }
                             window.Android.inlinePlayerSetBounds(0, 0, 0, 0);
+                            var fsFloor = __miniAppInlineUi.minAcceptedSessionId;
                             setTimeout(function() {
+                                if (!__miniAppInlineUi.uiActive || !__miniAppInlineUi.isFullscreen) return;
+                                if (__miniAppInlineUi.minAcceptedSessionId !== fsFloor) return;
                                 try { window.Android.inlinePlayerSetBounds(0, 0, 0, 0); } catch(e) {}
                             }, 150);
                         } else {
@@ -778,6 +829,12 @@ object MiniAppWebScripts {
                 };
 
                 window.Android.inlinePlayerStopEx = function() {
+                    var prevSid = (window.INLINE_PLAYER_STATE && typeof window.INLINE_PLAYER_STATE.sessionId === 'number')
+                        ? window.INLINE_PLAYER_STATE.sessionId : 0;
+                    __miniAppInlineUi.minAcceptedSessionId = Math.max(__miniAppInlineUi.lastSeenSessionId || 0, prevSid) + 1;
+                    __miniAppInlineUi.expectingStart = false;
+                    __miniAppInlineUi.uiActive = false;
+                    __miniAppInlineUi.activeSessionId = -1;
                     __miniAppInlineUi.teardown(true);
                     return window.Android.inlinePlayerStop();
                 };
