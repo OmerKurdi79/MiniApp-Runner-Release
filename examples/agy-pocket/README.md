@@ -34,7 +34,7 @@ No Gradle builds. No 50 MB APK compiles. Edit `index.html` and reload in 2 secon
 
 ## Prerequisites
 
-Unlike the offline examples (`hello-bridge`, `calculator`, `quick-notes`), **AGY Pocket** is a power-user MiniApp that drives your local Termux environment:
+Unlike the offline examples (`calculator`, `quick-notes`), **AGY Pocket** is a power-user MiniApp that drives your local Termux environment:
 
 1. **[MiniApp Runner](../../releases)** installed on your Android device (with Storage / All Files permission granted).
 2. **Termux** installed (F-Droid / GitHub build recommended) with:

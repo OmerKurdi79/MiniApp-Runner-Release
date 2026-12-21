@@ -50,7 +50,6 @@ MiniApp-Runner/
 ├── docs/
 │   └── BRIDGE_API.md        # Full JavaScript Bridge reference (window.Android / window.MiniApp)
 ├── examples/
-│   ├── hello-bridge/        # Minimal ~8 KB interactive demo of the native bridge
 │   ├── calculator/          # Clean offline calculator MiniApp (~61 KB)
 │   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~128 KB)
 │   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~280 KB code)
@@ -91,7 +90,6 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 ### 2. Run an Example MiniApp
 Copy any folder from `examples/` into your phone's storage:
 ```text
-/sdcard/Download/MiniApps/APPs/hello-bridge/index.html
 /sdcard/Download/MiniApps/APPs/calculator/index.html
 /sdcard/Download/MiniApps/APPs/quick-notes/index.html
 /sdcard/Download/MiniApps/APPs/agy-pocket/           # Requires Termux + agy CLI (see examples/agy-pocket/README.md)
