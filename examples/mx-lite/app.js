@@ -2183,7 +2183,7 @@
         </div>`;
     }
 
-    html += `<button class="sheet-item tap-rim" data-sub-online="1"><span class="sheet-item-name">Find Online Subtitles (Arabic .srt)</span><span class="ext-tag">WEB</span></button>`;
+    html += `<button class="sheet-item tap-rim" data-sub-online="1"><span class="sheet-item-name">Find Online Subtitles (.srt)</span><span class="ext-tag">WEB</span></button>`;
     html += `<button class="sheet-item tap-rim ${!activeCues.length && !activeSubLabel ? "active" : ""}" data-sub-off="1"><span class="sheet-item-name">Off</span></button>`;
     if (inlineExo.active) {
       const exoSubs = getBridge()?.inlinePlayerGetTracksObj?.()?.subtitles || [];
@@ -2226,18 +2226,76 @@
     return { title: clean, season, episode };
   }
 
+  const SUB_LANG_MAP = [
+    { iso2: "ar", iso3: "ara", label: "Arabic", aliases: ["ar", "ara", "arb", "arabic", "عربي", "عەرەبی"] },
+    { iso2: "en", iso3: "eng", label: "English", aliases: ["en", "eng", "english", "ئینگلیزی"] },
+    { iso2: "ku", iso3: "kur", label: "Kurdish", aliases: ["ku", "kur", "ckb", "kmr", "kurdish", "کوردی"] },
+    { iso2: "es", iso3: "spa", label: "Spanish", aliases: ["es", "spa", "spanish", "espanol", "ئیسپانی"] },
+    { iso2: "tr", iso3: "tur", label: "Turkish", aliases: ["tr", "tur", "turkish", "تورکی"] },
+    { iso2: "fr", iso3: "fra", label: "French", aliases: ["fr", "fra", "fre", "french", "فەرەنسی"] },
+    { iso2: "de", iso3: "deu", label: "German", aliases: ["de", "deu", "ger", "german", "ئەڵمانی"] },
+    { iso2: "fa", iso3: "fas", label: "Persian", aliases: ["fa", "fas", "per", "persian", "farsi", "فارسی"] },
+    { iso2: "it", iso3: "ita", label: "Italian", aliases: ["it", "ita", "italian"] },
+    { iso2: "pt", iso3: "por", label: "Portuguese", aliases: ["pt", "por", "pob", "portuguese"] },
+    { iso2: "ru", iso3: "rus", label: "Russian", aliases: ["ru", "rus", "russian"] },
+    { iso2: "ja", iso3: "jpn", label: "Japanese", aliases: ["ja", "jpn", "japanese"] },
+    { iso2: "ko", iso3: "kor", label: "Korean", aliases: ["ko", "kor", "korean"] },
+    { iso2: "zh", iso3: "zho", label: "Chinese", aliases: ["zh", "zho", "chi", "chinese"] },
+    { iso2: "hi", iso3: "hin", label: "Hindi", aliases: ["hi", "hin", "hindi"] },
+    { iso2: "id", iso3: "ind", label: "Indonesian", aliases: ["id", "ind", "indonesian"] },
+    { iso2: "nl", iso3: "nld", label: "Dutch", aliases: ["nl", "nld", "dut", "dutch"] },
+    { iso2: "pl", iso3: "pol", label: "Polish", aliases: ["pl", "pol", "polish"] },
+    { iso2: "sv", iso3: "swe", label: "Swedish", aliases: ["sv", "swe", "swedish"] },
+    { iso2: "el", iso3: "ell", label: "Greek", aliases: ["el", "ell", "gre", "greek"] },
+    { iso2: "uk", iso3: "ukr", label: "Ukrainian", aliases: ["uk", "ukr", "ukrainian"] },
+    { iso2: "cs", iso3: "ces", label: "Czech", aliases: ["cs", "ces", "cze", "czech"] },
+    { iso2: "ro", iso3: "ron", label: "Romanian", aliases: ["ro", "ron", "rum", "romanian"] },
+    { iso2: "hu", iso3: "hun", label: "Hungarian", aliases: ["hu", "hun", "hungarian"] },
+    { iso2: "th", iso3: "tha", label: "Thai", aliases: ["th", "tha", "thai"] },
+    { iso2: "vi", iso3: "vie", label: "Vietnamese", aliases: ["vi", "vie", "vietnamese"] },
+    { iso2: "he", iso3: "heb", label: "Hebrew", aliases: ["he", "heb", "hebrew"] },
+    { iso2: "ur", iso3: "urd", label: "Urdu", aliases: ["ur", "urd", "urdu"] }
+  ];
+  const SUB_QUICK_LANGS = ["en", "ar", "ku", "es", "tr", "fr", "de", "fa", "all"];
+
+  function resolveSubLang(raw) {
+    const q = String(raw || "").trim().toLowerCase();
+    if (!q || q === "all" || q === "*") return { iso2: "all", iso3: "all", label: "All", isAll: true };
+    const hit = SUB_LANG_MAP.find((l) => l.aliases.includes(q) || l.label.toLowerCase() === q);
+    if (hit) return { ...hit, isAll: false };
+    // Prefix fallback (e.g. "span" -> Spanish, "arab" -> Arabic)
+    const pre = q.length >= 3 ? SUB_LANG_MAP.find((l) => l.label.toLowerCase().startsWith(q)) : null;
+    if (pre) return { ...pre, isAll: false };
+    // Raw 2-3 letter ISO code fallback
+    const code = q.replace(/[^a-z]/g, "");
+    if (code.length === 2 || code.length === 3) {
+      return { iso2: code.slice(0, 2), iso3: code, label: code.toUpperCase(), isAll: false };
+    }
+    return { iso2: "all", iso3: "all", label: raw.trim(), isAll: true, unmatched: q };
+  }
+
   function openOnlineSubSheet() {
     if (!currentItem) return;
     const g = guessQueryFromFile(currentItem.name);
     const pre = g.season ? `${g.title} S${String(g.season).padStart(2,"0")}E${String(g.episode).padStart(2,"0")}` : g.title;
+    const savedLang = resolveSubLang(prefs.subLang || "en");
+    const chips = SUB_QUICK_LANGS.map((code) => {
+      const info = resolveSubLang(code);
+      const act = (code === "all" && savedLang.isAll) || (!savedLang.isAll && savedLang.iso2 === info.iso2);
+      return `<button class="preset-chip tap-rim ${act ? "active" : ""}" data-sub-lang-chip="${esc(code)}">${esc(info.label)}</button>`;
+    }).join("");
     DOM.sheetList.innerHTML = `
       <div class="mkdir-row">
         <input type="text" id="onlineSubQuery" value="${esc(pre)}" placeholder="Movie or Show S01E01...">
         <button class="back-btn tap-rim" id="onlineSubGoBtn" style="height:38px;">Search</button>
       </div>
+      <div class="mkdir-row" style="margin-top:6px;">
+        <input type="text" id="onlineSubLang" value="${savedLang.isAll ? "" : esc(savedLang.label)}" placeholder="Language (e.g. English, Spanish, ar, ku)...">
+      </div>
+      <div class="preset-grid" style="grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:6px;margin:6px 0 8px;">${chips}</div>
       <div id="onlineSubResults" class="sheet-list" style="padding-bottom:0;"></div>`;
-    openSheet("Online Arabic Subtitles");
-    if (pre) runOnlineSubSearch(pre);
+    openSheet("Online Subtitles");
+    if (pre) runOnlineSubSearch(pre, savedLang.isAll ? "all" : savedLang.iso2);
   }
 
   async function fetchJson(url) {
@@ -2253,13 +2311,21 @@
     return await r.json();
   }
 
-  async function runOnlineSubSearch(rawQuery) {
+  async function runOnlineSubSearch(rawQuery, rawLang) {
     const box = el("onlineSubResults");
     if (!box) return;
     const token = ++onlineSubSearchToken;
     const parsed = guessQueryFromFile(rawQuery);
+    const langInput = rawLang !== undefined ? rawLang : (el("onlineSubLang")?.value || "all");
+    const lang = resolveSubLang(langInput);
+    prefs.subLang = lang.isAll ? "all" : lang.iso2;
+    saveJson(PREFS_KEY, prefs);
+    document.querySelectorAll("[data-sub-lang-chip]").forEach((btn) => {
+      const c = btn.dataset.subLangChip;
+      btn.classList.toggle("active", (c === "all" && lang.isAll) || (!lang.isAll && c === lang.iso2));
+    });
     if (!parsed.title) { box.innerHTML = `<div class="calm-note">Type a movie or series name above.</div>`; return; }
-    box.innerHTML = `<div class="calm-note">Searching OpenSubtitles...</div>`;
+    box.innerHTML = `<div class="calm-note">Searching OpenSubtitles (${esc(lang.label)})...</div>`;
     onlineSubResults = [];
 
     try {
@@ -2290,12 +2356,23 @@
       let subs = [];
       try {
         const os = await fetchJson(`https://opensubtitles-v3.strem.io/subtitles/${type}/${subId}.json`);
-        subs = (os?.subtitles || []).filter((s) => String(s.lang || "").toLowerCase().startsWith("ar"));
+        const allOs = os?.subtitles || [];
+        if (lang.isAll && !lang.unmatched) {
+          subs = allOs;
+        } else if (lang.unmatched) {
+          subs = allOs.filter((s) => String(s.lang || "").toLowerCase().includes(lang.unmatched));
+        } else {
+          subs = allOs.filter((s) => {
+            const sl = String(s.lang || "").toLowerCase();
+            return sl === lang.iso3 || sl === lang.iso2 || sl.startsWith(lang.iso2) || sl.startsWith(lang.iso3);
+          });
+        }
       } catch {}
 
-      if (!subs.length) {
+      if (!subs.length && !lang.isAll) {
         try {
-          const ss = await fetchJson(`https://subsense.nepiraw.com/a1b2c3d4-%7B%22languages%22%3A%5B%22ar%22%5D%7D/subtitles/${type}/${subId}.json`);
+          const cfg = encodeURIComponent(JSON.stringify({ languages: [lang.iso2] }));
+          const ss = await fetchJson(`https://subsense.nepiraw.com/a1b2c3d4-${cfg}/subtitles/${type}/${subId}.json`);
           subs = (ss?.subtitles || []).filter((s) => {
             const u = String(s.url || "").toLowerCase();
             return !u.endsWith(".ass") && !u.endsWith(".ssa");
@@ -2305,21 +2382,26 @@
       if (token !== onlineSubSearchToken) return;
 
       if (!subs.length) {
-        box.innerHTML = `<div class="calm-note">No Arabic .srt subtitles found for ${esc(meta.name)}.</div>`;
+        box.innerHTML = `<div class="calm-note">No ${esc(lang.isAll ? "" : lang.label + " ")}.srt subtitles found for ${esc(meta.name)}.</div>`;
         return;
       }
 
-      onlineSubResults = subs.slice(0, 15).map((s) => ({
-        url: s.url,
-        name: s.subtitleFileName || s.fileName || s.movieReleaseName || `${meta.name}.ar.srt`,
-        fps: s.fpsMilli ? `${(s.fpsMilli / 1000).toFixed(3).replace(/\.?0+$/, "")}fps` : ""
-      }));
+      onlineSubResults = subs.slice(0, 20).map((s) => {
+        const sl = String(s.lang || lang.iso2 || "").toUpperCase();
+        return {
+          url: s.url,
+          lang: sl,
+          name: s.subtitleFileName || s.fileName || s.movieReleaseName || `${meta.name}.${sl.toLowerCase() || "sub"}.srt`,
+          fps: s.fpsMilli ? `${(s.fpsMilli / 1000).toFixed(3).replace(/\.?0+$/, "")}fps` : ""
+        };
+      });
 
-      box.innerHTML = `<div class="calm-note">${esc(meta.name)} (${esc(meta.releaseInfo || "")}) · ${onlineSubResults.length} Arabic .srt</div>` +
+      const langDesc = lang.isAll ? "subtitles" : `${lang.label} .srt`;
+      box.innerHTML = `<div class="calm-note">${esc(meta.name)} (${esc(meta.releaseInfo || "")}) · ${onlineSubResults.length} ${esc(langDesc)}</div>` +
         onlineSubResults.map((s, idx) => `
           <button class="sheet-item tap-rim" data-dl-sub="${idx}">
             <span class="sheet-item-name">${esc(s.name)}</span>
-            <span class="ext-tag">${esc(s.fps || "SRT")}</span>
+            <span class="ext-tag">${esc(lang.isAll && s.lang ? s.lang : (s.fps || "SRT"))}</span>
           </button>`).join("");
     } catch {
       if (token === onlineSubSearchToken) {
@@ -4202,7 +4284,7 @@
     } else if (e.key === "Enter" && DOM.sheetBackdrop.classList.contains("open")) {
       const aid = document.activeElement?.id;
       if (aid === "renameInput") el("renameConfirmBtn")?.click();
-      else if (aid === "onlineSubQuery") el("onlineSubGoBtn")?.click();
+      else if (aid === "onlineSubQuery" || aid === "onlineSubLang") el("onlineSubGoBtn")?.click();
       else if (aid === "newFolderInput") el("mkdirGoBtn")?.click();
       else if (aid === "customSleepInput") el("customSleepBtn")?.click();
     }
@@ -4284,8 +4366,17 @@
       return;
     }
     if (e.target.closest("[data-sub-online]")) { openOnlineSubSheet(); return; }
+    const langChip = e.target.closest("[data-sub-lang-chip]");
+    if (langChip) {
+      const code = langChip.dataset.subLangChip;
+      const info = resolveSubLang(code);
+      const langInputEl = el("onlineSubLang");
+      if (langInputEl) langInputEl.value = info.isAll ? "" : info.label;
+      runOnlineSubSearch(el("onlineSubQuery")?.value || "", code);
+      return;
+    }
     if (e.target.closest("#onlineSubGoBtn")) {
-      runOnlineSubSearch(el("onlineSubQuery")?.value || "");
+      runOnlineSubSearch(el("onlineSubQuery")?.value || "", el("onlineSubLang")?.value || "all");
       return;
     }
     const dlSub = e.target.closest("[data-dl-sub]");
