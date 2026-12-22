@@ -2972,10 +2972,16 @@
       lastSaveSec = -1;
       syncTimeDisplay(resumeMs / 1000, estDurSec, true);
 
+      const keepFullscreen = !isAudio && !!inlineExo.isFullscreen;
+      const keepOrient = keepFullscreen
+        ? (window.innerWidth > window.innerHeight ? "landscape" : "portrait")
+        : "";
+      videoBox.classList.toggle("cinema-full", keepFullscreen);
+
       inlineExo = {
         active: true,
         isPlaying: true,
-        isFullscreen: !isAudio && inlineExo.isFullscreen,
+        isFullscreen: keepFullscreen,
         positionMs: resumeMs,
         durationMs: estDurSec * 1000,
         itemId: it.id,
@@ -2988,6 +2994,7 @@
       const exoOpts = {
         title: it.name,
         ...(!isAudio ? { slotElement: "#videoBox", uiElement: "#videoBox" } : {}),
+        ...(keepFullscreen ? { fullscreen: true, orientation: keepOrient } : {}),
         ...(resumeMs > 0 ? { startPositionMs: resumeMs } : {}),
         autoPlay: true,
         speed: SPEEDS[prefs.speedIdx] || 1,
