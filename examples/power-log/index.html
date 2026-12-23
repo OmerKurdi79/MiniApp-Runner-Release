@@ -1,0 +1,3518 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Power Log</title>
+<style>
+  :root {
+    --bg: #000000;
+    --card-top: #15191B;
+    --card-bot: #07090A;
+    --well: #040507;
+    --border: rgba(255, 255, 255, 0.14);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --rim: rgba(255, 255, 255, 0.24);
+    --text: #F5F7FA;
+    --text-2: #BEC6D4;
+    --muted: #8490A0;
+    --charge: #4ADE80;
+    --charge-bg: rgba(74, 222, 128, 0.13);
+    --charge-bd: rgba(74, 222, 128, 0.34);
+    --drain: #6EA8FE;
+    --drain-bg: rgba(110, 168, 254, 0.13);
+    --drain-bd: rgba(110, 168, 254, 0.32);
+    --sleep: #A78BFA;
+    --sleep-bg: rgba(167, 139, 250, 0.13);
+    --sleep-bd: rgba(167, 139, 250, 0.32);
+    --warn: #FBBF24;
+    --warn-bg: rgba(251, 191, 36, 0.12);
+    --danger: #F87171;
+    --danger-bg: rgba(248, 113, 113, 0.14);
+    --dock-bg: rgba(14, 18, 24, 0.56);
+    --ease-glide: cubic-bezier(0.16, 1, 0.3, 1);
+    --r-card: 22px;
+    --r-inner: 12px;
+    --r-pill: 999px;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", Tahoma, sans-serif;
+    line-height: 1.45;
+    min-height: 100%;
+    overscroll-behavior-y: none;
+  }
+
+  .app-shell {
+    position: relative;
+    max-width: 520px;
+    margin: 0 auto;
+    min-height: 100vh;
+    overflow-x: clip;
+    padding: 64px 14px 112px;
+  }
+
+  /* Numbers / Timestamps LTR Isolation */
+  .num {
+    direction: ltr;
+    unicode-bidi: isolate;
+    font-variant-numeric: tabular-nums;
+    display: inline-block;
+  }
+
+  .bidi-auto {
+    direction: auto;
+    unicode-bidi: plaintext;
+    text-align: start;
+  }
+
+  /* Top Bar (Smart Scroll-Reveal) */
+  .topbar {
+    position: fixed;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    width: 100%;
+    max-width: 520px;
+    height: 56px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    transition: transform 440ms var(--ease-glide), background 240ms ease;
+  }
+
+  .topbar.hidden-chrome {
+    transform: translateX(-50%) translateY(-110%);
+  }
+
+  .topbar.scrolled {
+    background: rgba(8, 10, 14, 0.82);
+    border-bottom-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .brand-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .brand-dot.live {
+    background: var(--charge);
+    box-shadow: 0 0 10px rgba(74, 222, 128, 0.65);
+    animation: livePulse 2.4s ease-in-out infinite;
+  }
+
+  .brand-dot.ok {
+    background: var(--drain);
+  }
+
+  @keyframes livePulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.48; }
+  }
+
+  .brand-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text);
+    cursor: pointer;
+    flex-shrink: 0;
+    touch-action: manipulation;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+
+  .icon-btn:active {
+    border-color: rgba(255, 255, 255, 0.46);
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .icon-btn.spinning svg {
+    animation: spin360 800ms linear infinite;
+  }
+
+  @keyframes spin360 {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-2);
+  }
+
+  .status-pill.ok {
+    color: var(--charge);
+    background: var(--charge-bg);
+    border-color: var(--charge-bd);
+  }
+
+  .status-pill.warn {
+    color: var(--warn);
+    background: var(--warn-bg);
+    border-color: rgba(251, 191, 36, 0.34);
+  }
+
+  /* Views (Instant 0ms snap, zero fade-in flicker!) */
+  .view {
+    display: none;
+  }
+  .view.active {
+    display: block;
+  }
+
+  /* Matte Carbon Cards */
+  .card {
+    position: relative;
+    background: linear-gradient(180deg, var(--card-top) 0%, var(--card-bot) 100%);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    padding: 15px;
+    margin-bottom: 12px;
+    box-shadow: inset 0 1px 0 var(--rim);
+    overflow: hidden;
+  }
+
+  /* Single Signature Comet Light on Hero Card */
+  .card.hero-comet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -60%;
+    width: 55%;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent, rgba(167, 139, 250, 0.9), rgba(255, 255, 255, 0.95), transparent);
+    animation: cometSweep 6.8s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  @keyframes cometSweep {
+    0% { left: -60%; opacity: 0; }
+    12% { opacity: 1; }
+    42% { left: 115%; opacity: 0.85; }
+    43%, 100% { left: 115%; opacity: 0; }
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  .card-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    letter-spacing: 0.01em;
+  }
+
+  .hero-num {
+    font-size: clamp(32px, 9.5vw, 44px);
+    font-weight: 800;
+    line-height: 1.1;
+    color: var(--text);
+    letter-spacing: -0.02em;
+    margin: 4px 0 6px;
+  }
+
+  .hero-unit {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-inline-start: 4px;
+  }
+
+  .hero-sub {
+    font-size: 13px;
+    color: var(--text-2);
+    margin: 0;
+  }
+
+  .hero-range-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: var(--well);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: var(--r-inner);
+    flex-wrap: wrap;
+  }
+
+  .range-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .badge.charge {
+    color: var(--charge);
+    background: var(--charge-bg);
+    border-color: var(--charge-bd);
+  }
+
+  .badge.drain {
+    color: var(--drain);
+    background: var(--drain-bg);
+    border-color: var(--drain-bd);
+  }
+
+  .badge.sleep {
+    color: var(--sleep);
+    background: var(--sleep-bg);
+    border-color: var(--sleep-bd);
+  }
+
+  .badge.warn {
+    color: var(--warn);
+    background: var(--warn-bg);
+    border-color: rgba(251, 191, 36, 0.34);
+  }
+
+  /* Two-Column Bento Metrics */
+  .bento-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .mini-card {
+    background: linear-gradient(180deg, var(--card-top) 0%, var(--card-bot) 100%);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 13px;
+    box-shadow: inset 0 1px 0 var(--rim);
+    min-width: 0;
+  }
+
+  .mini-val {
+    font-size: clamp(21px, 6vw, 26px);
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.15;
+    margin: 6px 0 3px;
+  }
+
+  .mini-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Interactive Multi-Lane Power Graph Stage */
+  .graph-range-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: nowrap;
+  }
+
+  .graph-range-row .card-label {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .graph-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: var(--well);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    padding: 3px;
+    flex-shrink: 0;
+  }
+
+  .g-chip {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    line-height: 1;
+    touch-action: manipulation;
+  }
+
+  .g-chip.active {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .graph-kpis {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 7px;
+    margin-bottom: 10px;
+  }
+
+  .g-kpi {
+    background: var(--well);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .g-kpi-val {
+    font-size: 13px;
+    font-weight: 800;
+    line-height: 1.2;
+    color: var(--text);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .g-kpi-lbl {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .graph-stage {
+    background: var(--well);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: var(--r-inner);
+    padding: 10px 8px 6px;
+    margin-top: 4px;
+    position: relative;
+    touch-action: pan-y;
+  }
+
+  .graph-readout {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11.5px;
+    color: var(--text-2);
+    min-height: 34px;
+    padding: 0 4px 6px;
+  }
+
+  .graph-readout-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .graph-readout-sub {
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  canvas#powerGraph {
+    width: 100%;
+    height: 236px;
+    display: block;
+    touch-action: none;
+  }
+
+  .graph-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--text-2);
+  }
+
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .leg-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  /* Filter / Preset Chips */
+  .chip-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+    touch-action: pan-x;
+    scrollbar-width: none;
+  }
+
+  .chip-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-2);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .chip.active {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text);
+    border-color: rgba(255, 255, 255, 0.34);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+
+  /* Timeline Session Rows */
+  .timeline-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .session-row {
+    position: relative;
+    background: linear-gradient(180deg, #121618 0%, #060809 100%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 12px 13px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  .session-row.is-charge {
+    border-inline-start: 3px solid var(--charge);
+  }
+
+  .session-row.is-off {
+    border-inline-start: 3px solid rgba(110, 168, 254, 0.45);
+  }
+
+  .session-row.is-sleep {
+    border-inline-start: 3px solid var(--sleep);
+  }
+
+  .session-ico {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .session-ico.charge {
+    color: var(--charge);
+    background: var(--charge-bg);
+  }
+
+  .session-ico.off {
+    color: var(--drain);
+    background: var(--drain-bg);
+  }
+
+  .session-ico.sleep {
+    color: var(--sleep);
+    background: var(--sleep-bg);
+  }
+
+  .session-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .session-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .session-times {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .session-dur {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .session-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 13px;
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1;
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    touch-action: manipulation;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+
+  .btn:active {
+    border-color: rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .btn.primary {
+    background: var(--charge-bg);
+    border-color: var(--charge-bd);
+    color: var(--charge);
+  }
+
+  .btn.danger {
+    background: var(--danger-bg);
+    border-color: rgba(248, 113, 113, 0.42);
+    color: var(--danger);
+  }
+
+  .btn.full {
+    width: 100%;
+  }
+
+  .btn.compact {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 12px;
+    border-radius: 10px;
+  }
+
+  /* Settings Rows */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .setting-row:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
+  }
+
+  .setting-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .setting-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .setting-desc {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  /* Toggle Switch */
+  .switch {
+    position: relative;
+    width: 48px;
+    height: 28px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background 200ms ease, border-color 200ms ease;
+  }
+
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #E2E8F0;
+    transition: transform 220ms var(--ease-glide), background 200ms ease;
+  }
+
+  .switch.on {
+    background: var(--charge-bg);
+    border-color: var(--charge-bd);
+  }
+
+  .switch.on::after {
+    transform: translateX(-20px);
+    background: var(--charge);
+  }
+
+  /* Empty / Shizuku Setup State */
+  .setup-banner {
+    background: linear-gradient(180deg, #171B1E 0%, #090B0C 100%);
+    border: 1px solid rgba(251, 191, 36, 0.3);
+    border-radius: var(--r-card);
+    padding: 15px;
+    margin-bottom: 12px;
+    box-shadow: inset 0 1px 0 rgba(251, 191, 36, 0.25);
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 28px 16px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 14px 2px 8px;
+  }
+
+  .section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-2);
+  }
+
+  .err-inline {
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: var(--danger-bg);
+    border: 1px solid rgba(248, 113, 113, 0.3);
+    color: #FCA5A5;
+    font-size: 12px;
+  }
+
+  /* Centered Icons-Only Liquid Glass Floating Capsule Dock (Nuvio-style scrubbing) */
+  .dock-wrap {
+    position: fixed;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    z-index: 50;
+    transition: transform 440ms var(--ease-glide);
+    pointer-events: none;
+  }
+
+  .dock-wrap.hidden-chrome {
+    transform: translateX(-50%) translateY(130%);
+  }
+
+  .dock-capsule {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    direction: ltr; /* deterministic pill physics left-to-right */
+    padding: 5px;
+    border-radius: 999px;
+    background: var(--dock-bg);
+    backdrop-filter: blur(22px) saturate(170%);
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 28px rgba(0, 0, 0, 0.58);
+    overflow: visible;
+    pointer-events: auto;
+    touch-action: none;
+    user-select: none;
+    transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dock-capsule.scrubbing {
+    transform: scale(1.045) translateY(-2px);
+  }
+
+  .dock-pill {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    height: 44px;
+    width: 56px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 0 16px rgba(110, 168, 254, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    pointer-events: none;
+    z-index: 1;
+    will-change: transform;
+  }
+
+  .dock-tooltip {
+    position: absolute;
+    bottom: 58px;
+    left: 0;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(16, 20, 26, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, 6px);
+    transition: opacity 200ms ease, transform 200ms ease;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6);
+  }
+
+  .dock-tooltip.visible {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .dock-btn {
+    position: relative;
+    z-index: 2;
+    width: 56px;
+    height: 44px;
+    border: none;
+    background: transparent;
+    color: #9AA6B6;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    cursor: pointer;
+    padding: 0;
+    pointer-events: none; /* handled cleanly on capsule pointer events */
+    will-change: transform, color;
+  }
+
+  .dock-btn svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .dock-btn.active {
+    color: var(--text);
+  }
+
+  .slim-progress {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 100%;
+    max-width: 520px;
+    height: 2px;
+    z-index: 45;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .slim-progress.active {
+    opacity: 1;
+  }
+
+  .slim-progress::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -40%;
+    width: 40%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, var(--charge), transparent);
+    animation: sweepBar 1.1s linear infinite;
+  }
+
+  @keyframes sweepBar {
+    from { left: -40%; }
+    to { left: 100%; }
+  }
+
+  .info-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .info-row:last-child { border-bottom: none; }
+
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Fixed Top Bar -->
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <span class="brand-dot" id="liveDot"></span>
+      <span class="brand-title" id="topTitle">شەحن و خەو</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill" id="shizukuPill">Shizuku...</span>
+      <button class="icon-btn" id="btnRefresh" aria-label="نوێکردنەوە">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <polyline points="21 3 21 9 15 9"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="slim-progress" id="slimProgress"></div>
+
+  <!-- VIEW 1: OVERVIEW -->
+  <main class="view active" id="view-overview">
+    <div id="setupArea"></div>
+
+    <!-- Hero Last Usage / Sleep Gap Card -->
+    <section class="card hero-comet" id="heroSleepCard">
+      <div class="card-head">
+        <span class="card-label" style="color: var(--sleep);">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <span id="heroGapLabel">ئاخر پشووی درێژ / کاتی خەو</span>
+        </span>
+        <span class="badge sleep" id="heroDrainBadge">—</span>
+      </div>
+      <div class="hero-num" id="heroGapValue">—</div>
+      <p class="hero-sub" id="heroGapSub">چاوەڕوانی خوێندنەوەی داتای سیستەم...</p>
+
+      <div class="hero-range-row">
+        <div class="range-time">
+          <span class="num" id="heroStartTime">--:--</span>
+          <span id="heroArrow" style="color: var(--muted); font-size: 12px;">→</span>
+          <span class="num" id="heroEndTime">--:--</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Two-Column Bento: Live Battery & Last/Current Charge -->
+    <section class="bento-2">
+      <div class="mini-card">
+        <span class="card-label" id="liveBatLabel">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="7" width="18" height="10" rx="2"/>
+            <line x1="22" y1="11" x2="22" y2="13"/>
+          </svg>
+          <span>پاتری ئێستا</span>
+        </span>
+        <div class="mini-val"><span class="num" id="liveLevel">—%</span></div>
+        <span class="mini-sub" id="liveStateSub">—</span>
+      </div>
+
+      <div class="mini-card">
+        <span class="card-label" style="color: var(--charge);">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+          <span>ئاخر شەحن / کارەبا</span>
+        </span>
+        <div class="mini-val"><span class="num" id="lastChargeDur">—</span></div>
+        <span class="mini-sub num" id="lastChargeRange">—</span>
+      </div>
+    </section>
+
+    <!-- Interactive Multi-Lane Power Graph -->
+    <section class="card">
+      <div class="graph-range-row">
+        <span class="card-label" id="graphTitleLabel">گراف · <span class="num">24</span>ک</span>
+        <div class="graph-chips" id="graphRangeChips">
+          <button class="g-chip" data-hours="6"><span class="num">6</span>ک</button>
+          <button class="g-chip" data-hours="12"><span class="num">12</span>ک</button>
+          <button class="g-chip active" data-hours="24"><span class="num">24</span>ک</button>
+          <button class="g-chip" data-hours="48"><span class="num">48</span>ک</button>
+        </div>
+      </div>
+
+      <div class="graph-kpis">
+        <div class="g-kpi">
+          <span class="g-kpi-lbl">پڕکراوە</span>
+          <span class="g-kpi-val num" style="color: var(--charge);" id="gKpiGain">—</span>
+        </div>
+        <div class="g-kpi">
+          <span class="g-kpi-lbl">دەردراوە</span>
+          <span class="g-kpi-val num" style="color: var(--drain);" id="gKpiDrain">—</span>
+        </div>
+        <div class="g-kpi">
+          <span class="g-kpi-lbl">شاشە کراوە</span>
+          <span class="g-kpi-val num" style="color: var(--drain);" id="gKpiScreen">—</span>
+        </div>
+        <div class="g-kpi">
+          <span class="g-kpi-lbl">خەو / بێکاری</span>
+          <span class="g-kpi-val num" style="color: var(--sleep);" id="gKpiSleep">—</span>
+        </div>
+      </div>
+
+      <div class="graph-stage">
+        <div class="graph-readout" id="graphReadout">
+          <div class="graph-readout-top">
+            <span>پەنجەت لەسەر گرافەکە بجوڵێنە بۆ بینینی هەموو وردەکارییەک</span>
+            <span class="badge" id="graphUpdatedBadge">—</span>
+          </div>
+          <div class="graph-readout-sub" id="graphReadoutSub">خەتی خوارەوە چالاکی شاشە و خەو و شەحن پیشان دەدات</div>
+        </div>
+        <canvas id="powerGraph"></canvas>
+      </div>
+      <div class="graph-legend">
+        <span class="leg-item"><i class="leg-dot" style="background: var(--charge);"></i> شەحن</span>
+        <span class="leg-item"><i class="leg-dot" style="background: var(--drain);"></i> شاشە کراوە</span>
+        <span class="leg-item"><i class="leg-dot" style="background: rgba(167,139,250,0.75);"></i> خەو / داخراو</span>
+      </div>
+    </section>
+
+    <!-- Quick Electricity Totals -->
+    <section class="card" id="summaryCard">
+      <div class="card-head" style="margin-bottom: 6px;">
+        <span class="card-label">کۆی کاتی شەحن و کارەبا</span>
+        <span class="badge" id="todayDateBadge">—</span>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">ئەمڕۆ بەشەحنەوە</span>
+        <strong id="sumTodayCharge">—</strong>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">دوێنێ بەشەحنەوە</span>
+        <strong id="sumYesterdayCharge">—</strong>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">ئاخر چالاکیی شاشە / ئەپ</span>
+        <strong class="num" id="sumLastUsageTime">—</strong>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">گەرمی / ڤۆڵتیە</span>
+        <strong class="num" id="sumTempVolt">—</strong>
+      </div>
+    </section>
+  </main>
+
+  <!-- VIEW 2: CHARGING & ELECTRICITY LOG -->
+  <main class="view" id="view-charging">
+    <div class="chip-row" id="chargeFilterRow">
+      <button class="chip active" data-cfilter="all">هەمووی</button>
+      <button class="chip" data-cfilter="charge">شەحن</button>
+      <button class="chip" data-cfilter="off">بێ کارەبا</button>
+      <button class="chip" data-cfilter="today">ئەمڕۆ</button>
+    </div>
+
+    <div class="bento-2">
+      <div class="mini-card">
+        <span class="card-label" style="color: var(--charge);">کۆی ماوەی شەحن</span>
+        <div class="mini-val"><span class="num" id="tabChargeTotal">—</span></div>
+        <span class="mini-sub" id="tabChargeCount">—</span>
+      </div>
+      <div class="mini-card">
+        <span class="card-label" style="color: var(--drain);">درێژترین بێ شەحن</span>
+        <div class="mini-val"><span class="num" id="tabLongestOff">—</span></div>
+        <span class="mini-sub" id="tabLongestOffRange">—</span>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <span class="section-title">کاتە وردەکانی کارەبا و شەحن</span>
+      <button class="btn compact" id="btnCopyCharge">کۆپیکردنی تۆمار</button>
+    </div>
+
+    <div class="timeline-list" id="chargeList">
+      <div class="empty-state">هیچ تۆمارێکی شەحن نەدۆزرایەوە.</div>
+    </div>
+  </main>
+
+  <!-- VIEW 3: IDLE / SLEEP & LAST USAGE LOG -->
+  <main class="view" id="view-idle">
+    <div class="chip-row" id="idleFilterRow">
+      <button class="chip" data-min="15"><span class="num">15+</span> خ</button>
+      <button class="chip active" data-min="30"><span class="num">30+</span> خ</button>
+      <button class="chip" data-min="60"><span class="num">1+</span> ک</button>
+      <button class="chip" data-min="120"><span class="num">2+</span> ک</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head" style="margin-bottom: 6px;">
+        <span class="card-label" style="color: var(--sleep);">ئاخر بەکارهێنانی تۆمارکراو</span>
+        <span class="badge sleep" id="lastUseAgoBadge">—</span>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">کاتی داخستنی شاشە</span>
+        <strong class="num" id="lastScreenOffVal">—</strong>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">ئەپە بەکارهاتووەکەی پێش خەو</span>
+        <strong class="bidi-auto" id="lastAppNameVal">—</strong>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">داتای سەرچاوە</span>
+        <span id="usageSourceLabel" style="color: var(--muted); font-size: 11.5px;">—</span>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <span class="section-title">ماوەکانی بێکاری و خەو</span>
+      <span class="badge" id="idleCountBadge">0</span>
+    </div>
+
+    <div class="timeline-list" id="idleList">
+      <div class="empty-state">هیچ ماوەیەکی بێکاری بەپێی ئەم فلتەرە نییە.</div>
+    </div>
+  </main>
+
+  <!-- VIEW 4: SETTINGS -->
+  <main class="view" id="view-settings">
+    <section class="card">
+      <div class="card-head" style="margin-bottom: 4px;">
+        <span class="card-label">پەیوەندی Shizuku و داتای سیستەم</span>
+        <span class="badge" id="settingsShizukuBadge">—</span>
+      </div>
+      <p class="hero-sub" style="margin-bottom: 12px;" id="settingsShizukuDesc">
+        بۆ خوێندنەوەی کاتی وردی شەحن، کارەبا و داخستنی شاشە لە <span class="num">dumpsys batterystats</span> و <span class="num">usagestats</span>.
+      </p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button class="btn primary full" id="btnResyncSettings">Refresh Now</button>
+      </div>
+      <div id="settingsErrorArea"></div>
+    </section>
+
+    <section class="card">
+      <div class="setting-row" style="align-items: flex-start; flex-direction: column; gap: 8px;">
+        <div class="setting-text">
+          <div class="setting-title" id="lblLangTitle">Language</div>
+          <div class="setting-desc" id="lblLangDesc">Switch between English and Sorani Kurdish</div>
+        </div>
+        <div class="chip-row" style="margin-bottom: 0;" id="settingsLangChips">
+          <button class="chip active" data-lang="en">English</button>
+          <button class="chip" data-lang="ckb">کوردی</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-text">
+          <div class="setting-title" id="lbl24hTitle">سیستەمی کاتژمێر <span class="num">24</span>ی</div>
+          <div class="setting-desc" id="lbl24hDesc">بۆ نموونە <span class="num">16:45</span> لە جیاتی <span class="num">4:45 PM</span></div>
+        </div>
+        <div class="switch on" id="sw24h" role="switch" aria-checked="true"></div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-text">
+          <div class="setting-title">نوێکردنەوەی خۆکار لە کردنەوە</div>
+          <div class="setting-desc">هەر کاتێک مینی ئاپەکەت کردەوە داتاکە نوێ بکاتەوە</div>
+        </div>
+        <div class="switch on" id="swAutoRefresh" role="switch" aria-checked="true"></div>
+      </div>
+
+      <div class="setting-row" style="align-items: flex-start; flex-direction: column; gap: 8px;">
+        <div class="setting-text">
+          <div class="setting-title">کەمترین ماوەی پشووی خەو</div>
+          <div class="setting-desc">بۆ دیاریکردنی ئاخر پشووی درێژ لە سەرەتای پەڕەی سەرەکی</div>
+        </div>
+        <div class="chip-row" style="margin-bottom: 0;" id="settingsSleepChips">
+          <button class="chip" data-sleepmin="15"><span class="num">15</span> خ</button>
+          <button class="chip active" data-sleepmin="30"><span class="num">30</span> خ</button>
+          <button class="chip" data-sleepmin="60"><span class="num">1</span> ک</button>
+          <button class="chip" data-sleepmin="120"><span class="num">2</span> ک</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head" style="margin-bottom: 6px;">
+        <span class="card-label">داتا و پاککردنەوە</span>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">ئاخر نوێکردنەوە</span>
+        <span class="num" id="lastSyncInfo">—</span>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">تۆمارەکانی پاتری</span>
+        <span class="num" id="eventCountInfo">0</span>
+      </div>
+      <div class="info-row">
+        <span style="color: var(--text-2);">بەکارهێنانی بیرگە</span>
+        <span class="num" id="storageSizeInfo">0 KB</span>
+      </div>
+      <div class="info-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+        <span style="color: var(--muted);font-size:11px;">نموونەی داتای خاو (بۆ پشکنین):</span>
+        <pre id="diagSample" style="margin:0;padding:8px;border-radius:8px;background:var(--well);border:1px solid rgba(255,255,255,0.08);font-size:10px;color:var(--text-2);white-space:pre-wrap;word-break:break-all;direction:ltr;text-align:left;max-height:110px;overflow:auto;">—</pre>
+      </div>
+      <div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap;">
+        <button class="btn compact" style="flex: 1;" id="btnCopyJson">کۆپی داتا</button>
+        <button class="btn danger compact" style="flex: 1;" id="btnClearCache">سڕینەوەی کاش</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Centered Icons-Only Liquid Glass Floating Capsule Dock -->
+  <nav class="dock-wrap" id="dockWrap" aria-label="ناڤیگەیشن">
+    <div class="dock-capsule" id="dockCapsule">
+      <div class="dock-tooltip" id="dockTooltip">پوختە</div>
+      <div class="dock-pill" id="dockPill"></div>
+
+      <button class="dock-btn active" data-tab="overview" data-label="پوختە" aria-label="پوختە">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 13h4l3-8 4 14 3-6h4"/>
+        </svg>
+      </button>
+      <button class="dock-btn" data-tab="charging" data-label="Charging" aria-label="Charging">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+        </svg>
+      </button>
+      <button class="dock-btn" data-tab="idle" data-label="Sleep" aria-label="Sleep">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+      <button class="dock-btn" data-tab="settings" data-label="ڕێکخستن" aria-label="ڕێکخستن">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+  </nav>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const bridge = window.Android || window.MiniApp || null;
+  const KEY_SETTINGS = "powerlog_settings_v1";
+  const KEY_CACHE = "powerlog_cache_v1";
+  const TAB_ORDER = ["overview", "charging", "idle", "settings"];
+
+  const KNOWN_APPS = {
+    "com.zhiliaoapp.musically": "TikTok",
+    "com.ss.android.ugc.trill": "TikTok",
+    "com.twitter.android": "X",
+    "com.facebook.katana": "Facebook",
+    "com.facebook.orca": "Messenger",
+    "com.whatsapp": "WhatsApp",
+    "org.telegram.messenger": "Telegram",
+    "com.instagram.android": "Instagram",
+    "com.google.android.youtube": "YouTube",
+    "app.revanced.android.youtube": "YouTube",
+    "app.morphe.android.youtube": "YouTube",
+    "app.morphe.manager": "Morphe",
+    "com.reddit.frontpage": "Reddit",
+    "com.android.chrome": "Chrome",
+    "com.termux": "Termux",
+    "com.snapchat.android": "Snapchat",
+    "com.viber.voip": "Viber",
+    "com.google.android.gm": "Gmail",
+    "com.google.android.apps.messaging": "Messages",
+    "com.google.android.googlequicksearchbox": "Google",
+    "com.android.settings": "Settings",
+    "com.android.vending": "Play Store",
+    "moe.shizuku.privileged.api": "Shizuku",
+    "com.hihonor.android.launcher": "Home",
+    "com.huawei.android.launcher": "Home",
+    "com.android.launcher3": "Home",
+    "com.sec.android.app.launcher": "Home",
+    "com.miui.home": "Home",
+    "com.example.miniapp": "MiniApp Runner",
+    "com.omerkurdi.miniapp": "MiniApp Runner",
+    "com.omerkurdi.miniapprunner": "MiniApp Runner"
+  };
+
+  let settings = loadJson(KEY_SETTINGS, {
+    use24h: true,
+    autoRefresh: true,
+    sleepMinMin: 30,
+    idleMin: 30,
+    graphHours: 24,
+    lang: "en"
+  });
+  const initialIdleMin = Number(settings.idleMin || settings.sleepMinMin) || 30;
+  settings.sleepMinMin = initialIdleMin;
+  settings.idleMin = initialIdleMin;
+  settings.graphHours = [6, 12, 24, 48].includes(Number(settings.graphHours)) ? Number(settings.graphHours) : 24;
+  settings.lang = settings.lang === "ckb" ? "ckb" : "en";
+  const isEn = () => settings.lang !== "ckb";
+
+  let state = {
+    tab: "overview",
+    cFilter: "all",
+    idleMin: initialIdleMin,
+    graphHours: settings.graphHours,
+    loading: false,
+    shizukuAvail: false,
+    shizukuPerm: false,
+    errorMsg: "",
+    nowMs: Date.now(),
+    live: null,
+    points: [],      // compact { t, l, c, s, p } for 24h graph
+    charges: [],     // { startMs, endMs, startLvl, endLvl, plug, ongoing }
+    offGaps: [],     // { startMs, endMs, startLvl, endLvl, ongoing }
+    idleGaps: [],    // { startMs, endMs, startLvl, endLvl, lastApp, ongoing, source }
+    lastScreenOff: null,
+    lastAppName: "",
+    usageSource: "",
+    syncedAt: 0,
+    eventCount: 0,
+    diagSample: ""
+  };
+
+  // Load cached data immediately (0ms instant start)
+  const cached = loadJson(KEY_CACHE, null);
+  if (cached && typeof cached === "object") {
+    Object.assign(state, {
+      live: cached.live || null,
+      points: Array.isArray(cached.points) ? cached.points : [],
+      charges: Array.isArray(cached.charges) ? cached.charges : [],
+      offGaps: Array.isArray(cached.offGaps) ? cached.offGaps : [],
+      idleGaps: Array.isArray(cached.idleGaps) ? cached.idleGaps : [],
+      lastScreenOff: cached.lastScreenOff || null,
+      lastAppName: cached.lastAppName || "",
+      usageSource: cached.usageSource || "",
+      syncedAt: cached.syncedAt || 0,
+      eventCount: cached.eventCount || 0,
+      diagSample: cached.diagSample || ""
+    });
+  }
+
+  /* ---------- Utilities ---------- */
+  function loadJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch { return fallback; }
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(KEY_SETTINGS, JSON.stringify(settings)); } catch {}
+  }
+
+  function saveCache() {
+    try {
+      // Keep localStorage lean (< 80 KB)
+      const payload = {
+        live: state.live,
+        points: state.points.slice(-480),
+        charges: state.charges.slice(0, 40),
+        offGaps: state.offGaps.slice(0, 40),
+        idleGaps: state.idleGaps.slice(0, 60),
+        lastScreenOff: state.lastScreenOff,
+        lastAppName: state.lastAppName,
+        usageSource: state.usageSource,
+        syncedAt: state.syncedAt,
+        eventCount: state.eventCount,
+        diagSample: (state.diagSample || "").slice(0, 600)
+      };
+      localStorage.setItem(KEY_CACHE, JSON.stringify(payload));
+    } catch {}
+  }
+
+  function parseBridgeJson(res) {
+    if (res == null) return null;
+    if (typeof res === "object") return res;
+    try { return JSON.parse(res); } catch { return { stdout: String(res), success: true }; }
+  }
+
+  function pad2(n) { return String(Math.floor(Math.max(0, n))).padStart(2, "0"); }
+
+  function formatDateNum(ms) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function formatTime(ms) {
+    if (!ms || !isFinite(ms)) return "--:--";
+    const d = new Date(ms);
+    let h = d.getHours();
+    const m = pad2(d.getMinutes());
+    if (settings.use24h) return `${pad2(h)}:${m}`;
+    const suf = h >= 12 ? "PM" : "AM";
+    h = h % 12 || 12;
+    return `${h}:${m} ${suf}`;
+  }
+
+  function formatDayTag(ms) {
+    const today = formatDateNum(Date.now());
+    const yday = formatDateNum(Date.now() - 86400000);
+    const key = formatDateNum(ms);
+    if (key === today) return isEn() ? "Today" : "ئەمڕۆ";
+    if (key === yday) return isEn() ? "Yesterday" : "دوێنێ";
+    return key.slice(5); // MM-DD (numeric)
+  }
+
+  function formatDurShort(ms) {
+    if (!ms || ms < 0) return isEn() ? "0m" : "0 خ";
+    const totalMin = Math.floor(ms / 60000);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (isEn()) {
+      if (h > 0 && m > 0) return `${h}h ${m}m`;
+      if (h > 0) return `${h}h`;
+      if (m > 0) return `${m}m`;
+      return "< 1m";
+    }
+    if (h > 0 && m > 0) return `${h} ک ${m} خ`;
+    if (h > 0) return `${h} ک`;
+    if (m > 0) return `${m} خ`;
+    return "کەمتر لە خولەکێک";
+  }
+
+  function formatDurHtml(ms) {
+    if (!ms || ms < 0) return isEn() ? `<span class="num">0m</span>` : `<span class="num">0</span> خ`;
+    const totalMin = Math.floor(ms / 60000);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (isEn()) {
+      if (h > 0 && m > 0) return `<span class="num">${h}h ${m}m</span>`;
+      if (h > 0) return `<span class="num">${h}h</span>`;
+      if (m > 0) return `<span class="num">${m}m</span>`;
+      return `<span class="num">&lt;1m</span>`;
+    }
+    if (h > 0 && m > 0) return `<span class="num">${h}</span> ک <span class="num">${m}</span> خ`;
+    if (h > 0) return `<span class="num">${h}</span> ک`;
+    if (m > 0) return `<span class="num">${m}</span> خ`;
+    return `کەمتر لە <span class="num">1</span> خ`;
+  }
+
+  function formatDurNum(ms) {
+    if (!ms || ms < 0) return "0h 0m";
+    const totalMin = Math.floor(ms / 60000);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h > 0 && m > 0) return `${h}h ${m}m`;
+    if (h > 0) return `${h}h`;
+    return `${m}m`;
+  }
+
+  function niceAppName(pkg) {
+    if (!pkg) return "";
+    if (KNOWN_APPS[pkg]) return KNOWN_APPS[pkg];
+    if (pkg.toLowerCase().includes("miniapp")) return "MiniApp Runner";
+    if (pkg.includes("launcher") || pkg.includes("home")) return "Home";
+    if (pkg.includes("systemui")) return "System UI";
+    // Handle AI Studio / generated packages like com.aistudio.keyflow.vtxpqn -> Keyflow
+    const aiMatch = pkg.match(/^com\.aistudio\.([a-z0-9_]+)\.[a-z0-9]{4,}$/i);
+    if (aiMatch) {
+      const w = aiMatch[1];
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }
+    const parts = pkg.split(".").filter(p => p && !["com", "org", "net", "app", "android", "google", "apps", "module", "providers"].includes(p));
+    const pick = parts[parts.length - 1] || pkg;
+    return pick.charAt(0).toUpperCase() + pick.slice(1);
+  }
+
+  function plugLabel(plug) {
+    if (plug === "ac") return isEn() ? "AC Power" : "کارەبا (AC)";
+    if (plug === "usb") return "USB";
+    if (plug === "wireless") return isEn() ? "Wireless" : "بێتەل";
+    return isEn() ? "Charging" : "شەحن";
+  }
+
+  function chargeSpeedBadge(pctPerHour) {
+    if (pctPerHour >= 70) return { label: "زۆر خێرا", cls: "charge" };
+    if (pctPerHour >= 40) return { label: "خێرا", cls: "charge" };
+    if (pctPerHour >= 20) return { label: "مامناوەند", cls: "drain" };
+    return { label: "هێواش", cls: "warn" };
+  }
+
+  function esc(str) {
+    return String(str || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function copyText(txt, btnEl, origLabel) {
+    const done = () => {
+      if (!btnEl) return;
+      btnEl.textContent = isEn() ? "Copied ✓" : "کۆپی کرا ✓";
+      setTimeout(() => { btnEl.textContent = origLabel; }, 1600);
+    };
+    if (bridge && typeof bridge.copyToClipboard === "function") {
+      try { bridge.copyToClipboard(txt); done(); return; } catch {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(() => {});
+    }
+  }
+
+  function hapticTick(ms = 8) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(ms);
+    } catch {}
+  }
+
+  /* ---------- Shizuku Check & Command ---------- */
+  function checkShizukuStatus() {
+    if (!bridge || typeof bridge.isShizukuAvailable !== "function") {
+      state.shizukuAvail = false;
+      state.shizukuPerm = false;
+      return;
+    }
+    try {
+      state.shizukuAvail = !!bridge.isShizukuAvailable();
+      state.shizukuPerm = state.shizukuAvail && !!bridge.isShizukuPermissionGranted();
+    } catch {
+      state.shizukuAvail = false;
+      state.shizukuPerm = false;
+    }
+  }
+
+  window.onPowerLogShizukuPerm = (res) => {
+    const obj = parseBridgeJson(res);
+    checkShizukuStatus();
+    if ((obj && obj.granted) || state.shizukuPerm) {
+      state.errorMsg = "";
+      refreshAll();
+    } else {
+      state.errorMsg = "ڕێپێدانی Shizuku ڕەتکرایەوە.";
+      renderAll();
+    }
+  };
+
+  function runShizukuCmd(cmd, timeoutMs) {
+    const tMs = (timeoutMs && Number(timeoutMs) > 0) ? Math.floor(Number(timeoutMs)) : 60000;
+    if (bridge && typeof bridge.runShizukuAsync === "function") {
+      return bridge.runShizukuAsync(cmd, tMs);
+    }
+    return new Promise((resolve, reject) => {
+      if (!bridge || typeof bridge.runShizuku !== "function") {
+        reject(new Error("ئامرازی Shizuku هێشتا ئامادە نییە."));
+        return;
+      }
+      const cbName = "__plShizukuCb_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+      const timer = setTimeout(() => {
+        try { delete window[cbName]; } catch {}
+        reject(new Error("کاتی وەڵامی Shizuku تەواو بوو."));
+      }, tMs);
+      window[cbName] = (res) => {
+        clearTimeout(timer);
+        try { delete window[cbName]; } catch {}
+        resolve(res);
+      };
+      try {
+        if (bridge.runShizuku.length >= 3) {
+          bridge.runShizuku(cmd, tMs, cbName);
+        } else {
+          bridge.runShizuku(cmd, cbName);
+        }
+      } catch (e) {
+        clearTimeout(timer);
+        try { delete window[cbName]; } catch {}
+        reject(e);
+      }
+    });
+  }
+
+  function hasShizukuFiltered() {
+    return !!(bridge && (typeof bridge.runShizukuFilteredAsync === "function" || typeof bridge.runShizukuFiltered === "function"));
+  }
+
+  function runShizukuFilteredCmd(cmd, regex, tailLines, timeoutMs) {
+    const limit = tailLines || 2000;
+    const tMs = timeoutMs || 60000;
+    if (bridge && typeof bridge.runShizukuFilteredAsync === "function") {
+      return bridge.runShizukuFilteredAsync(cmd, regex, limit, tMs);
+    }
+    return new Promise((resolve, reject) => {
+      if (!bridge || typeof bridge.runShizukuFiltered !== "function") {
+        reject(new Error("runShizukuFiltered بەردەست نییە."));
+        return;
+      }
+      const cbName = "__plShizukuFCb_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+      const timer = setTimeout(() => {
+        try { delete window[cbName]; } catch {}
+        reject(new Error("کاتی وەڵامی Shizuku تەواو بوو."));
+      }, tMs + 5000);
+      window[cbName] = (res) => {
+        clearTimeout(timer);
+        try { delete window[cbName]; } catch {}
+        resolve(res);
+      };
+      try {
+        bridge.runShizukuFiltered(cmd, String(regex || ""), limit, tMs, cbName);
+      } catch (e) {
+        clearTimeout(timer);
+        try { delete window[cbName]; } catch {}
+        reject(e);
+      }
+    });
+  }
+
+  function requestShizuku() {
+    if (!bridge || typeof bridge.requestShizukuPermission !== "function") {
+      state.errorMsg = "ئەم ئاپە دەبێت لەناو MiniApp Runner بکرێتەوە بۆ بەکارهێنانی Shizuku.";
+      renderAll();
+      return;
+    }
+    checkShizukuStatus();
+    if (!state.shizukuAvail) {
+      state.errorMsg = "Shizuku کار ناکات — سەرەتا ئەپی Shizuku لە مۆبایلەکەت Start بکە.";
+      renderAll();
+      return;
+    }
+    state.errorMsg = "";
+    try {
+      bridge.requestShizukuPermission("onPowerLogShizukuPerm");
+    } catch (e) {
+      state.errorMsg = "هەڵە لە داواکردنی Shizuku: " + (e.message || e);
+      renderAll();
+    }
+  }
+
+  /* ---------- Parsers for Android dumpsys ---------- */
+  function parseOffsetMs(tok) {
+    if (!tok || tok === "0") return 0;
+    const s = tok.replace(/^\+/, "");
+    let total = 0;
+    const d = s.match(/(\d+)d/); if (d) total += Number(d[1]) * 86400000;
+    const h = s.match(/(\d+)h/); if (h) total += Number(h[1]) * 3600000;
+    const m = s.match(/(\d+)m(?!s)/); if (m) total += Number(m[1]) * 60000;
+    const sec = s.match(/(\d+)s/); if (sec) total += Number(sec[1]) * 1000;
+    const ms = s.match(/(\d+)ms/); if (ms) total += Number(ms[1]);
+    return total;
+  }
+
+  function parseBatterystatsStamp(str) {
+    // 2026-12-22-18-30-15
+    const m = str.match(/(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})/);
+    if (!m) return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  }
+
+  function parseUsageStamp(str) {
+    // 2026-12-23 02:14:35
+    const m = str.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+    if (!m) return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  }
+
+  function splitSections(raw) {
+    const out = { NOW: "", ANCHOR: "", BAT: "", HIST: "", USAGE: "" };
+    const regex = /===(NOW|ANCHOR|BAT|HIST|USAGE)===/g;
+    let m;
+    const marks = [];
+    while ((m = regex.exec(raw)) !== null) {
+      marks.push({ name: m[1], start: m.index + m[0].length, at: m.index });
+    }
+    for (let i = 0; i < marks.length; i++) {
+      const end = i + 1 < marks.length ? marks[i + 1].at : raw.length;
+      out[marks[i].name] = raw.slice(marks[i].start, end).trim();
+    }
+    return out;
+  }
+
+  function parseLiveBattery(txt) {
+    if (!txt) return null;
+    const get = (re) => { const m = txt.match(re); return m ? m[1].trim() : null; };
+    const level = Number(get(/level:\s*(\d+)/));
+    const scale = Number(get(/scale:\s*(\d+)/)) || 100;
+    const statusCode = Number(get(/status:\s*(\d+)/));
+    const ac = /AC powered:\s*true/i.test(txt);
+    const usb = /USB powered:\s*true/i.test(txt);
+    const wl = /Wireless powered:\s*true/i.test(txt);
+    const tempRaw = Number(get(/temperature:\s*(\d+)/));
+    const voltRaw = Number(get(/voltage:\s*(\d+)/));
+    const plug = ac ? "ac" : usb ? "usb" : wl ? "wireless" : "none";
+    const charging = plug !== "none" || statusCode === 2 || statusCode === 5;
+    return {
+      level: isFinite(level) ? Math.round((level / scale) * 100) : null,
+      charging,
+      plug,
+      statusCode,
+      tempC: isFinite(tempRaw) && tempRaw > 0 ? tempRaw / 10 : null,
+      voltMv: isFinite(voltRaw) && voltRaw > 0 ? voltRaw : null
+    };
+  }
+
+  function parseWallClockDate(str, nowMs) {
+    // Supports: "2026-12-22-18-30-15" OR "2026-12-22 18:30:15" OR "12-22 18:30:15.123"
+    let m = str.match(/(\d{4})-(\d{2})-(\d{2})[- T](\d{2})[-:](\d{2})[-:](\d{2})/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+    m = str.match(/^(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?/);
+    if (m) {
+      const nowD = new Date(nowMs);
+      let yr = nowD.getFullYear();
+      let ts = new Date(yr, +m[1] - 1, +m[2], +m[3], +m[4], +m[5], m[6] ? +m[6].slice(0,3) : 0).getTime();
+      if (ts > nowMs + 86400000) ts = new Date(yr - 1, +m[1] - 1, +m[2], +m[3], +m[4], +m[5]).getTime();
+      return ts;
+    }
+    return null;
+  }
+
+  function parseBatteryHistory(anchorTxt, histTxt, nowMs) {
+    const anchors = [];
+    const scanAnchorLines = (txt) => {
+      if (!txt) return;
+      for (const line of txt.split("\n")) {
+        const tm = line.match(/(?:RESET:)?TIME:\s*(\d{4}-\d{2}-\d{2}[- T]\d{2}[-:]\d{2}[-:]\d{2})/);
+        if (tm) {
+          const ep = parseWallClockDate(tm[1], nowMs);
+          if (!ep) continue;
+          const om = line.match(/^\s*(\+[0-9dhms]+|0)\b/);
+          const off = om ? parseOffsetMs(om[1]) : 0;
+          anchors.push({ off, ep });
+        }
+      }
+    };
+    scanAnchorLines(anchorTxt);
+    scanAnchorLines(histTxt);
+    anchors.sort((a, b) => a.off - b.off);
+
+    const uniqAnchors = [];
+    for (const a of anchors) {
+      if (!uniqAnchors.length || Math.abs(uniqAnchors[uniqAnchors.length - 1].off - a.off) > 500) {
+        uniqAnchors.push(a);
+      }
+    }
+
+    // First pass: extract raw entries (supports delta format AND wall-clock MM-DD HH:MM:SS format!)
+    const lines = histTxt ? histTxt.split("\n") : [];
+    const rawEntries = [];
+    let maxOffset = 0;
+
+    for (const line of lines) {
+      if (!line || line.length < 4) continue;
+      if (/^(Battery History|Total run time|START|SHUTDOWN|RESET:TIME|TIME:|Per-PID|Statistics)/i.test(line.trim())) continue;
+
+      let off = null;
+      let directTs = null;
+      let rest = "";
+
+      // Format A: delta offset "+12m34s567ms (2) 085 ..." or "0 (14) 085 ..."
+      const dm = line.match(/^\s*(\+[0-9dhms]+|0)\s+(?:\(\d+\)\s+)?(.*)$/);
+      if (dm) {
+        off = parseOffsetMs(dm[1]);
+        if (off > maxOffset) maxOffset = off;
+        rest = dm[2] || "";
+      } else {
+        // Format B: wall-clock "12-22 18:30:15.123 085 ..." (Android 13-16 / MagicOS)
+        const wm = line.match(/^\s*(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+(?:\(\d+\)\s+)?(.*)$/);
+        if (wm) {
+          directTs = parseWallClockDate(wm[1], nowMs);
+          rest = wm[2] || "";
+        }
+      }
+      if (off === null && directTs === null) continue;
+
+      let lvl = null;
+      const lvlM = rest.match(/^(\d{1,3})\s+(.*)$/) || rest.match(/^(\d{1,3})$/);
+      if (lvlM) {
+        const cand = parseInt(lvlM[1], 10);
+        if (cand >= 0 && cand <= 100) {
+          lvl = cand;
+          rest = lvlM[2] || "";
+        }
+      }
+      // Only keep lines with a level or relevant power/screen keywords
+      if (lvl === null && !/(plug=|status=|\+plugged|\-plugged|\+screen|\-screen|charge=)/i.test(rest)) {
+        continue;
+      }
+      rawEntries.push({ off, directTs, lvl, rest });
+    }
+
+    function offsetToEpoch(off) {
+      if (uniqAnchors.length) {
+        let chosen = uniqAnchors[0];
+        for (const a of uniqAnchors) {
+          if (a.off <= off) chosen = a;
+          else break;
+        }
+        return chosen.ep + (off - chosen.off);
+      }
+      // Ultimate fallback: anchor the latest offset directly to nowMs so we NEVER return 0 events!
+      return nowMs - (maxOffset - off);
+    }
+
+    const events = [];
+    let curPlug = "none";
+    let curCharging = false;
+    let curScreen = true;
+    let curLvl = null;
+
+    for (const r of rawEntries) {
+      if (r.lvl !== null) curLvl = r.lvl;
+      const rest = r.rest;
+
+      const plugM = rest.match(/plug=([a-z]+)/i);
+      if (plugM) {
+        curPlug = plugM[1].toLowerCase();
+        curCharging = curPlug !== "none";
+      }
+      if (/\+plugged\b/i.test(rest)) {
+        curCharging = true;
+        if (curPlug === "none") curPlug = "ac";
+      }
+      if (/\-plugged\b/i.test(rest)) {
+        curCharging = false;
+        curPlug = "none";
+      }
+      const stM = rest.match(/status=([a-z\-]+)/i);
+      if (stM) {
+        const sv = stM[1].toLowerCase();
+        if (sv === "charging" || sv === "full") curCharging = true;
+        else if (sv === "discharging" || sv === "not-charging") {
+          if (curPlug === "none") curCharging = false;
+        }
+      }
+
+      let screenChanged = false;
+      if (/\+screen\b/i.test(rest)) { curScreen = true; screenChanged = true; }
+      if (/\-screen\b/i.test(rest)) { curScreen = false; screenChanged = true; }
+
+      const ep = r.directTs !== null ? r.directTs : offsetToEpoch(r.off);
+      if (!ep || !isFinite(ep)) continue;
+
+      events.push({
+        off: r.off || 0,
+        t: ep,
+        l: curLvl,
+        c: curCharging,
+        p: curPlug,
+        s: curScreen,
+        sc: screenChanged,
+        chgFlag: !!plugM || /\+plugged|\-plugged/i.test(rest) || !!stM
+      });
+    }
+
+    if (events.length) {
+      const lastT = events[events.length - 1].t;
+      if (lastT > nowMs + 10 * 60000) {
+        const shift = lastT - nowMs;
+        for (const e of events) e.t -= shift;
+      }
+    }
+    return events;
+  }
+
+  function parseUsageStats(usageTxt, nowMs) {
+    if (!usageTxt) return { screenEvents: [], appEvents: [] };
+    const screenEvents = [];
+    const appEvents = [];
+    for (const line of usageTxt.split("\n")) {
+      const tm = line.match(/time="([^"]+)"/);
+      if (!tm) continue;
+      const t = parseUsageStamp(tm[1]);
+      if (!t || t > nowMs + 120000) continue;
+      const typeM = line.match(/type=([A-Z_]+)/);
+      const pkgM = line.match(/package=([^\s"]+)/);
+      const type = typeM ? typeM[1] : "";
+      const pkg = pkgM ? pkgM[1] : "";
+
+      if (type === "SCREEN_INTERACTIVE" || type === "KEYGUARD_HIDDEN") {
+        screenEvents.push({ t, on: true, pkg });
+      } else if (type === "SCREEN_NON_INTERACTIVE") {
+        screenEvents.push({ t, on: false, pkg });
+      } else if (type === "ACTIVITY_RESUMED" || type === "MOVE_TO_FOREGROUND") {
+        if (pkg && !pkg.includes("launcher") && !pkg.includes("systemui")) {
+          appEvents.push({ t, pkg, name: niceAppName(pkg) });
+        }
+      }
+    }
+    screenEvents.sort((a, b) => a.t - b.t);
+    appEvents.sort((a, b) => a.t - b.t);
+    return { screenEvents, appEvents };
+  }
+
+  function findLastAppBefore(appEvents, ts) {
+    let best = null;
+    for (const a of appEvents) {
+      if (a.t <= ts + 15000) best = a;
+      else break;
+    }
+    return best ? best.name : "";
+  }
+
+  function findClosestLevel(events, ts) {
+    if (!events.length) return null;
+    let best = events[0];
+    let diff = Math.abs(events[0].t - ts);
+    for (const e of events) {
+      const d = Math.abs(e.t - ts);
+      if (d < diff) { diff = d; best = e; }
+      if (e.t > ts && d > diff) break;
+    }
+    if (diff > 6 * 3600000) return null;
+    return best && best.l != null ? best.l : null;
+  }
+
+  function buildSessions(events, usage, live, nowMs) {
+    const cutoff = nowMs - 48 * 3600000;
+    const recent = events.filter(e => e.t >= cutoff);
+
+    // 1. Build Charging Sessions & Unplugged Gaps (tracking real active charge to peak / 80% / 100%)
+    const charges = [];
+    let cur = null;
+    for (const e of recent) {
+      if (e.c && !cur) {
+        cur = {
+          startMs: e.t,
+          endMs: e.t,
+          startLvl: e.l,
+          endLvl: e.l,
+          peakLvl: e.l != null ? e.l : -1,
+          activeEndMs: e.t,
+          reached80Ms: null,
+          reached100Ms: null,
+          plug: e.p !== "none" ? e.p : "ac",
+          ongoing: false
+        };
+      } else if (e.c && cur) {
+        cur.endMs = e.t;
+        if (e.l != null) {
+          if (cur.startLvl == null) cur.startLvl = e.l;
+          if (cur.reached80Ms === null && cur.startLvl < 80 && e.l >= 80) cur.reached80Ms = e.t;
+          if (cur.reached100Ms === null && cur.startLvl < 100 && e.l >= 100) cur.reached100Ms = e.t;
+          if (e.l > cur.peakLvl) {
+            cur.peakLvl = e.l;
+            cur.activeEndMs = e.t;
+          }
+          cur.endLvl = e.l;
+        }
+        if (e.p !== "none") cur.plug = e.p;
+      } else if (!e.c && cur) {
+        cur.endMs = e.t;
+        if (e.l != null) {
+          if (cur.startLvl == null) cur.startLvl = e.l;
+          if (cur.reached80Ms === null && cur.startLvl < 80 && e.l >= 80) cur.reached80Ms = e.t;
+          if (cur.reached100Ms === null && cur.startLvl < 100 && e.l >= 100) cur.reached100Ms = e.t;
+          if (e.l > cur.peakLvl) {
+            cur.peakLvl = e.l;
+            cur.activeEndMs = e.t;
+          }
+          cur.endLvl = e.l;
+        }
+        if (cur.endMs - cur.startMs >= 60000) {
+          charges.push(cur);
+        }
+        cur = null;
+      }
+    }
+    if (cur) {
+      cur.endMs = nowMs;
+      cur.ongoing = !!(live ? live.charging : true);
+      if (live && live.level != null) {
+        if (cur.startLvl == null) cur.startLvl = live.level;
+        if (cur.reached80Ms === null && cur.startLvl < 80 && live.level >= 80) cur.reached80Ms = nowMs;
+        if (cur.reached100Ms === null && cur.startLvl < 100 && live.level >= 100) cur.reached100Ms = nowMs;
+        if (live.level > cur.peakLvl) {
+          cur.peakLvl = live.level;
+          cur.activeEndMs = nowMs;
+        }
+        cur.endLvl = live.level;
+      }
+      if (cur.endMs - cur.startMs >= 60000 || cur.ongoing) charges.push(cur);
+    }
+
+    // Merge tiny flickers (< 2 min apart)
+    const mergedCharges = [];
+    for (const c of charges) {
+      const prev = mergedCharges[mergedCharges.length - 1];
+      if (prev && c.startMs - prev.endMs < 120000) {
+        prev.endMs = c.endMs;
+        prev.endLvl = c.endLvl;
+        prev.ongoing = c.ongoing;
+        if (c.plug !== "none") prev.plug = c.plug;
+        if (prev.reached80Ms === null && c.reached80Ms !== null) prev.reached80Ms = c.reached80Ms;
+        if (prev.reached100Ms === null && c.reached100Ms !== null) prev.reached100Ms = c.reached100Ms;
+        if ((c.peakLvl ?? -1) > (prev.peakLvl ?? -1)) {
+          prev.peakLvl = c.peakLvl;
+          prev.activeEndMs = c.activeEndMs;
+        }
+      } else {
+        mergedCharges.push({ ...c });
+      }
+    }
+
+    // Unplugged / Electricity-off gaps between charging sessions
+    const offGaps = [];
+    for (let i = 0; i < mergedCharges.length; i++) {
+      const a = mergedCharges[i];
+      const b = mergedCharges[i + 1];
+      if (b && b.startMs - a.endMs >= 120000) {
+        offGaps.push({
+          startMs: a.endMs,
+          endMs: b.startMs,
+          startLvl: a.endLvl,
+          endLvl: b.startLvl,
+          ongoing: false
+        });
+      }
+    }
+    if (mergedCharges.length) {
+      const last = mergedCharges[mergedCharges.length - 1];
+      if (!last.ongoing && nowMs - last.endMs >= 120000) {
+        offGaps.push({
+          startMs: last.endMs,
+          endMs: nowMs,
+          startLvl: last.endLvl,
+          endLvl: live && live.level != null ? live.level : findClosestLevel(recent, nowMs),
+          ongoing: true
+        });
+      }
+    }
+
+    // 2. Build Idle / Sleep Gaps (prefer usagestats, fallback to batterystats)
+    let screenTimeline = [];
+    let usageSource = "";
+    if (usage.screenEvents && usage.screenEvents.length >= 2) {
+      screenTimeline = usage.screenEvents.map(e => ({ t: e.t, on: e.on }));
+      usageSource = "usagestats (وردی بەرز)";
+    } else {
+      const bsScreen = recent.filter(e => e.sc).map(e => ({ t: e.t, on: e.s }));
+      screenTimeline = bsScreen;
+      usageSource = bsScreen.length ? "batterystats" : "بەردەست نییە";
+    }
+
+    const idleGaps = [];
+    let offStart = null;
+    for (const ev of screenTimeline) {
+      if (!ev.on && offStart === null) {
+        offStart = ev.t;
+      } else if (ev.on && offStart !== null) {
+        if (ev.t - offStart >= 60000) {
+          idleGaps.push({
+            startMs: offStart,
+            endMs: ev.t,
+            startLvl: findClosestLevel(recent, offStart),
+            endLvl: findClosestLevel(recent, ev.t),
+            lastApp: findLastAppBefore(usage.appEvents, offStart),
+            ongoing: false,
+            source: usageSource
+          });
+        }
+        offStart = null;
+      }
+    }
+    if (offStart !== null && nowMs - offStart >= 60000) {
+      idleGaps.push({
+        startMs: offStart,
+        endMs: nowMs,
+        startLvl: findClosestLevel(recent, offStart),
+        endLvl: live && live.level != null ? live.level : findClosestLevel(recent, nowMs),
+        lastApp: findLastAppBefore(usage.appEvents, offStart),
+        ongoing: true,
+        source: usageSource
+      });
+    }
+
+    // Last screen-off timestamp overall
+    let lastScreenOff = null;
+    for (let i = screenTimeline.length - 1; i >= 0; i--) {
+      if (!screenTimeline[i].on) { lastScreenOff = screenTimeline[i].t; break; }
+    }
+    const lastAppName = usage.appEvents && usage.appEvents.length
+      ? usage.appEvents[usage.appEvents.length - 1].name
+      : "";
+
+    // 3. Compact 48h Graph Points (keeps full transitions + 5-min buckets up to 480 pts)
+    const gStart = nowMs - 48 * 3600000;
+    const gEvents = recent.filter(e => e.t >= gStart && e.l != null);
+    const points = [];
+    const stepMs = 5 * 60000; // 5-minute buckets + always keep state transitions
+    let lastPushT = 0;
+    let lastC = null;
+    let lastS = null;
+    for (const e of gEvents) {
+      const stateChanged = e.c !== lastC || e.s !== lastS;
+      if (!points.length || stateChanged || e.t - lastPushT >= stepMs) {
+        points.push({ t: e.t, l: e.l, c: e.c ? 1 : 0, s: e.s ? 1 : 0, p: e.p });
+        lastPushT = e.t;
+        lastC = e.c;
+        lastS = e.s;
+      }
+    }
+    if (live && live.level != null) {
+      points.push({ t: nowMs, l: live.level, c: live.charging ? 1 : 0, s: 1, p: live.plug });
+    }
+
+    // Sort newest first for lists
+    mergedCharges.sort((a, b) => b.startMs - a.startMs);
+    offGaps.sort((a, b) => b.startMs - a.startMs);
+    idleGaps.sort((a, b) => b.startMs - a.startMs);
+
+    return {
+      charges: mergedCharges,
+      offGaps,
+      idleGaps,
+      points,
+      lastScreenOff,
+      lastAppName,
+      usageSource
+    };
+  }
+
+  /* ---------- Refresh Engine ---------- */
+  async function readWebBatteryFallback() {
+    if (!navigator.getBattery) return null;
+    try {
+      const b = await navigator.getBattery();
+      return {
+        level: Math.round(b.level * 100),
+        charging: !!b.charging,
+        plug: b.charging ? "ac" : "none",
+        tempC: null,
+        voltMv: null
+      };
+    } catch { return null; }
+  }
+
+  function setLoadingUi(on) {
+    const btn = document.getElementById("btnRefresh");
+    const bar = document.getElementById("slimProgress");
+    if (btn) btn.classList.toggle("spinning", !!on);
+    if (bar) bar.classList.toggle("active", !!on);
+  }
+
+  async function refreshPower() {
+    if (state.loading) return;
+    checkShizukuStatus();
+    state.loading = true;
+    state.errorMsg = "";
+    setLoadingUi(true);
+
+    try {
+      if (!state.shizukuAvail || !state.shizukuPerm) {
+        const wb = await readWebBatteryFallback();
+        if (wb) state.live = wb;
+        state.nowMs = Date.now();
+        renderAll();
+        return;
+      }
+
+      let nowRaw = "", batTxt = "", histTxt = "", usageTxt = "";
+      let diagMeta = "";
+
+      if (hasShizukuFiltered()) {
+        // Power / Charging / Sleep only — fast & completely independent from Apps!
+        const [metaResRaw, histResRaw, usageResRaw] = await Promise.all([
+          runShizukuCmd('echo "===NOW==="; date +%s; echo "===BAT==="; dumpsys battery', 15000),
+          runShizukuFilteredCmd(
+            "dumpsys batterystats --history",
+            "RESET:TIME:|TIME:|plug=|status=|[+-]plugged|[+-]screen",
+            1800,
+            90000
+          ),
+          runShizukuFilteredCmd(
+            "dumpsys usagestats",
+            "SCREEN_INTERACTIVE|SCREEN_NON_INTERACTIVE|ACTIVITY_RESUMED|MOVE_TO_FOREGROUND|KEYGUARD_HIDDEN",
+            400,
+            45000
+          )
+        ]);
+        const metaRes = parseBridgeJson(metaResRaw) || {};
+        const histRes = parseBridgeJson(histResRaw) || {};
+        const usageRes = parseBridgeJson(usageResRaw) || {};
+
+        const metaSecs = splitSections(metaRes.stdout || metaRes.output || metaRes.result || "");
+        nowRaw = metaSecs.NOW || "";
+        batTxt = metaSecs.BAT || "";
+        histTxt = histRes.stdout || histRes.output || histRes.result || "";
+        usageTxt = usageRes.stdout || usageRes.output || usageRes.result || "";
+
+        const warns = [];
+        if (histRes.timedOut) warns.push(isEn() ? "Battery history timed out." : "کاتی خوێندنەوەی مێژووی پاتری تەواو بوو (timedOut).");
+        if (usageRes.timedOut) warns.push(isEn() ? "Usage stats timed out." : "کاتی خوێندنەوەی usagestats تەواو بوو (timedOut).");
+        if (!histTxt && histRes.stderr) warns.push(String(histRes.stderr).slice(0, 140));
+        if (warns.length) state.errorMsg = warns.join(" ");
+
+        if (!batTxt && !histTxt && !usageTxt) {
+          throw new Error(histRes.error || metaRes.stderr || histRes.stderr || (isEn() ? "No data returned from Shizuku." : "داتایەک لە Shizuku نەهاتەوە."));
+        }
+        diagMeta = `Mode: native-filtered | Hist: ${histRes.matchedLines ?? "?"}/${histRes.totalLines ?? "?"} (${histRes.durationMs ?? "?"}ms${histRes.timedOut ? ",TIMEOUT" : ""}${histRes.truncated ? ",TRUNC" : ""}) | Usage: ${usageRes.matchedLines ?? "?"}/${usageRes.totalLines ?? "?"} (${usageRes.durationMs ?? "?"}ms)`;
+      } else {
+        const cmd = [
+          'echo "===NOW==="; date +%s',
+          'echo "===BAT==="; dumpsys battery',
+          'echo "===HIST==="; dumpsys batterystats --history | LC_ALL=C grep -E "RESET:TIME:|TIME:|plug=|status=|[+-]plugged|[+-]screen" | tail -n 1800',
+          'echo "===USAGE==="; dumpsys usagestats | LC_ALL=C grep -E "SCREEN_INTERACTIVE|SCREEN_NON_INTERACTIVE|ACTIVITY_RESUMED|MOVE_TO_FOREGROUND|KEYGUARD_HIDDEN" | tail -n 400'
+        ].join("; ");
+
+        const rawRes = await runShizukuCmd(cmd, 60000);
+        const res = parseBridgeJson(rawRes);
+        const out = (res && (res.stdout || res.output || res.result)) || "";
+        if (!out || out.length < 20) {
+          throw new Error((res && res.stderr) || (isEn() ? "No data returned from Shizuku." : "داتایەک لە Shizuku نەهاتەوە."));
+        }
+        const secs = splitSections(out);
+        nowRaw = secs.NOW;
+        batTxt = secs.BAT;
+        histTxt = secs.HIST;
+        usageTxt = secs.USAGE;
+        diagMeta = `Mode: shell-grep fallback${res && res.timedOut ? " (TIMEOUT)" : ""}`;
+      }
+
+      const epochSec = parseInt(nowRaw, 10);
+      const nowMs = isFinite(epochSec) && epochSec > 1600000000 ? epochSec * 1000 : Date.now();
+      const live = parseLiveBattery(batTxt) || (await readWebBatteryFallback());
+      const events = parseBatteryHistory("", histTxt, nowMs);
+      const usage = parseUsageStats(usageTxt, nowMs);
+      const built = buildSessions(events, usage, live, nowMs);
+
+      state.nowMs = nowMs;
+      state.live = live;
+      state.points = built.points;
+      state.charges = built.charges;
+      state.offGaps = built.offGaps;
+      state.idleGaps = built.idleGaps;
+      state.lastScreenOff = built.lastScreenOff;
+      state.lastAppName = built.lastAppName;
+      state.usageSource = built.usageSource;
+      state.eventCount = events.length;
+      const hLines = (histTxt || "").split("\n").filter(Boolean);
+      const hHead = hLines.slice(0, 2).join("\n");
+      const hSample = hLines.slice(-4).join("\n");
+      state.diagSample = `${diagMeta}\nEvents: ${events.length} | HistLines: ${hLines.length}\nFirst:\n${hHead || "(empty)"}\nLast:\n${hSample || "(empty)"}`;
+      state.syncedAt = Date.now();
+      saveCache();
+    } catch (e) {
+      state.errorMsg = (e && e.message) ? e.message : (isEn() ? "Failed to read power logs." : "کێشە لە خوێندنەوەی داتاکان.");
+      const wb = await readWebBatteryFallback();
+      if (wb && !state.live) state.live = wb;
+    } finally {
+      state.loading = false;
+      setLoadingUi(false);
+      renderAll();
+    }
+  }
+
+  async function refreshAll() {
+    return refreshPower();
+  }
+
+  /* ---------- Rendering ---------- */
+  function renderTopBar() {
+    const dot = document.getElementById("liveDot");
+    const pill = document.getElementById("shizukuPill");
+    if (state.live && state.live.charging) {
+      dot.className = "brand-dot live";
+    } else if (state.shizukuPerm) {
+      dot.className = "brand-dot ok";
+    } else {
+      dot.className = "brand-dot";
+    }
+
+    const d = (en, ckb) => isEn() ? en : ckb;
+    if (state.shizukuPerm) {
+      pill.textContent = "Shizuku ✓";
+      pill.className = "status-pill ok";
+    } else if (state.shizukuAvail) {
+      pill.textContent = d("No Perm", "بێ ڕێپێدان");
+      pill.className = "status-pill warn";
+    } else {
+      pill.textContent = d("No Shizuku", "بێ Shizuku");
+      pill.className = "status-pill warn";
+    }
+  }
+
+  function applyStaticI18n() {
+    const en = isEn();
+    document.documentElement.lang = en ? "en" : "ckb";
+    document.documentElement.dir = en ? "ltr" : "rtl";
+    document.title = en ? "Power Log" : "شەحن و خەو";
+    const setText = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt; };
+    const setHtml = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
+
+    setText("#topTitle", en ? "Power Log" : "شەحن و خەو");
+    const btnRef = document.getElementById("btnRefresh");
+    if (btnRef) btnRef.setAttribute("aria-label", en ? "Refresh" : "نوێکردنەوە");
+
+    // Overview static labels
+    setText("#liveBatLabel span", en ? "Battery Now" : "پاتری ئێستا");
+    setText("#view-overview .bento-2 .mini-card:nth-child(2) .card-label span", en ? "Last Charge" : "ئاخر شەحن / کارەبا");
+    setText(".graph-kpis .g-kpi:nth-child(1) .g-kpi-lbl", en ? "Gained" : "پڕکراوە");
+    setText(".graph-kpis .g-kpi:nth-child(2) .g-kpi-lbl", en ? "Drained" : "دەردراوە");
+    setText(".graph-kpis .g-kpi:nth-child(3) .g-kpi-lbl", en ? "Screen" : "شاشە");
+    setText(".graph-kpis .g-kpi:nth-child(4) .g-kpi-lbl", en ? "Sleep" : "خەو");
+    const ha = document.getElementById("heroArrow");
+    if (ha) ha.textContent = en ? "→" : "←";
+    setHtml("#graphRangeChips", [6, 12, 24, 48].map(h =>
+      `<button class="g-chip${Number(state.graphHours) === h ? " active" : ""}" data-hours="${h}"><span class="num">${h}</span>${en ? "h" : "ک"}</button>`
+    ).join(""));
+    // Re-bind graph range chip clicks
+    document.querySelectorAll("#graphRangeChips .g-chip").forEach(ch => {
+      ch.addEventListener("click", () => {
+        const hrs = Number(ch.dataset.hours) || 24;
+        state.graphHours = hrs;
+        settings.graphHours = hrs;
+        scrubX = null;
+        saveSettings();
+        syncGraphRangeChips();
+        drawGraph(null);
+      });
+    });
+    const legend = document.querySelector(".graph-legend");
+    if (legend) {
+      legend.innerHTML = `
+        <span class="leg-item"><i class="leg-dot" style="background: var(--charge);"></i> ${en ? "Charging" : "شەحن"}</span>
+        <span class="leg-item"><i class="leg-dot" style="background: var(--drain);"></i> ${en ? "Screen On" : "شاشە کراوە"}</span>
+        <span class="leg-item"><i class="leg-dot" style="background: rgba(167,139,250,0.75);"></i> ${en ? "Sleep / Off" : "خەو / داخراو"}</span>
+      `;
+    }
+    if (scrubX == null) {
+      const ro = document.getElementById("graphReadout");
+      if (ro) {
+        ro.innerHTML = `
+          <div class="graph-readout-top">
+            <span>${en ? "Drag across the chart for exact details" : "پەنجەت لەسەر گرافەکە بجوڵێنە بۆ بینینی هەموو وردەکارییەک"}</span>
+            <span class="badge" id="graphUpdatedBadge">${state.syncedAt ? formatTime(state.syncedAt) : (en ? "No data" : "بێ داتا")}</span>
+          </div>
+          <div class="graph-readout-sub" id="graphReadoutSub">${en ? "Bottom strip shows charging, screen-on & sleep" : "خەتی خوارەوە چالاکی شاشە و خەو و شەحن پیشان دەدات"}</div>
+        `;
+      }
+    }
+    setText("#summaryCard .card-label", en ? "Charging & Power Summary" : "کۆی کاتی شەحن و کارەبا");
+    const sumRows = document.querySelectorAll("#summaryCard .info-row span");
+    if (sumRows[0]) sumRows[0].textContent = en ? "Charged Today" : "ئەمڕۆ بەشەحنەوە";
+    if (sumRows[1]) sumRows[1].textContent = en ? "Charged Yesterday" : "دوێنێ بەشەحنەوە";
+    if (sumRows[2]) sumRows[2].textContent = en ? "Last Screen Activity" : "ئاخر چالاکیی شاشە / ئەپ";
+    if (sumRows[3]) sumRows[3].textContent = en ? "Temp / Voltage" : "گەرمی / ڤۆڵتیە";
+
+    // Charging tab static labels
+    const cfLabels = en ? { all: "All", charge: "Charging", off: "Unplugged", today: "Today" } : { all: "هەمووی", charge: "شەحن", off: "بێ کارەبا", today: "ئەمڕۆ" };
+
+  document.querySelectorAll("#chargeFilterRow .chip").forEach(ch => { ch.textContent = cfLabels[ch.dataset.cfilter] || ch.textContent; });
+    setText("#view-charging .bento-2 .mini-card:nth-child(1) .card-label", en ? "Total Charge Time" : "کۆی ماوەی شەحن");
+    setText("#view-charging .bento-2 .mini-card:nth-child(2) .card-label", en ? "Longest Unplugged" : "درێژترین بێ شەحن");
+    setText("#view-charging .section-title", en ? "Charging & Power Sessions" : "کاتە وردەکانی کارەبا و شەحن");
+    setText("#btnCopyCharge", en ? "Copy Log" : "کۆپیکردنی تۆمار");
+
+    // Idle tab static labels
+    document.querySelectorAll("#idleFilterRow .chip").forEach(ch => {
+      const m = Number(ch.dataset.min);
+      if (en) ch.innerHTML = m >= 60 ? `<span class="num">${m / 60}+</span>h` : `<span class="num">${m}+</span>m`;
+      else ch.innerHTML = m >= 60 ? `<span class="num">${m / 60}+</span> ک` : `<span class="num">${m}+</span> خ`;
+    });
+    setText("#view-idle .card .card-label", en ? "Last Recorded Usage" : "ئاخر بەکارهێنانی تۆمارکراو");
+    const idleRows = document.querySelectorAll("#view-idle .card .info-row > span:first-child");
+    if (idleRows[0]) idleRows[0].textContent = en ? "Screen Off Time" : "کاتی داخستنی شاشە";
+    if (idleRows[1]) idleRows[1].textContent = en ? "Last App Before Sleep" : "ئەپە بەکارهاتووەکەی پێش خەو";
+    if (idleRows[2]) idleRows[2].textContent = en ? "Data Source" : "داتای سەرچاوە";
+    setText("#view-idle .section-title", en ? "Idle & Sleep Gaps" : "ماوەکانی بێکاری و خەو");
+
+    // Settings tab static labels
+    setText("#view-settings section:nth-of-type(1) .card-label", en ? "Shizuku & System Data" : "پەیوەندی Shizuku و داتای سیستەم");
+    setHtml("#settingsShizukuDesc", en
+      ? `Reads exact charging, power & screen-off times from <span class="num">dumpsys batterystats</span> and <span class="num">usagestats</span>.`
+      : `بۆ خوێندنەوەی کاتی وردی شەحن، کارەبا و داخستنی شاشە لە <span class="num">dumpsys batterystats</span> و <span class="num">usagestats</span>.`);
+    setText("#btnResyncSettings", en ? "Refresh Now" : "نوێکردنەوەی ئێستا");
+    setText("#lblLangTitle", en ? "Language" : "زمان / Language");
+    setText("#lblLangDesc", en ? "English (default) or Sorani Kurdish" : "ئینگلیزی یان کوردی سۆرانی");
+    document.querySelectorAll("#settingsLangChips .chip").forEach(ch => {
+      ch.classList.toggle("active", ch.dataset.lang === settings.lang);
+    });
+    setHtml("#lbl24hTitle", en ? `<span class="num">24</span>-hour Clock` : `سیستەمی کاتژمێر <span class="num">24</span>ی`);
+    setHtml("#lbl24hDesc", en ? `e.g. <span class="num">16:45</span> instead of <span class="num">4:45 PM</span>` : `بۆ نموونە <span class="num">16:45</span> لە جیاتی <span class="num">4:45 PM</span>`);
+    setText("#view-settings section:nth-of-type(2) .setting-row:nth-child(3) .setting-title", en ? "Auto-Refresh on Open" : "نوێکردنەوەی خۆکار لە کردنەوە");
+    setText("#view-settings section:nth-of-type(2) .setting-row:nth-child(3) .setting-desc", en ? "Automatically refresh stats when launching the app" : "هەر کاتێک مینی ئاپەکەت کردەوە داتاکە نوێ بکاتەوە");
+    setText("#view-settings section:nth-of-type(2) .setting-row:nth-child(4) .setting-title", en ? "Min Sleep Gap Threshold" : "کەمترین ماوەی پشووی خەو");
+    setText("#view-settings section:nth-of-type(2) .setting-row:nth-child(4) .setting-desc", en ? "Used to pick the latest long sleep gap on Overview" : "بۆ دیاریکردنی ئاخر پشووی درێژ لە سەرەتای پەڕەی سەرەکی");
+    document.querySelectorAll("#settingsSleepChips .chip").forEach(ch => {
+      const m = Number(ch.dataset.sleepmin);
+      if (en) ch.innerHTML = m >= 60 ? `<span class="num">${m / 60}</span>h` : `<span class="num">${m}</span>m`;
+      else ch.innerHTML = m >= 60 ? `<span class="num">${m / 60}</span> ک` : `<span class="num">${m}</span> خ`;
+    });
+    setText("#view-settings section:nth-of-type(3) .card-label", en ? "Data & Storage" : "داتا و پاککردنەوە");
+    const dataRows = document.querySelectorAll("#view-settings section:nth-of-type(3) .info-row > span:first-child");
+    if (dataRows[0]) dataRows[0].textContent = en ? "Last Sync" : "ئاخر نوێکردنەوە";
+    if (dataRows[1]) dataRows[1].textContent = en ? "Battery Events" : "تۆمارەکانی پاتری";
+    if (dataRows[2]) dataRows[2].textContent = en ? "Cache Size" : "بەکارهێنانی بیرگە";
+    if (dataRows[3]) dataRows[3].textContent = en ? "Raw Diagnostics:" : "نموونەی داتای خاو (بۆ پشکنین):";
+    setText("#btnCopyJson", en ? "Copy JSON" : "کۆپی داتا");
+    if (!clearArmed) setText("#btnClearCache", en ? "Clear Cache" : "سڕینەوەی کاش");
+
+    // Dock labels
+    const dockLabels = en
+      ? { overview: "Overview", charging: "Charging", idle: "Sleep", settings: "Settings" }
+      : { overview: "پوختە", charging: "شەحن و کارەبا", idle: "خەو و بێکاری", settings: "ڕێکخستن" };
+    document.querySelectorAll(".dock-btn").forEach(b => {
+      const lbl = dockLabels[b.dataset.tab] || b.dataset.label;
+      b.dataset.label = lbl;
+      b.setAttribute("aria-label", lbl);
+    });
+    const tip = document.getElementById("dockTooltip");
+    if (tip && dockBtns[activeIdx]) tip.textContent = dockBtns[activeIdx].dataset.label;
+  }
+
+  function renderSetupBanner() {
+    const area = document.getElementById("setupArea");
+    if (state.shizukuPerm) {
+      area.innerHTML = state.errorMsg ? `<div class="err-inline" style="margin-bottom:12px;">${esc(state.errorMsg)}</div>` : "";
+      return;
+    }
+    const en = isEn();
+    const msg = !bridge
+      ? (en ? "Open this MiniApp inside MiniApp Runner to read battery & sleep history." : "بۆ خوێندنەوەی مێژووی وردی شەحن و کاتی خەو، ئەم مینی ئاپە لەناو MiniApp Runner بکەرەوە.")
+      : !state.shizukuAvail
+        ? (en ? "Shizuku is not running — start Shizuku to read exact power & screen history." : "Shizuku کار ناکات — بۆ خوێندنەوەی کاتە وردەکانی کارەبا و ئاخر بەکارهێنان، سەرەتا Shizuku چالاک بکە.")
+        : (en ? "Grant Shizuku permission to read system power history." : "ڕێپێدانی Shizuku پێویستە بۆ خوێندنەوەی مێژووی سیستەم.");
+    area.innerHTML = `
+      <div class="setup-banner">
+        <div style="font-size:13px;font-weight:700;color:var(--warn);margin-bottom:4px;">${en ? "Shizuku Required" : "پێویستی بە Shizuku هەیە"}</div>
+        <div style="font-size:12px;color:var(--text-2);margin-bottom:10px;">${esc(msg)}</div>
+        ${bridge && state.shizukuAvail ? `<button class="btn primary full compact" id="inlineGrantBtn">${en ? "Grant Shizuku" : "ڕێپێدانی Shizuku"}</button>` : ""}
+        ${state.errorMsg ? `<div class="err-inline">${esc(state.errorMsg)}</div>` : ""}
+      </div>
+    `;
+    const gBtn = document.getElementById("inlineGrantBtn");
+    if (gBtn) gBtn.addEventListener("click", requestShizuku);
+  }
+
+  function renderOverview() {
+    renderSetupBanner();
+
+    // Pick primary sleep / long idle gap (most recent >= settings.sleepMinMin, fallback to longest in last 24h)
+    const minMs = (settings.sleepMinMin || 30) * 60000;
+    const recent24 = state.idleGaps.filter(g => g.endMs >= state.nowMs - 24 * 3600000);
+    let hero = recent24.find(g => (g.endMs - g.startMs) >= minMs);
+    if (!hero && recent24.length) {
+      hero = [...recent24].sort((a, b) => (b.endMs - b.startMs) - (a.endMs - a.startMs))[0];
+    }
+
+    const heroLabel = document.getElementById("heroGapLabel");
+    const heroVal = document.getElementById("heroGapValue");
+    const heroSub = document.getElementById("heroGapSub");
+    const heroDrain = document.getElementById("heroDrainBadge");
+    const heroStart = document.getElementById("heroStartTime");
+    const heroEnd = document.getElementById("heroEndTime");
+
+    const en = isEn();
+    const nowWord = en ? "Now" : "ئێستا";
+    if (hero) {
+      const dur = hero.endMs - hero.startMs;
+      heroLabel.textContent = hero.ongoing
+        ? (en ? "Since Last Screen Off" : "لە ئاخر داخستنی شاشەوە")
+        : (en ? "Last Long Idle / Sleep" : "ئاخر پشووی درێژ / کاتی خەو");
+      heroVal.innerHTML = formatDurHtml(dur);
+      const dayTag = formatDayTag(hero.startMs);
+      heroSub.textContent = hero.ongoing
+        ? (en ? `Idle since ${dayTag}` : `مۆبایلەکەت لە ${dayTag}ەوە بێکارە`)
+        : (en ? `${dayTag} · Duration before waking the screen` : `${dayTag} · پێش هەڵکردنەوەی شاشە ئەم ماوەیە تێپەڕیوە`);
+      heroStart.textContent = formatTime(hero.startMs);
+      heroEnd.textContent = hero.ongoing ? nowWord : formatTime(hero.endMs);
+      if (hero.startLvl != null && hero.endLvl != null) {
+        const diff = hero.endLvl - hero.startLvl;
+        const sign = diff > 0 ? "+" : "";
+        heroDrain.textContent = `${hero.startLvl}% → ${hero.endLvl}% (${sign}${diff}%)`;
+        heroDrain.className = diff < 0 ? "badge sleep" : "badge charge";
+      } else {
+        heroDrain.textContent = "—";
+        heroDrain.className = "badge";
+      }
+    } else {
+      heroLabel.textContent = en ? "Last Long Idle / Sleep" : "ئاخر پشووی درێژ / کاتی خەو";
+      heroVal.innerHTML = `<span class="num">—</span>`;
+      heroSub.textContent = state.shizukuPerm
+        ? (en ? "No long idle gap recorded yet." : "هێشتا ماوەیەکی بێکاری درێژ تۆمار نەکراوە.")
+        : (en ? "Enable Shizuku to view sleep & idle gaps." : "Shizuku چالاک بکە بۆ بینینی کاتی خەو و بێکاری.");
+      heroStart.textContent = "--:--";
+      heroEnd.textContent = "--:--";
+      heroDrain.textContent = "—";
+    }
+
+    // Live Battery Bento
+    const liveLvl = document.getElementById("liveLevel");
+    const liveSub = document.getElementById("liveStateSub");
+    const liveLbl = document.getElementById("liveBatLabel");
+    if (state.live && state.live.level != null) {
+      liveLvl.textContent = `${state.live.level}%`;
+      liveLbl.style.color = state.live.charging ? "var(--charge)" : "var(--drain)";
+      liveSub.textContent = state.live.charging
+        ? (en ? `Charging · ${plugLabel(state.live.plug)}` : `بەشەحنەوەیە · ${plugLabel(state.live.plug)}`)
+        : (en ? "On battery" : "لەسەر پاتری کار دەکات");
+    } else {
+      liveLvl.textContent = "—%";
+      liveSub.textContent = en ? "Unavailable" : "بەردەست نییە";
+    }
+
+    // Last / Current Charge Bento
+    const lastChg = state.charges[0];
+    const chgDur = document.getElementById("lastChargeDur");
+    const chgRng = document.getElementById("lastChargeRange");
+    if (lastChg) {
+      const dur = lastChg.endMs - lastChg.startMs;
+      chgDur.textContent = formatDurNum(dur);
+      const endStr = lastChg.ongoing ? nowWord : formatTime(lastChg.endMs);
+      chgRng.textContent = `${formatTime(lastChg.startMs)} → ${endStr}`;
+    } else {
+      chgDur.textContent = "—";
+      chgRng.textContent = en ? "No record" : "بێ تۆمار";
+    }
+
+    // Totals
+    const todayKey = formatDateNum(state.nowMs);
+    const ydayKey = formatDateNum(state.nowMs - 86400000);
+    let sumToday = 0, sumYday = 0;
+    for (const c of state.charges) {
+      const k = formatDateNum(c.startMs);
+      const d = Math.max(0, c.endMs - c.startMs);
+      if (k === todayKey) sumToday += d;
+      else if (k === ydayKey) sumYday += d;
+    }
+    document.getElementById("todayDateBadge").textContent = todayKey;
+    document.getElementById("sumTodayCharge").innerHTML = sumToday > 0 ? formatDurHtml(sumToday) : (en ? `<span class="num">0m</span>` : `<span class="num">0</span> خ`);
+    document.getElementById("sumYesterdayCharge").innerHTML = sumYday > 0 ? formatDurHtml(sumYday) : (en ? `<span class="num">0m</span>` : `<span class="num">0</span> خ`);
+    document.getElementById("sumLastUsageTime").textContent = state.lastScreenOff
+      ? `${formatDayTag(state.lastScreenOff)} ${formatTime(state.lastScreenOff)}`
+      : "—";
+    if (state.live && (state.live.tempC != null || state.live.voltMv != null)) {
+      const tp = state.live.tempC != null ? `${state.live.tempC.toFixed(1)}°C` : "—";
+      const vt = state.live.voltMv != null ? `${(state.live.voltMv / 1000).toFixed(2)}V` : "—";
+      document.getElementById("sumTempVolt").textContent = `${tp} · ${vt}`;
+    } else {
+      document.getElementById("sumTempVolt").textContent = "—";
+    }
+
+    const gb = document.getElementById("graphUpdatedBadge");
+    if (gb) gb.textContent = state.syncedAt ? formatTime(state.syncedAt) : (en ? "No data" : "بێ داتا");
+
+    syncGraphRangeChips();
+    drawGraph(scrubX);
+  }
+
+  function syncGraphRangeChips() {
+    const hrs = Number(state.graphHours || settings.graphHours) || 24;
+    const lbl = document.getElementById("graphTitleLabel");
+    if (lbl) lbl.innerHTML = isEn() ? `Graph · <span class="num">${hrs}</span>h` : `گراف · <span class="num">${hrs}</span>ک`;
+    document.querySelectorAll("#graphRangeChips .g-chip").forEach(ch => {
+      ch.classList.toggle("active", Number(ch.dataset.hours) === hrs);
+    });
+  }
+
+  function renderChargingTab() {
+    const todayKey = formatDateNum(state.nowMs);
+    const items = [];
+    for (const c of state.charges) {
+      items.push({ kind: "charge", ...c });
+    }
+    for (const g of state.offGaps) {
+      items.push({ kind: "off", ...g });
+    }
+    items.sort((a, b) => b.startMs - a.startMs);
+
+    const filtered = items.filter(it => {
+      if (state.cFilter === "charge") return it.kind === "charge";
+      if (state.cFilter === "off") return it.kind === "off";
+      if (state.cFilter === "today") return formatDateNum(it.startMs) === todayKey;
+      return true;
+    });
+
+    const en = isEn();
+    const nowWord = en ? "Now" : "ئێستا";
+    const totalChgMs = state.charges.reduce((s, c) => s + Math.max(0, c.endMs - c.startMs), 0);
+    document.getElementById("tabChargeTotal").textContent = totalChgMs > 0 ? formatDurNum(totalChgMs) : "0h";
+    document.getElementById("tabChargeCount").textContent = en
+      ? `${state.charges.length} charge session${state.charges.length === 1 ? "" : "s"}`
+      : `${state.charges.length} جار بەشەحنەوە بووە`;
+
+    let longestOff = null;
+    for (const g of state.offGaps) {
+      if (!longestOff || (g.endMs - g.startMs) > (longestOff.endMs - longestOff.startMs)) longestOff = g;
+    }
+    document.getElementById("tabLongestOff").textContent = longestOff ? formatDurNum(longestOff.endMs - longestOff.startMs) : "—";
+    document.getElementById("tabLongestOffRange").textContent = longestOff
+      ? `${formatTime(longestOff.startMs)} → ${longestOff.ongoing ? nowWord : formatTime(longestOff.endMs)}`
+      : "—";
+
+    const listEl = document.getElementById("chargeList");
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="empty-state">${en ? "No records match this filter." : "هیچ تۆمارێک بۆ ئەم فلتەرە نەدۆزرایەوە."}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(it => {
+      const dur = Math.max(0, it.endMs - it.startMs);
+      const isChg = it.kind === "charge";
+      const endTxt = it.ongoing ? nowWord : formatTime(it.endMs);
+      const lvlTxt = (it.startLvl != null && it.endLvl != null)
+        ? `${it.startLvl}% → ${it.endLvl}% (${it.endLvl >= it.startLvl ? "+" : ""}${it.endLvl - it.startLvl}%)`
+        : "—";
+      let milestoneBadge = "";
+      let holdBadge = "";
+      if (isChg && it.startLvl != null && it.endLvl != null) {
+        if (it.reached100Ms && it.reached100Ms > it.startMs) {
+          milestoneBadge = `<span class="badge charge">${en ? `100% in ${formatDurNum(it.reached100Ms - it.startMs)}` : `100% لە ${formatDurNum(it.reached100Ms - it.startMs)}`}</span>`;
+        } else if (it.reached80Ms && it.reached80Ms > it.startMs) {
+          milestoneBadge = `<span class="badge charge">${en ? `80% in ${formatDurNum(it.reached80Ms - it.startMs)}` : `80% لە ${formatDurNum(it.reached80Ms - it.startMs)}`}</span>`;
+        }
+        const activeEnd = it.activeEndMs || it.endMs;
+        const holdMs = Math.max(0, it.endMs - activeEnd);
+        if (holdMs >= 5 * 60000) {
+          holdBadge = `<span class="badge warn">${en ? `Held ${formatDurNum(holdMs)}` : `ڕاوەستان ${formatDurNum(holdMs)}`}</span>`;
+        }
+      }
+      const ico = isChg
+        ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
+        : `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="18" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></svg>`;
+      return `
+        <div class="session-row ${isChg ? "is-charge" : "is-off"}">
+          <div class="session-ico ${isChg ? "charge" : "off"}">${ico}</div>
+          <div class="session-body">
+            <div class="session-top">
+              <span class="session-times num">${esc(formatTime(it.startMs))} → ${esc(endTxt)}</span>
+              <span class="session-dur" style="color:${isChg ? "var(--charge)" : "var(--drain)"};">${formatDurHtml(dur)}</span>
+            </div>
+            <div class="session-meta">
+              <span class="badge ${isChg ? "charge" : "drain"}">${isChg ? esc(plugLabel(it.plug)) : (en ? "Unplugged" : "بێ کارەبا")}</span>
+              <span class="num">${esc(lvlTxt)}</span>
+              ${milestoneBadge}
+              ${holdBadge}
+              <span>${esc(formatDayTag(it.startMs))}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function syncSleepFilterChips() {
+    const val = Number(state.idleMin || settings.idleMin || settings.sleepMinMin) || 30;
+    document.querySelectorAll("#idleFilterRow .chip").forEach(ch => {
+      ch.classList.toggle("active", Number(ch.dataset.min) === val);
+    });
+    document.querySelectorAll("#settingsSleepChips .chip").forEach(ch => {
+      ch.classList.toggle("active", Number(ch.dataset.sleepmin) === val);
+    });
+  }
+
+  function renderIdleTab() {
+    syncSleepFilterChips();
+    const minMs = state.idleMin * 60000;
+    const filtered = state.idleGaps.filter(g => (g.endMs - g.startMs) >= minMs);
+
+    const en = isEn();
+    const nowWord = en ? "Now" : "ئێستا";
+    document.getElementById("idleCountBadge").textContent = String(filtered.length);
+    document.getElementById("lastScreenOffVal").textContent = state.lastScreenOff
+      ? `${formatDayTag(state.lastScreenOff)} · ${formatTime(state.lastScreenOff)}`
+      : "—";
+    document.getElementById("lastAppNameVal").textContent = state.lastAppName || "—";
+    let srcTxt = state.usageSource || "—";
+    if (srcTxt.includes("usagestats")) {
+      srcTxt = en ? "usagestats (High precision)" : "usagestats (وردی بەرز)";
+    } else if (srcTxt === "بەردەست نییە" || srcTxt === "Unavailable") {
+      srcTxt = en ? "Unavailable" : "بەردەست نییە";
+    }
+    document.getElementById("usageSourceLabel").textContent = srcTxt;
+    document.getElementById("lastUseAgoBadge").textContent = state.lastScreenOff
+      ? (en ? `${formatDurShort(state.nowMs - state.lastScreenOff)} ago` : `پێش ${formatDurShort(state.nowMs - state.lastScreenOff)}`)
+      : "—";
+
+    const listEl = document.getElementById("idleList");
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="empty-state">${en ? `No idle gaps of ${state.idleMin}+ min found.` : `هیچ ماوەیەکی بێکاری ${state.idleMin}+ خولەک نەدۆزرایەوە.`}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(g => {
+      const dur = Math.max(0, g.endMs - g.startMs);
+      const endTxt = g.ongoing ? nowWord : formatTime(g.endMs);
+      const lvlTxt = (g.startLvl != null && g.endLvl != null)
+        ? `${g.startLvl}% → ${g.endLvl}% (${g.endLvl >= g.startLvl ? "+" : ""}${g.endLvl - g.startLvl}%)`
+        : "—";
+      return `
+        <div class="session-row is-sleep">
+          <div class="session-ico sleep">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </div>
+          <div class="session-body">
+            <div class="session-top">
+              <span class="session-times num">${esc(formatTime(g.startMs))} → ${esc(endTxt)}</span>
+              <span class="session-dur" style="color:var(--sleep);">${formatDurHtml(dur)}</span>
+            </div>
+            <div class="session-meta">
+              <span class="num">${esc(lvlTxt)}</span>
+              ${g.lastApp ? `<span class="badge">${esc(g.lastApp)}</span>` : ""}
+              <span>${esc(formatDayTag(g.startMs))}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function renderSettingsTab() {
+    const en = isEn();
+    const badge = document.getElementById("settingsShizukuBadge");
+    if (state.shizukuPerm) {
+      badge.textContent = en ? "Active ✓" : "چالاکە ✓";
+      badge.className = "badge charge";
+    } else if (state.shizukuAvail) {
+      badge.textContent = en ? "No Perm" : "بێ ڕێپێدان";
+      badge.className = "badge warn";
+    } else {
+      badge.textContent = en ? "Inactive" : "ناچالاکە";
+      badge.className = "badge warn";
+    }
+    document.getElementById("settingsErrorArea").innerHTML = state.errorMsg
+      ? `<div class="err-inline">${esc(state.errorMsg)}</div>` : "";
+    document.getElementById("sw24h").classList.toggle("on", !!settings.use24h);
+    document.getElementById("swAutoRefresh").classList.toggle("on", !!settings.autoRefresh);
+    document.querySelectorAll("#settingsSleepChips .chip").forEach(ch => {
+      ch.classList.toggle("active", Number(ch.dataset.sleepmin) === Number(settings.sleepMinMin));
+    });
+    document.getElementById("lastSyncInfo").textContent = state.syncedAt
+      ? `${formatDateNum(state.syncedAt)} ${formatTime(state.syncedAt)}`
+      : "—";
+    document.getElementById("eventCountInfo").textContent = String(state.eventCount || 0);
+    const diagEl = document.getElementById("diagSample");
+    if (diagEl) diagEl.textContent = state.diagSample || "—";
+    try {
+      const bytes = (localStorage.getItem(KEY_CACHE) || "").length + (localStorage.getItem(KEY_SETTINGS) || "").length;
+      document.getElementById("storageSizeInfo").textContent = `${(bytes / 1024).toFixed(1)} KB`;
+    } catch {}
+  }
+
+  function renderAll() {
+    renderTopBar();
+    renderOverview();
+    renderChargingTab();
+    renderIdleTab();
+    renderSettingsTab();
+  }
+
+  /* ---------- Interactive Multi-Lane Telemetry Canvas Graph ---------- */
+  const canvas = document.getElementById("powerGraph");
+  let scrubX = null;
+
+  function drawGraph(touchRatio) {
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const rect = canvas.getBoundingClientRect();
+    const W = Math.max(250, rect.width || 320);
+    const H = Math.max(200, rect.height || 236);
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.direction = "ltr"; // Prevent RTL from reversing "+43%" -> "43%+" and time labels
+    ctx.clearRect(0, 0, W, H);
+
+    const hours = Number(state.graphHours || settings.graphHours) || 24;
+    const spanMs = hours * 3600000;
+    const padL = 8, padR = 36, padT = 28, laneH = 11, laneGap = 10, padB = 22;
+    const pw = W - padL - padR;
+    const ph = H - padT - padB - laneGap - laneH;
+    const laneY = padT + ph + laneGap;
+    const endMs = state.nowMs || Date.now();
+    const startMs = endMs - spanMs;
+    const xOf = (t) => padL + ((t - startMs) / spanMs) * pw;
+    const yOf = (l) => padT + ((100 - Math.max(0, Math.min(100, l))) / 100) * ph;
+
+    // Simple bounding-box collision guard so labels NEVER overlap
+    const placedBoxes = [];
+    function canPlace(cx, cy, w, h) {
+      const x1 = cx - w / 2 - 2, x2 = cx + w / 2 + 2;
+      const y1 = cy - h / 2 - 1, y2 = cy + h / 2 + 1;
+      for (const b of placedBoxes) {
+        if (x1 < b.x2 && x2 > b.x1 && y1 < b.y2 && y2 > b.y1) return false;
+      }
+      placedBoxes.push({ x1, y1, x2, y2 });
+      return true;
+    }
+
+    // 1. Subtle horizontal percentage grid
+    ctx.font = "600 10px -apple-system, Roboto, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (const pct of [0, 25, 50, 75, 100]) {
+      const y = yOf(pct);
+      ctx.strokeStyle = pct === 0 || pct === 100 ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash(pct === 0 || pct === 100 ? [] : [2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(190,198,212,0.58)";
+      ctx.fillText(`${pct}%`, W - padR + 5, y);
+    }
+
+    // 2. Vertical time grid + clean non-overlapping labels
+    const ticks = 4;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    let lastTickRight = -999;
+    for (let i = 0; i <= ticks; i++) {
+      const t = startMs + (i / ticks) * spanMs;
+      const x = xOf(t);
+      if (i > 0 && i < ticks) {
+        ctx.strokeStyle = "rgba(255,255,255,0.045)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, padT + ph);
+        ctx.stroke();
+      }
+      ctx.font = "600 9.5px -apple-system, Roboto, sans-serif";
+      const d = new Date(t);
+      const en = isEn();
+      const label = i === ticks
+        ? (en ? "Now" : "ئێستا")
+        : hours === 48
+          ? `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+          : formatTime(t);
+      const lw = ctx.measureText(label).width;
+      const lx = Math.max(padL + lw / 2, Math.min(W - padR - lw / 2, x));
+      if (lx - lw / 2 > lastTickRight + 10) {
+        ctx.fillStyle = "rgba(190,198,212,0.62)";
+        ctx.fillText(label, lx, H - 15);
+        lastTickRight = lx + lw / 2;
+      }
+    }
+
+    // Filter points within window (+ 1 point before startMs for smooth left edge)
+    const allPts = state.points || [];
+    const pts = [];
+    let prevBefore = null;
+    for (const p of allPts) {
+      if (p.t < startMs) prevBefore = p;
+      else if (p.t <= endMs) pts.push(p);
+    }
+    if (prevBefore) pts.unshift({ ...prevBefore, t: startMs });
+
+    // Compute window KPIs
+    let totalGain = 0, totalDrain = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const diff = pts[i + 1].l - pts[i].l;
+      if (diff > 0) totalGain += diff;
+      else if (diff < 0) totalDrain += Math.abs(diff);
+    }
+    let sleepMs = 0;
+    for (const g of state.idleGaps) {
+      const s = Math.max(startMs, g.startMs);
+      const e = Math.min(endMs, g.endMs);
+      if (e > s) sleepMs += (e - s);
+    }
+    const screenOnMs = Math.max(0, Math.min(spanMs, spanMs - sleepMs));
+    const elGain = document.getElementById("gKpiGain");
+    const elDrain = document.getElementById("gKpiDrain");
+    const elScr = document.getElementById("gKpiScreen");
+    const elSlp = document.getElementById("gKpiSleep");
+    if (elGain) elGain.textContent = `+${Math.round(totalGain)}%`;
+    if (elDrain) elDrain.textContent = `-${Math.round(totalDrain)}%`;
+    if (elScr) elScr.textContent = formatDurNum(screenOnMs);
+    if (elSlp) elSlp.textContent = formatDurNum(sleepMs);
+
+    // 3. Sleep / Idle bands (duration label only on wide bands)
+    for (const g of state.idleGaps) {
+      if (g.endMs < startMs || g.startMs > endMs) continue;
+      const dur = g.endMs - g.startMs;
+      if (dur < 15 * 60000) continue;
+      const x1 = Math.max(padL, xOf(g.startMs));
+      const x2 = Math.min(W - padR, xOf(g.endMs));
+      const bw = Math.max(2, x2 - x1);
+      ctx.fillStyle = "rgba(167, 139, 250, 0.11)";
+      ctx.fillRect(x1, padT, bw, ph);
+      if (bw >= 38) {
+        const txt = formatDurNum(dur);
+        ctx.font = "600 9px -apple-system, Roboto, sans-serif";
+        const tw = ctx.measureText(txt).width;
+        const cx = x1 + bw / 2;
+        if (canPlace(cx, padT + ph - 9, tw, 11)) {
+          ctx.fillStyle = "rgba(196, 181, 253, 0.72)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(txt, cx, padT + ph - 9);
+        }
+      }
+    }
+
+    // 4. Charging session emerald highlight bands + top delta pill (biggest first, collision-safe)
+    const visibleCharges = state.charges
+      .filter(c => c.endMs >= startMs && c.startMs <= endMs)
+      .sort((a, b) => ((b.endLvl ?? 0) - (b.startLvl ?? 0)) - ((a.endLvl ?? 0) - (a.startLvl ?? 0)));
+
+    for (const c of visibleCharges) {
+      const x1 = Math.max(padL, xOf(c.startMs));
+      const x2 = Math.min(W - padR, xOf(c.endMs));
+      const bw = Math.max(2.5, x2 - x1);
+      ctx.fillStyle = "rgba(74, 222, 128, 0.10)";
+      ctx.fillRect(x1, padT, bw, ph);
+      if (c.startLvl != null && c.endLvl != null && c.endLvl - c.startLvl >= 10) {
+        const tag = `+${c.endLvl - c.startLvl}%`;
+        ctx.font = "700 9.5px -apple-system, Roboto, sans-serif";
+        const tw = ctx.measureText(tag).width + 10;
+        const cx = Math.max(padL + tw / 2, Math.min(W - padR - tw / 2, x1 + bw / 2));
+        if (canPlace(cx, 11, tw, 14)) {
+          ctx.fillStyle = "rgba(74, 222, 128, 0.16)";
+          ctx.strokeStyle = "rgba(74, 222, 128, 0.42)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(cx - tw / 2, 4, tw, 14, 7) : ctx.rect(cx - tw / 2, 4, tw, 14);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#4ADE80";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, cx, 11);
+        }
+      }
+    }
+
+    // 5. Lower Activity Timeline Strip (Screen ON vs Sleep vs Charging)
+    ctx.fillStyle = "rgba(110, 168, 254, 0.34)";
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(padL, laneY, pw, laneH, 4) : ctx.rect(padL, laneY, pw, laneH);
+    ctx.fill();
+    for (const g of state.idleGaps) {
+      if (g.endMs < startMs || g.startMs > endMs) continue;
+      const x1 = Math.max(padL, xOf(g.startMs));
+      const x2 = Math.min(W - padR, xOf(g.endMs));
+      ctx.fillStyle = "rgba(167, 139, 250, 0.65)";
+      ctx.fillRect(x1, laneY, Math.max(1.5, x2 - x1), laneH);
+    }
+    for (const c of visibleCharges) {
+      const x1 = Math.max(padL, xOf(c.startMs));
+      const x2 = Math.min(W - padR, xOf(c.endMs));
+      ctx.fillStyle = "#4ADE80";
+      ctx.fillRect(x1, laneY, Math.max(2, x2 - x1), laneH);
+    }
+    ctx.font = "600 9px -apple-system, Roboto, sans-serif";
+    ctx.fillStyle = "rgba(190,198,212,0.52)";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(isEn() ? "Log" : "دۆخ", W - padR + 5, laneY + laneH / 2);
+
+    if (pts.length < 2) {
+      ctx.fillStyle = "rgba(190,198,212,0.5)";
+      ctx.font = "500 12px -apple-system, Roboto, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(isEn() ? "No battery history yet — refresh" : "داتای پاتری نەخوێندرایەوە — ریفرێش بکە", (padL + W - padR) / 2, padT + ph / 2);
+      return;
+    }
+
+    // 6. Smooth, continuous battery curve grouped by charging/discharging runs
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    const runs = [];
+    let curRun = { isChg: pts[0].c === 1, pts: [{ x: xOf(pts[0].t), y: yOf(pts[0].l) }] };
+    for (let i = 1; i < pts.length; i++) {
+      const segChg = pts[i - 1].c === 1;
+      const np = { x: xOf(pts[i].t), y: yOf(pts[i].l) };
+      if (segChg === curRun.isChg) {
+        curRun.pts.push(np);
+      } else {
+        const lastP = curRun.pts[curRun.pts.length - 1];
+        runs.push(curRun);
+        curRun = { isChg: segChg, pts: [lastP, np] };
+      }
+    }
+    runs.push(curRun);
+
+    function traceSmoothPath(rp) {
+      if (rp.length < 2) return;
+      ctx.moveTo(rp[0].x, rp[0].y);
+      if (rp.length === 2) {
+        ctx.lineTo(rp[1].x, rp[1].y);
+        return;
+      }
+      for (let i = 1; i < rp.length - 1; i++) {
+        const mx = (rp[i].x + rp[i + 1].x) * 0.5;
+        const my = (rp[i].y + rp[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(rp[i].x, rp[i].y, mx, my);
+      }
+      ctx.lineTo(rp[rp.length - 1].x, rp[rp.length - 1].y);
+    }
+
+    for (const run of runs) {
+      if (run.pts.length < 2) continue;
+      let minY = ph + padT;
+      for (const p of run.pts) if (p.y < minY) minY = p.y;
+      const grad = ctx.createLinearGradient(0, minY, 0, padT + ph);
+      if (run.isChg) {
+        grad.addColorStop(0, "rgba(74, 222, 128, 0.22)");
+        grad.addColorStop(1, "rgba(74, 222, 128, 0.01)");
+      } else {
+        grad.addColorStop(0, "rgba(110, 168, 254, 0.17)");
+        grad.addColorStop(1, "rgba(110, 168, 254, 0.01)");
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      traceSmoothPath(run.pts);
+      ctx.lineTo(run.pts[run.pts.length - 1].x, padT + ph);
+      ctx.lineTo(run.pts[0].x, padT + ph);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = run.isChg ? "#4ADE80" : "#6EA8FE";
+      ctx.lineWidth = run.isChg ? 2.5 : 2.3;
+      ctx.beginPath();
+      traceSmoothPath(run.pts);
+      ctx.stroke();
+    }
+
+    // 7. Key Charge Start (Valley) & End (Peak) Dots + Haloed Collision-Safe Labels
+    ctx.font = "700 9.5px -apple-system, Roboto, sans-serif";
+    ctx.textAlign = "center";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(4, 5, 7, 0.9)";
+    function drawLabel(txt, x, y, fill) {
+      ctx.textBaseline = "middle";
+      ctx.strokeText(txt, x, y);
+      ctx.fillStyle = fill;
+      ctx.fillText(txt, x, y);
+    }
+    for (const c of visibleCharges) {
+      if (c.startMs >= startMs && c.startMs <= endMs && c.startLvl != null) {
+        const vx = xOf(c.startMs), vy = yOf(c.startLvl);
+        ctx.fillStyle = "#000000";
+        ctx.strokeStyle = "#6EA8FE";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(vx, vy, 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        const txt = `${c.startLvl}%`;
+        const tw = ctx.measureText(txt).width;
+        const tx = Math.max(padL + tw / 2, Math.min(W - padR - tw / 2, vx));
+        const ty = Math.min(padT + ph - 9, vy + 12);
+        if (canPlace(tx, ty, tw + 4, 12)) {
+          ctx.strokeStyle = "rgba(4, 5, 7, 0.92)";
+          ctx.lineWidth = 3;
+          drawLabel(txt, tx, ty, "rgba(190, 219, 254, 0.95)");
+        }
+      }
+      if (!c.ongoing && c.endMs >= startMs && c.endMs <= endMs && c.endLvl != null) {
+        const px = xOf(c.endMs), py = yOf(c.endLvl);
+        ctx.fillStyle = "#000000";
+        ctx.strokeStyle = "#4ADE80";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        const txt = `${c.endLvl}%`;
+        const tw = ctx.measureText(txt).width;
+        const tx = Math.max(padL + tw / 2, Math.min(W - padR - tw / 2, px));
+        const ty = py - 11 < padT + 2 ? Math.min(padT + ph - 10, py + 12) : py - 11;
+        if (canPlace(tx, ty, tw + 4, 12)) {
+          ctx.strokeStyle = "rgba(4, 5, 7, 0.92)";
+          ctx.lineWidth = 3;
+          drawLabel(txt, tx, ty, "#86EFAC");
+        }
+      }
+    }
+
+    // Live glowing right-edge dot
+    const lastPt = pts[pts.length - 1];
+    const lx = xOf(lastPt.t), ly = yOf(lastPt.l);
+    ctx.fillStyle = lastPt.c ? "#4ADE80" : "#6EA8FE";
+    ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.9)"; ctx.lineWidth = 1.5; ctx.stroke();
+
+    // 8. Interactive Scrub Crosshair + Rich Context Readout
+    if (touchRatio != null) {
+      const targetT = startMs + Math.max(0, Math.min(1, touchRatio)) * spanMs;
+      let nearest = pts[0];
+      let bestD = Math.abs(pts[0].t - targetT);
+      for (const p of pts) {
+        const d = Math.abs(p.t - targetT);
+        if (d < bestD) { bestD = d; nearest = p; }
+      }
+      const cx = xOf(nearest.t);
+      const cy = yOf(nearest.l);
+      ctx.strokeStyle = "rgba(255,255,255,0.5)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, laneY + laneH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = nearest.c ? "#4ADE80" : "#6EA8FE";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Context lookup: is this point inside a charge session or sleep gap?
+      const inChg = state.charges.find(c => nearest.t >= c.startMs - 60000 && nearest.t <= c.endMs + 60000);
+      const inSleep = state.idleGaps.find(g => nearest.t >= g.startMs && nearest.t <= g.endMs && (g.endMs - g.startMs) >= 15 * 60000);
+      const en = isEn();
+      const nowWord = en ? "Now" : "ئێستا";
+      let ctxLine = en ? "On battery · Normal usage" : "لەسەر پاتری · بەکارهێنانی ئاسایی";
+      let stBadge = nearest.c
+        ? (en ? `Charging (${plugLabel(nearest.p)})` : `شەحن (${plugLabel(nearest.p)})`)
+        : (inSleep ? (en ? "Sleep / Screen Off" : "خەو / شاشە داخراو") : (en ? "Screen On" : "شاشە کراوە"));
+      let accentColor = nearest.c ? "var(--charge)" : (inSleep ? "var(--sleep)" : "var(--drain)");
+      if (inChg) {
+        const diff = (inChg.startLvl != null && inChg.endLvl != null) ? ` (+${Math.max(0, inChg.endLvl - inChg.startLvl)}%)` : "";
+        ctxLine = `${en ? "Charge" : "شەحنی"} ${formatTime(inChg.startMs)} → ${inChg.ongoing ? nowWord : formatTime(inChg.endMs)} · ${formatDurShort(inChg.endMs - inChg.startMs)}${diff}`;
+      } else if (inSleep) {
+        const appTxt = inSleep.lastApp ? (en ? ` · Last app: ${inSleep.lastApp}` : ` · پێش خەو: ${inSleep.lastApp}`) : "";
+        ctxLine = `${en ? "Sleep" : "پشوو"} ${formatTime(inSleep.startMs)} → ${inSleep.ongoing ? nowWord : formatTime(inSleep.endMs)} · ${formatDurShort(inSleep.endMs - inSleep.startMs)}${appTxt}`;
+      }
+
+      const ro = document.getElementById("graphReadout");
+      if (ro) {
+        ro.innerHTML = `
+          <div class="graph-readout-top">
+            <span style="color:${accentColor};font-weight:700;">${formatDayTag(nearest.t)} <span class="num">${formatTime(nearest.t)} · ${nearest.l}%</span></span>
+            <span class="badge ${nearest.c ? "charge" : (inSleep ? "sleep" : "drain")}">${esc(stBadge)}</span>
+          </div>
+          <div class="graph-readout-sub">${esc(ctxLine)}</div>
+        `;
+      }
+    }
+  }
+
+  function handleGraphPointer(ev) {
+    if (!canvas || !state.points.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const padL = 8, padR = 36;
+    const ratio = (ev.clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR);
+    scrubX = Math.max(0, Math.min(1, ratio));
+    drawGraph(scrubX);
+  }
+  canvas.addEventListener("pointerdown", e => {
+    canvas.setPointerCapture(e.pointerId);
+    handleGraphPointer(e);
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (e.buttons || e.pointerType === "touch") handleGraphPointer(e);
+  });
+  canvas.addEventListener("pointerup", () => {});
+
+  /* ---------- Tab Switching + Nuvio-Style Liquid Glass Spring Capsule ---------- */
+  const capsule = document.getElementById("dockCapsule");
+  const pill = document.getElementById("dockPill");
+  const tooltip = document.getElementById("dockTooltip");
+  const dockBtns = Array.from(capsule.querySelectorAll(".dock-btn"));
+
+  const TAB_W = 56;
+  const PAD = 5;
+  let activeIdx = 0;
+  let pillX = 0;
+  let pillV = 0;
+  let targetX = 0;
+  let rafId = null;
+  let isScrubbing = false;
+  let holdTimer = null;
+  let downAt = 0;
+  let lastCrossedIdx = -1;
+
+  function stepSpring() {
+    const stiffness = 0.18;
+    const damping = 0.74;
+    const force = (targetX - pillX) * stiffness;
+    pillV = (pillV + force) * damping;
+    pillX += pillV;
+
+    pill.style.transform = `translate3d(${pillX.toFixed(2)}px, 0, 0)`;
+    tooltip.style.left = `${(PAD + pillX + TAB_W / 2).toFixed(2)}px`;
+
+    // Dynamic proximity icon highlight & zoom
+    const center = pillX + TAB_W / 2;
+    dockBtns.forEach((btn, i) => {
+      const bc = i * TAB_W + TAB_W / 2;
+      const dist = Math.abs(center - bc);
+      const prox = Math.max(0, 1 - dist / (TAB_W * 1.1));
+      const scale = isScrubbing ? 1 + prox * 0.18 : 1;
+      btn.style.transform = `scale(${scale.toFixed(3)})`;
+      if (isScrubbing) {
+        btn.style.color = prox > 0.35 ? "#F5F7FA" : "#7F8B9C";
+      } else {
+        btn.style.color = i === activeIdx ? "#F5F7FA" : "#8F9BAB";
+      }
+    });
+
+    if (Math.abs(targetX - pillX) > 0.25 || Math.abs(pillV) > 0.25) {
+      rafId = requestAnimationFrame(stepSpring);
+    } else {
+      pillX = targetX;
+      pillV = 0;
+      pill.style.transform = `translate3d(${pillX}px, 0, 0)`;
+      rafId = null;
+    }
+  }
+
+  function kickSpring() {
+    if (!rafId) rafId = requestAnimationFrame(stepSpring);
+  }
+
+  function switchTab(tabName) {
+    const idx = TAB_ORDER.indexOf(tabName);
+    if (idx < 0) return;
+    activeIdx = idx;
+    state.tab = tabName;
+    document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+    const el = document.getElementById(`view-${tabName}`);
+    if (el) el.classList.add("active");
+    dockBtns.forEach((b, i) => b.classList.toggle("active", i === idx));
+    targetX = idx * TAB_W;
+    kickSpring();
+    window.scrollTo({ top: 0, behavior: "auto" });
+    if (tabName === "overview") drawGraph(scrubX);
+  }
+
+  function xToTabFloat(clientX) {
+    const rect = capsule.getBoundingClientRect();
+    const rel = clientX - rect.left - PAD - TAB_W / 2;
+    const maxX = (dockBtns.length - 1) * TAB_W;
+    return Math.max(0, Math.min(maxX, rel));
+  }
+
+  capsule.addEventListener("pointerdown", e => {
+    capsule.setPointerCapture(e.pointerId);
+    downAt = performance.now();
+    isScrubbing = false;
+    lastCrossedIdx = activeIdx;
+    const startX = xToTabFloat(e.clientX);
+    holdTimer = setTimeout(() => {
+      isScrubbing = true;
+      capsule.classList.add("scrubbing");
+      tooltip.classList.add("visible");
+      targetX = startX;
+      const ni = Math.round(startX / TAB_W);
+      tooltip.textContent = dockBtns[ni].dataset.label;
+      hapticTick(8);
+      kickSpring();
+    }, 130);
+  });
+
+  capsule.addEventListener("pointermove", e => {
+    if (!holdTimer && !isScrubbing) return;
+    const rx = xToTabFloat(e.clientX);
+    if (!isScrubbing && Math.abs(rx - activeIdx * TAB_W) > 10 && performance.now() - downAt > 70) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      isScrubbing = true;
+      capsule.classList.add("scrubbing");
+      tooltip.classList.add("visible");
+    }
+    if (isScrubbing) {
+      targetX = rx;
+      const ni = Math.max(0, Math.min(dockBtns.length - 1, Math.round(rx / TAB_W)));
+      if (ni !== lastCrossedIdx) {
+        lastCrossedIdx = ni;
+        tooltip.textContent = dockBtns[ni].dataset.label;
+        hapticTick(8);
+      }
+      kickSpring();
+    }
+  });
+
+  function endCapsulePointer(e) {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    const rx = xToTabFloat(e.clientX);
+    const ni = Math.max(0, Math.min(dockBtns.length - 1, Math.round(rx / TAB_W)));
+    isScrubbing = false;
+    capsule.classList.remove("scrubbing");
+    tooltip.classList.remove("visible");
+    switchTab(dockBtns[ni].dataset.tab);
+  }
+  capsule.addEventListener("pointerup", endCapsulePointer);
+  capsule.addEventListener("pointercancel", endCapsulePointer);
+
+  /* ---------- Smart Scroll-Reveal Chrome ---------- */
+  const topbar = document.getElementById("topbar");
+  const dockWrap = document.getElementById("dockWrap");
+  let lastY = window.scrollY;
+  let accum = 0;
+
+  window.addEventListener("scroll", () => {
+    const y = window.scrollY;
+    const dy = y - lastY;
+    lastY = y;
+    topbar.classList.toggle("scrolled", y > 8);
+    if (y <= 16) {
+      topbar.classList.remove("hidden-chrome");
+      dockWrap.classList.remove("hidden-chrome");
+      accum = 0;
+      return;
+    }
+    if (dy > 0) {
+      accum = Math.max(0, accum) + dy;
+      if (accum >= 18) {
+        topbar.classList.add("hidden-chrome");
+        dockWrap.classList.add("hidden-chrome");
+      }
+    } else if (dy < 0) {
+      accum = Math.min(0, accum) + dy;
+      if (accum <= -24) {
+        topbar.classList.remove("hidden-chrome");
+        dockWrap.classList.remove("hidden-chrome");
+      }
+    }
+  }, { passive: true });
+
+  /* ---------- Wire Buttons & Controls ---------- */
+  document.getElementById("btnRefresh").addEventListener("click", refreshPower);
+  document.getElementById("btnResyncSettings").addEventListener("click", refreshAll);
+
+  document.querySelectorAll("#graphRangeChips .g-chip").forEach(ch => {
+    ch.addEventListener("click", () => {
+      const hrs = Number(ch.dataset.hours) || 24;
+      state.graphHours = hrs;
+      settings.graphHours = hrs;
+      scrubX = null;
+      saveSettings();
+      syncGraphRangeChips();
+      drawGraph(null);
+    });
+  });
+
+  document.querySelectorAll("#chargeFilterRow .chip").forEach(ch => {
+    ch.addEventListener("click", () => {
+      document.querySelectorAll("#chargeFilterRow .chip").forEach(x => x.classList.remove("active"));
+      ch.classList.add("active");
+      state.cFilter = ch.dataset.cfilter;
+      renderChargingTab();
+    });
+  });
+
+  document.querySelectorAll("#idleFilterRow .chip").forEach(ch => {
+    ch.addEventListener("click", () => {
+      const val = Number(ch.dataset.min) || 30;
+      state.idleMin = val;
+      settings.sleepMinMin = val;
+      settings.idleMin = val;
+      saveSettings();
+      syncSleepFilterChips();
+      renderAll();
+    });
+  });
+
+  document.getElementById("sw24h").addEventListener("click", () => {
+    settings.use24h = !settings.use24h;
+    saveSettings();
+    renderAll();
+  });
+
+  document.getElementById("swAutoRefresh").addEventListener("click", () => {
+    settings.autoRefresh = !settings.autoRefresh;
+    saveSettings();
+    renderSettingsTab();
+  });
+
+  document.querySelectorAll("#settingsSleepChips .chip").forEach(ch => {
+    ch.addEventListener("click", () => {
+      const val = Number(ch.dataset.sleepmin) || 30;
+      settings.sleepMinMin = val;
+      settings.idleMin = val;
+      state.idleMin = val;
+      saveSettings();
+      syncSleepFilterChips();
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll("#settingsLangChips .chip").forEach(ch => {
+    ch.addEventListener("click", () => {
+      settings.lang = ch.dataset.lang === "ckb" ? "ckb" : "en";
+      saveSettings();
+      applyStaticI18n();
+      renderAll();
+    });
+  });
+
+  // Copy Charge Log
+  document.getElementById("btnCopyCharge").addEventListener("click", function () {
+    const en = isEn();
+    const lines = [en ? "Charging & Power Log — Power Log" : "تۆماری شەحن و کارەبا — شەحن و خەو"];
+    for (const c of state.charges.slice(0, 15)) {
+      lines.push(`• ${formatDayTag(c.startMs)} ${formatTime(c.startMs)} → ${c.ongoing ? (en ? "Now" : "ئێستا") : formatTime(c.endMs)} (${formatDurShort(c.endMs - c.startMs)}) | ${c.startLvl ?? "?"}%→${c.endLvl ?? "?"}%`);
+    }
+    copyText(lines.join("\n"), this, en ? "Copy Log" : "کۆپیکردنی تۆمار");
+  });
+
+  // Copy JSON Data
+  document.getElementById("btnCopyJson").addEventListener("click", function () {
+    const txt = JSON.stringify({ syncedAt: state.syncedAt, live: state.live, charges: state.charges, idleGaps: state.idleGaps }, null, 2);
+    copyText(txt, this, isEn() ? "Copy JSON" : "کۆپی داتا");
+  });
+
+  // Tap-Twice Destructive Guard for Clear Cache
+  let clearArmed = false;
+  let clearTimer = null;
+  document.getElementById("btnClearCache").addEventListener("click", function () {
+    const en = isEn();
+    if (!clearArmed) {
+      clearArmed = true;
+      this.textContent = en ? "Tap again to confirm" : "دڵنیایت؟ دووبارە کلیک بکە";
+      clearTimer = setTimeout(() => {
+        clearArmed = false;
+        this.textContent = isEn() ? "Clear Cache" : "سڕینەوەی کاش";
+      }, 3000);
+      return;
+    }
+    clearTimeout(clearTimer);
+    clearArmed = false;
+    try { localStorage.removeItem(KEY_CACHE); } catch {}
+    state.points = [];
+    state.charges = [];
+    state.offGaps = [];
+    state.idleGaps = [];
+    state.lastScreenOff = null;
+    state.lastAppName = "";
+    state.syncedAt = 0;
+    state.eventCount = 0;
+    this.textContent = en ? "Cleared ✓" : "سڕایەوە ✓";
+    setTimeout(() => { this.textContent = isEn() ? "Clear Cache" : "سڕینەوەی کاش"; }, 1600);
+    renderAll();
+  });
+
+  window.addEventListener("resize", () => {
+    if (state.tab === "overview") drawGraph(scrubX);
+  });
+
+  /* ---------- Boot ---------- */
+  checkShizukuStatus();
+  applyStaticI18n();
+  syncSleepFilterChips();
+  renderAll();
+  kickSpring();
+  if (settings.autoRefresh) {
+    setTimeout(() => {
+      checkShizukuStatus();
+      refreshAll();
+    }, 300);
+  }
+})();
+</script>
+</body>
+</html>
