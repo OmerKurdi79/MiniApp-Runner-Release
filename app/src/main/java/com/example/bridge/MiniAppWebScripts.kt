@@ -161,8 +161,8 @@ object MiniAppWebScripts {
                     window.Notification = NativeNotification;
                 } catch(e) {}
 
-                // Async Shizuku promise
-                window.Android.runShizukuAsync = function(cmd) {
+                // Async Shizuku promise (optional timeoutMs)
+                window.Android.runShizukuAsync = function(cmd, timeoutMs) {
                     return new Promise(function(resolve, reject) {
                         var cbName = '__shizuku_cb_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
                         window[cbName] = function(res) {
@@ -170,7 +170,38 @@ object MiniAppWebScripts {
                             resolve(res);
                         };
                         try {
-                            window.Android.runShizuku(cmd, cbName);
+                            if (timeoutMs !== undefined && timeoutMs !== null && Number(timeoutMs) > 0) {
+                                window.Android.runShizuku(cmd, Math.floor(Number(timeoutMs)), cbName);
+                            } else {
+                                window.Android.runShizuku(cmd, cbName);
+                            }
+                        } catch(err) {
+                            try { delete window[cbName]; } catch(e) {}
+                            reject(err);
+                        }
+                    });
+                };
+
+                // Async streaming line-filtered Shizuku promise (bounded tail ring buffer)
+                window.Android.runShizukuFilteredAsync = function(cmd, regex, tailLines, timeoutMs) {
+                    return new Promise(function(resolve, reject) {
+                        var cbName = '__shizuku_f_cb_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
+                        window[cbName] = function(res) {
+                            try { delete window[cbName]; } catch(e) {}
+                            resolve(res);
+                        };
+                        try {
+                            var pattern = '';
+                            if (regex instanceof RegExp) {
+                                pattern = (regex.ignoreCase ? '(?i)' : '') + regex.source;
+                            } else if (regex !== undefined && regex !== null) {
+                                pattern = String(regex);
+                            }
+                            var limit = (tailLines !== undefined && tailLines !== null && Number(tailLines) > 0)
+                                ? Math.floor(Number(tailLines)) : 5000;
+                            var timeout = (timeoutMs !== undefined && timeoutMs !== null && Number(timeoutMs) > 0)
+                                ? Math.floor(Number(timeoutMs)) : 60000;
+                            window.Android.runShizukuFiltered(cmd, pattern, limit, timeout, cbName);
                         } catch(err) {
                             try { delete window[cbName]; } catch(e) {}
                             reject(err);

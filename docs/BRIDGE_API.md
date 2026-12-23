@@ -365,16 +365,20 @@ if (res.ok) console.log(JSON.parse(res.text));
 | `runTermux(command, secondArg)` | `command`, `argsOrCallback?` | `string` | Second arg can be args or callback name. |
 | `runTermux(command, argsJsonOrString, callbackName)` | `command`, `args?`, `callbackName?` | `string` | Runs command with args (JSON array or string) and dispatches result JSON to `callbackName`. |
 | `runTermuxAdvanced(executable, argsJson, workDir, background, callbackName)` | 5 args | `string` | Runs explicit executable with working directory and callback. |
-| `runTermuxAsync(cmd, args)` *(JS helper)* | `cmd: string`, `args?: string\|string[]` | `Promise<object>` | Promise wrapper returning Termux stdout/stderr/exitCode result. |
+| `runTermuxAsync(cmd, args)` *(JS helper)* | `cmd: string`, `args?: string\|string[]` | `Promise<object>` | Always resolves to a parsed object `{ success, commandId, exitCode, errCode, stdout, stderr, error? }` (`dispatchToJs` parses JSON automatically). |
 | `isShizukuAvailable()` | — | `boolean` | Checks if Shizuku binder is active. |
 | `isShizukuPermissionGranted()` | — | `boolean` | Checks Shizuku permission state. |
 | `requestShizukuPermission(callbackName)` | `callbackName?: string` | `void` | Prompts user for Shizuku permission; returns `{ granted, requestCode }`. |
-| `runShizuku(command, callbackName)` | `command`, `callbackName?` | `void` | Executes elevated shell command via Shizuku. |
-| `runShizukuAsync(cmd)` *(JS helper)* | `cmd: string` | `Promise<object>` | Promise wrapper for `runShizuku`. |
+| `runShizuku(command, callbackName)` | `command`, `callbackName?` | `void` | Executes elevated shell command via Shizuku (default 60s timeout). |
+| `runShizuku(command, timeoutMs, callbackName)` | `command`, `timeoutMs: number`, `callbackName?` | `void` | Same as above with configurable timeout (clamped to `1s–300s`). |
+| `runShizukuAsync(cmd, timeoutMs)` *(JS helper)* | `cmd: string`, `timeoutMs?: number` | `Promise<object>` | Always resolves to `{ success, exitCode, stdout, stderr, timedOut, truncated, durationMs, error? }` (`dispatchToJs` parses JSON automatically). |
+| `runShizukuFiltered(command, regex, tailLines, timeoutMs, callbackName)` | 5 args | `void` | Streams stdout line-by-line in Kotlin (Java regex substring match; empty `regex` keeps all lines) into a bounded tail ring buffer (max 20,000 lines / 2 MB) without shell `grep`. |
+| `runShizukuFilteredAsync(cmd, regex, tailLines, timeoutMs)` *(JS helper)* | `cmd`, `regex?: string\|RegExp`, `tailLines?: number`, `timeoutMs?: number` | `Promise<object>` | Resolves to `{ success, exitCode, stdout, stderr, timedOut, truncated, durationMs, matchedLines, totalLines, error? }`. Defaults: `tailLines = 5000`, `timeoutMs = 60000`. |
 
 ```js
 const out = await MiniApp.runTermuxAsync("yt-dlp", ["--version"]);
-const sh = await MiniApp.runShizukuAsync("pm list packages -3");
+const sh = await MiniApp.runShizukuAsync("pm list packages -3", 30000);
+const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --history", "screen|wake_lock", 2000, 90000);
 ```
 
 ---
@@ -405,6 +409,8 @@ const sh = await MiniApp.runShizukuAsync("pm list packages -3");
 | :--- | :--- | :--- | :--- |
 | `readFile(filePath)` | `filePath: string` | `string` | Reads UTF-8 file text. |
 | `writeFile(filePath, content)` | `filePath`, `content` | `boolean` | Writes UTF-8 content to file (creates parent dirs). |
+| `readFileBase64(filePath)` | `filePath: string` | `string` | Reads binary file bytes as single-line Base64 (`NO_WRAP`, 32 MB safety cap; returns `""` if missing/too large). |
+| `writeFileBase64(filePath, base64Data)` | `filePath`, `base64Data` | `boolean` | Decodes Base64 (accepts optional `data:...;base64,` prefix) and writes raw bytes directly (creates parent dirs & triggers MediaScanner for media files). |
 | `fileExists(filePath)` | `filePath: string` | `boolean` | Checks if path exists. |
 | `listFiles(dirPath)` | `dirPath: string` | `string` (JSON) | Lists file names in directory. |
 | `listDirectory(dirPath, optionsJson?)` | `dirPath`, `optionsJson?` | `string` (JSON) | Detailed directory listing with metadata/sorting/filtering. |
@@ -415,7 +421,7 @@ const sh = await MiniApp.runShizukuAsync("pm list packages -3");
 | `renameFile(srcPath, destPathOrNewName)` | `srcPath`, `dest` | `boolean` | Renames file/folder. |
 | `moveFile(srcPath, destPath)` / `copyFile(srcPath, destPath)` | `srcPath`, `destPath` | `boolean` | Moves or copies file/folder. |
 | `scanMediaFile(filePath)` | `filePath: string` | `boolean` | Triggers Android MediaScanner so file appears in gallery/MediaStore. |
-| `openFile(filePath, mimeType?)` | `filePath`, `mimeType?` | `boolean` | Opens local file in an external Android app via `FileProvider`. |
+| `openFile(filePath, mimeType?, optionsJson?)` | `filePath`, `mimeType?`, `optionsJson?` | `boolean` | Opens local file in an external Android app via `FileProvider`. Optional `optionsJson`: `{ packageName?, showChooser?, chooserTitle? }` (falls back to chooser if target package cannot handle the file). |
 | `shareFile(filePath, mimeType?, title?)` | `filePath`, `mimeType?`, `title?` | `boolean` | Opens Android Share Sheet for a single local file. |
 | `shareFiles(pathsJson, mimeType?, title?)` | `pathsJson` (JSON array), `mimeType?`, `title?` | `boolean` | Shares multiple local files via `ACTION_SEND_MULTIPLE`. |
 | `fileOpNative(opName, argsJson, callbackName)` | `opName`, `argsJson?`, `callbackName?` | `void` | Offloads filesystem operations to `Dispatchers.IO`. |
@@ -522,7 +528,7 @@ const sh = await MiniApp.runShizukuAsync("pm list packages -3");
 | `showToast(message)` | `message: string` | `void` | Shows native Android Toast. |
 | `vibrate(durationMs)` | `durationMs: number` | `void` | Triggers haptic vibration. |
 | `shareText(text, title?)` | `text`, `title?` | `void` | Opens Android Share Sheet for plain text. |
-| `openExternalUrl(url)` | `url: string` | `void` | Launches external app/browser for `url`. |
+| `openExternalUrl(url, optionsJson?)` | `url: string`, `optionsJson?` | `void` / `boolean` | Launches external app/browser for `url` (blocks raw `file://` URIs; use `openFile`). Optional `optionsJson`: `{ packageName?, showChooser?, chooserTitle? }`; returns `boolean` when `optionsJson` overload is used. |
 | `copyToClipboard(text)` / `writeClipboard(text)` | `text: string` | `boolean` | Writes text to system clipboard. |
 | `getClipboardText()` / `readClipboard()` | — | `string` | Reads current system clipboard text. |
 | `getSharedText()` / `getSharedSubject()` / `getSharedPayload()` / `clearSharedText()` | — | `string` / `void` | Reads or clears text shared into this MiniApp from Android Share Sheet. |

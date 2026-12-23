@@ -186,51 +186,269 @@ object ShizukuBridge {
     }
 
     private const val MAX_OUTPUT_CHARS = 2 * 1024 * 1024 // 2 MB cap per stream
-    private const val COMMAND_TIMEOUT_SECONDS = 60L
+    private const val STREAM_BUFFER_BYTES = 64 * 1024 // 64 KB buffer for large dumpsys output
+    const val DEFAULT_TIMEOUT_MS = 60_000L
+    const val MIN_TIMEOUT_MS = 1_000L
+    const val MAX_TIMEOUT_MS = 300_000L
+    const val DEFAULT_TAIL_LINES = 5_000
+    const val MAX_TAIL_LINES = 20_000
+    private const val DRAIN_TIMEOUT_MS = 1_500L
 
-    private fun readBoundedStream(stream: InputStream): String {
-        val sb = StringBuilder()
-        var truncated = false
-        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                if (!truncated) {
-                    val l = line ?: ""
-                    if (sb.length + l.length + 1 <= MAX_OUTPUT_CHARS) {
-                        sb.append(l).append('\n')
-                    } else {
-                        val remaining = (MAX_OUTPUT_CHARS - sb.length).coerceAtLeast(0)
-                        if (remaining > 0) sb.append(l.take(remaining))
-                        sb.append("\n[output truncated]")
-                        truncated = true
-                    }
-                }
-            }
+    private fun resolveTimeoutMs(timeoutMs: Long?): Long {
+        return if (timeoutMs == null || timeoutMs <= 0L) {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeoutMs.coerceIn(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
         }
-        return sb.toString().trimEnd()
     }
 
-    suspend fun executeCommand(command: String): String = withContext(Dispatchers.IO) {
-        val result = JSONObject()
+    private fun resolveTailLines(tailLines: Int): Int {
+        return if (tailLines <= 0) {
+            DEFAULT_TAIL_LINES
+        } else {
+            tailLines.coerceIn(1, MAX_TAIL_LINES)
+        }
+    }
+
+    internal interface StreamCollector {
+        fun consumeLine(line: String)
+        fun snapshot(): String
+        fun isTruncated(): Boolean
+        fun matchedCount(): Long = 0L
+        fun totalCount(): Long = 0L
+    }
+
+    internal class BoundedHeadCollector(
+        private val maxChars: Int = MAX_OUTPUT_CHARS,
+        private val appendMarker: Boolean = true
+    ) : StreamCollector {
+        private val sb = StringBuilder()
+        private var truncated = false
+
+        @Synchronized
+        override fun consumeLine(line: String) {
+            if (truncated) return
+            if (sb.length + line.length + 1 <= maxChars) {
+                sb.append(line).append('\n')
+            } else {
+                val remaining = (maxChars - sb.length).coerceAtLeast(0)
+                if (remaining > 0) sb.append(line.take(remaining))
+                if (appendMarker) sb.append("\n[output truncated]")
+                truncated = true
+            }
+        }
+
+        @Synchronized
+        override fun snapshot(): String = sb.toString().trimEnd()
+
+        @Synchronized
+        override fun isTruncated(): Boolean = truncated
+    }
+
+    internal class TailFilterCollector(
+        private val pattern: java.util.regex.Pattern?,
+        private val maxLines: Int = DEFAULT_TAIL_LINES,
+        private val maxChars: Int = MAX_OUTPUT_CHARS
+    ) : StreamCollector {
+        private val matcher = pattern?.matcher("")
+        private val ring = ArrayDeque<String>(maxLines.coerceAtMost(1024))
+        private var bufferedChars = 0
+        private var truncated = false
+        private var totalLines = 0L
+        private var matchedLines = 0L
+
+        @Synchronized
+        override fun consumeLine(line: String) {
+            totalLines++
+            if (matcher != null) {
+                matcher.reset(line)
+                if (!matcher.find()) return
+            }
+            matchedLines++
+
+            val stored = if (line.length > maxChars) {
+                truncated = true
+                line.substring(0, maxChars)
+            } else {
+                line
+            }
+
+            while (ring.size >= maxLines) {
+                val evicted = ring.removeFirst()
+                bufferedChars -= evicted.length + 1
+                truncated = true
+            }
+            while (ring.isNotEmpty() && bufferedChars + stored.length + 1 > maxChars) {
+                val evicted = ring.removeFirst()
+                bufferedChars -= evicted.length + 1
+                truncated = true
+            }
+
+            ring.addLast(stored)
+            bufferedChars += stored.length + 1
+        }
+
+        @Synchronized
+        override fun snapshot(): String {
+            if (ring.isEmpty()) return ""
+            val sb = StringBuilder(bufferedChars.coerceAtLeast(0))
+            for ((index, line) in ring.withIndex()) {
+                if (index > 0) sb.append('\n')
+                sb.append(line)
+            }
+            return sb.toString()
+        }
+
+        @Synchronized
+        override fun isTruncated(): Boolean = truncated
+
+        @Synchronized
+        override fun matchedCount(): Long = matchedLines
+
+        @Synchronized
+        override fun totalCount(): Long = totalLines
+    }
+
+    private fun readStreamLines(stream: InputStream, collector: StreamCollector) {
+        BufferedReader(InputStreamReader(stream, Charsets.UTF_8), STREAM_BUFFER_BYTES).use { reader ->
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                collector.consumeLine(line ?: "")
+            }
+        }
+    }
+
+    private fun buildErrorJson(
+        error: String,
+        durationMs: Long,
+        includeFilterCounts: Boolean = false
+    ): String {
+        return JSONObject().apply {
+            put("success", false)
+            put("exitCode", -1)
+            put("stdout", "")
+            put("stderr", "")
+            put("timedOut", false)
+            put("truncated", false)
+            put("durationMs", durationMs)
+            if (includeFilterCounts) {
+                put("matchedLines", 0L)
+                put("totalLines", 0L)
+            }
+            put("error", error)
+        }.toString()
+    }
+
+    private fun formatTimeoutLabel(timeoutMs: Long): String {
+        return if (timeoutMs % 1000L == 0L) "${timeoutMs / 1000L}s" else "${timeoutMs}ms"
+    }
+
+    internal suspend fun runProcessWithCollectors(
+        proc: Process,
+        stdoutCollector: StreamCollector,
+        stderrCollector: StreamCollector,
+        timeoutMs: Long,
+        includeFilterCounts: Boolean = false,
+        startNanos: Long = System.nanoTime()
+    ): String = coroutineScope {
+        val outDeferred = async(Dispatchers.IO) {
+            try {
+                readStreamLines(proc.inputStream, stdoutCollector)
+            } catch (_: Exception) {
+            }
+        }
+        val errDeferred = async(Dispatchers.IO) {
+            try {
+                readStreamLines(proc.errorStream, stderrCollector)
+            } catch (_: Exception) {
+            }
+        }
+        val waitDeferred = async(Dispatchers.IO) {
+            try {
+                proc.waitFor()
+            } catch (_: InterruptedException) {
+                null
+            }
+        }
+
+        val waitResult = withTimeoutOrNull(timeoutMs) {
+            waitDeferred.await()
+        }
+        val finished = waitResult != null
+        if (!finished) {
+            try { proc.destroy() } catch (_: Exception) {}
+            try { proc.inputStream.close() } catch (_: Exception) {}
+            try { proc.errorStream.close() } catch (_: Exception) {}
+            waitDeferred.cancel()
+            withTimeoutOrNull(DRAIN_TIMEOUT_MS) {
+                outDeferred.await()
+                errDeferred.await()
+            }
+            outDeferred.cancel()
+            errDeferred.cancel()
+        } else {
+            outDeferred.await()
+            errDeferred.await()
+        }
+
+        val exitCode = waitResult ?: -1
+        val timedOut = !finished
+        val stdout = stdoutCollector.snapshot()
+        val stderr = stderrCollector.snapshot()
+        val truncated = stdoutCollector.isTruncated() || stderrCollector.isTruncated()
+        val durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+
+        JSONObject().apply {
+            put("success", !timedOut && exitCode == 0)
+            put("exitCode", exitCode)
+            put("stdout", stdout)
+            put("stderr", stderr)
+            put("timedOut", timedOut)
+            put("truncated", truncated)
+            put("durationMs", durationMs)
+            if (includeFilterCounts) {
+                put("matchedLines", stdoutCollector.matchedCount())
+                put("totalLines", stdoutCollector.totalCount())
+            }
+            if (timedOut) {
+                put("error", "Command timed out after ${formatTimeoutLabel(timeoutMs)}")
+            }
+        }.toString()
+    }
+
+    private suspend fun executeWithCollectors(
+        command: String,
+        timeoutMs: Long?,
+        stdoutCollector: StreamCollector,
+        includeFilterCounts: Boolean
+    ): String = withContext(Dispatchers.IO) {
+        val startNanos = System.nanoTime()
         if (!isShizukuAvailable()) {
-            result.put("success", false)
-            result.put("error", "Shizuku service is not running or binder not connected.")
-            return@withContext result.toString()
+            return@withContext buildErrorJson(
+                error = "Shizuku service is not running or binder not connected.",
+                durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L),
+                includeFilterCounts = includeFilterCounts
+            )
         }
 
         if (!isPermissionGranted()) {
-            result.put("success", false)
-            result.put("error", "Shizuku permission not granted. Request permission first.")
-            return@withContext result.toString()
+            return@withContext buildErrorJson(
+                error = "Shizuku permission not granted. Request permission first.",
+                durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L),
+                includeFilterCounts = includeFilterCounts
+            )
         }
 
         val method = newProcessMethod
         if (method == null) {
-            result.put("success", false)
-            result.put("error", "Shizuku process runner is unavailable in this environment.")
-            return@withContext result.toString()
+            return@withContext buildErrorJson(
+                error = "Shizuku process runner is unavailable in this environment.",
+                durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L),
+                includeFilterCounts = includeFilterCounts
+            )
         }
 
+        val effectiveTimeoutMs = resolveTimeoutMs(timeoutMs)
         var process: Process? = null
         try {
             process = method.invoke(
@@ -240,58 +458,77 @@ object ShizukuBridge {
                 null
             ) as Process
 
-            val proc = process
-            val (stdout, stderr, exitCode, timedOut) = coroutineScope {
-                val outDeferred = async(Dispatchers.IO) {
-                    try { readBoundedStream(proc.inputStream) } catch (_: Exception) { "" }
-                }
-                val errDeferred = async(Dispatchers.IO) {
-                    try { readBoundedStream(proc.errorStream) } catch (_: Exception) { "" }
-                }
-                val waitDeferred = async(Dispatchers.IO) {
-                    try {
-                        proc.waitFor()
-                    } catch (_: InterruptedException) {
-                        null
-                    }
-                }
-                val waitResult = withTimeoutOrNull(COMMAND_TIMEOUT_SECONDS * 1000L) {
-                    waitDeferred.await()
-                }
-                val finished = waitResult != null
-                if (!finished) {
-                    try { proc.destroy() } catch (_: Exception) {}
-                    waitDeferred.cancel()
-                }
-                val code = if (finished) proc.exitValue() else -1
-                Quad(outDeferred.await(), errDeferred.await(), code, !finished)
-            }
-
-            if (timedOut) {
-                result.put("success", false)
-                result.put("error", "Command timed out after ${COMMAND_TIMEOUT_SECONDS}s")
-                result.put("exitCode", -1)
-                result.put("stdout", stdout)
-                result.put("stderr", stderr)
-            } else {
-                result.put("success", exitCode == 0)
-                result.put("exitCode", exitCode)
-                result.put("stdout", stdout)
-                result.put("stderr", stderr)
-            }
+            val stderrCollector = BoundedHeadCollector(maxChars = MAX_OUTPUT_CHARS, appendMarker = true)
+            runProcessWithCollectors(
+                proc = process,
+                stdoutCollector = stdoutCollector,
+                stderrCollector = stderrCollector,
+                timeoutMs = effectiveTimeoutMs,
+                includeFilterCounts = includeFilterCounts,
+                startNanos = startNanos
+            )
         } catch (e: Throwable) {
             Log.e(TAG, "Error executing Shizuku command: $command", e)
-            result.put("success", false)
-            result.put("error", e.message ?: "Execution failed")
-            result.put("exitCode", -1)
-            result.put("stdout", "")
-            result.put("stderr", e.stackTraceToString())
+            val durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+            JSONObject().apply {
+                put("success", false)
+                put("exitCode", -1)
+                put("stdout", "")
+                put("stderr", e.stackTraceToString())
+                put("timedOut", false)
+                put("truncated", false)
+                put("durationMs", durationMs)
+                if (includeFilterCounts) {
+                    put("matchedLines", 0L)
+                    put("totalLines", 0L)
+                }
+                put("error", e.message ?: "Execution failed")
+            }.toString()
         } finally {
             try { process?.destroy() } catch (_: Exception) {}
         }
-
-        result.toString()
     }
 
-    private data class Quad(val stdout: String, val stderr: String, val exitCode: Int, val timedOut: Boolean)
+    suspend fun executeCommand(command: String, timeoutMs: Long? = null): String {
+        return executeWithCollectors(
+            command = command,
+            timeoutMs = timeoutMs,
+            stdoutCollector = BoundedHeadCollector(maxChars = MAX_OUTPUT_CHARS, appendMarker = true),
+            includeFilterCounts = false
+        )
+    }
+
+    suspend fun executeCommandFiltered(
+        command: String,
+        regex: String? = null,
+        tailLines: Int = DEFAULT_TAIL_LINES,
+        timeoutMs: Long? = null
+    ): String {
+        val startNanos = System.nanoTime()
+        val compiledPattern = if (!regex.isNullOrEmpty()) {
+            try {
+                java.util.regex.Pattern.compile(regex)
+            } catch (e: java.util.regex.PatternSyntaxException) {
+                return buildErrorJson(
+                    error = "Invalid regex pattern: ${e.message ?: regex}",
+                    durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L),
+                    includeFilterCounts = true
+                )
+            }
+        } else {
+            null
+        }
+
+        val collector = TailFilterCollector(
+            pattern = compiledPattern,
+            maxLines = resolveTailLines(tailLines),
+            maxChars = MAX_OUTPUT_CHARS
+        )
+        return executeWithCollectors(
+            command = command,
+            timeoutMs = timeoutMs,
+            stdoutCollector = collector,
+            includeFilterCounts = true
+        )
+    }
 }

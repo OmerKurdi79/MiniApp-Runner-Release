@@ -522,16 +522,21 @@ object NativeFileManagerBridge {
         context: Context,
         fileOrUriPath: String,
         mimeTypeOverride: String? = null,
+        packageName: String? = null,
         fileResolver: (String) -> File
     ): Intent? {
         val resolved = resolveContentUri(context, fileOrUriPath, fileResolver) ?: return null
         val (uri, detectedMime) = resolved
         val mime = mimeTypeOverride?.trim()?.takeIf { it.isNotEmpty() } ?: detectedMime
+        val targetPackage = packageName?.trim()?.takeIf { it.isNotEmpty() }
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             clipData = ClipData.newRawUri(uri.lastPathSegment ?: "file", uri)
+            if (targetPackage != null) {
+                setPackage(targetPackage)
+            }
         }
     }
 

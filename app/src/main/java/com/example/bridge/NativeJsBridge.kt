@@ -13,6 +13,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -329,6 +330,46 @@ class NativeJsBridge(
         coroutineScope.launch {
             ShizukuBridge.initListeners(context)
             val resultJson = ShizukuBridge.executeCommand(command)
+            if (!callbackName.isNullOrBlank()) {
+                mainHandler.post {
+                    dispatchToJs(callbackName, resultJson)
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun runShizuku(command: String, timeoutMs: Int, callbackName: String?) {
+        coroutineScope.launch {
+            ShizukuBridge.initListeners(context)
+            val resultJson = ShizukuBridge.executeCommand(
+                command = command,
+                timeoutMs = timeoutMs.takeIf { it > 0 }?.toLong()
+            )
+            if (!callbackName.isNullOrBlank()) {
+                mainHandler.post {
+                    dispatchToJs(callbackName, resultJson)
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun runShizukuFiltered(
+        command: String,
+        regex: String?,
+        tailLines: Int,
+        timeoutMs: Int,
+        callbackName: String?
+    ) {
+        coroutineScope.launch {
+            ShizukuBridge.initListeners(context)
+            val resultJson = ShizukuBridge.executeCommandFiltered(
+                command = command,
+                regex = regex,
+                tailLines = tailLines,
+                timeoutMs = timeoutMs.takeIf { it > 0 }?.toLong()
+            )
             if (!callbackName.isNullOrBlank()) {
                 mainHandler.post {
                     dispatchToJs(callbackName, resultJson)
@@ -930,6 +971,54 @@ class NativeJsBridge(
     }
 
     @JavascriptInterface
+    fun readFileBase64(filePath: String): String {
+        return try {
+            val file = resolveBridgeFile(filePath)
+            if (!file.exists() || !file.isFile || !file.canRead()) {
+                return ""
+            }
+            val maxBytes = 32L * 1024L * 1024L // Guard WebView/IPC memory
+            if (file.length() > maxBytes) {
+                Log.w(TAG, "readFileBase64 rejected file > 32MB: $filePath (${file.length()} bytes)")
+                return ""
+            }
+            Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.e(TAG, "readFileBase64 error: $filePath", e)
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    fun writeFileBase64(filePath: String, base64Data: String): Boolean {
+        return try {
+            val trimmed = base64Data.trim()
+            if (trimmed.isEmpty()) return false
+            val payload = if (trimmed.startsWith("data:", ignoreCase = true)) {
+                val commaIdx = trimmed.indexOf(',')
+                if (commaIdx < 0 || !trimmed.substring(0, commaIdx).contains(";base64", ignoreCase = true)) {
+                    return false
+                }
+                trimmed.substring(commaIdx + 1)
+            } else {
+                trimmed
+            }
+            if (payload.isBlank()) return false
+            val bytes = Base64.decode(payload, Base64.DEFAULT)
+            val file = resolveBridgeFile(filePath)
+            file.parentFile?.mkdirs()
+            file.writeBytes(bytes)
+            if (NativeFileManagerBridge.isMediaFile(file)) {
+                NativeFileManagerBridge.scanMediaPaths(context, listOf(file.absolutePath))
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "writeFileBase64 error: $filePath", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
     fun fileExists(filePath: String): Boolean {
         return try {
             resolveBridgeFile(filePath).exists()
@@ -1119,11 +1208,18 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun openFile(filePath: String, mimeType: String?): Boolean {
+        return openFile(filePath, mimeType, null)
+    }
+
+    @JavascriptInterface
+    fun openFile(filePath: String, mimeType: String?, optionsJson: String?): Boolean {
+        val opts = parseIntentOptions(optionsJson)
         val intent = try {
             NativeFileManagerBridge.buildOpenFileIntent(
                 context = context,
                 fileOrUriPath = filePath,
                 mimeTypeOverride = mimeType,
+                packageName = opts.packageName,
                 fileResolver = { resolveBridgeFile(it) }
             )
         } catch (e: Exception) {
@@ -1132,23 +1228,98 @@ class NativeJsBridge(
         } ?: return false
 
         mainHandler.post {
+            launchViewIntent(
+                intent = intent,
+                showChooser = opts.showChooser,
+                chooserTitle = opts.chooserTitle ?: "Open with",
+                grantReadUriPermission = true,
+                emptyFallbackToast = "No app found to open this file",
+                logLabel = "openFile($filePath)"
+            )
+        }
+        return true
+    }
+
+    private data class ExternalIntentOptions(
+        val packageName: String? = null,
+        val showChooser: Boolean = false,
+        val chooserTitle: String? = null
+    )
+
+    private fun parseIntentOptions(optionsJson: String?): ExternalIntentOptions {
+        val raw = optionsJson?.trim().orEmpty()
+        if (raw.isEmpty() || !raw.startsWith("{")) return ExternalIntentOptions()
+        return try {
+            val obj = JSONObject(raw)
+            ExternalIntentOptions(
+                packageName = obj.optString("packageName", "").trim().takeIf { it.isNotEmpty() },
+                showChooser = obj.optBoolean("showChooser", false),
+                chooserTitle = obj.optString("chooserTitle", "").trim().takeIf { it.isNotEmpty() }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Ignoring invalid intent optionsJson", e)
+            ExternalIntentOptions()
+        }
+    }
+
+    private fun launchViewIntent(
+        intent: Intent,
+        showChooser: Boolean,
+        chooserTitle: String,
+        grantReadUriPermission: Boolean,
+        emptyFallbackToast: String?,
+        logLabel: String
+    ) {
+        if (showChooser) {
             try {
-                context.startActivity(intent)
+                val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (grantReadUriPermission) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
+                return
             } catch (e: Exception) {
-                Log.w(TAG, "openFile direct launch failed, trying chooser: $filePath", e)
-                try {
-                    val chooser = Intent.createChooser(intent, "Open with").apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                Log.w(TAG, "$logLabel chooser failed", e)
+                if (!intent.`package`.isNullOrBlank()) {
+                    intent.setPackage(null)
+                    try {
+                        val fallbackChooser = Intent.createChooser(intent, chooserTitle).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (grantReadUriPermission) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(fallbackChooser)
+                        return
+                    } catch (fe: Exception) {
+                        Log.e(TAG, "$logLabel fallback chooser failed", fe)
                     }
-                    context.startActivity(chooser)
-                } catch (ce: Exception) {
-                    Log.e(TAG, "openFile failed: $filePath", ce)
-                    Toast.makeText(context, "No app found to open this file", Toast.LENGTH_SHORT).show()
+                }
+                if (emptyFallbackToast != null) {
+                    Toast.makeText(context, emptyFallbackToast, Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+        }
+
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "$logLabel direct launch failed, trying chooser", e)
+            if (!intent.`package`.isNullOrBlank()) {
+                intent.setPackage(null)
+            }
+            try {
+                val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (grantReadUriPermission) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
+            } catch (ce: Exception) {
+                Log.e(TAG, "$logLabel failed", ce)
+                if (emptyFallbackToast != null) {
+                    Toast.makeText(context, emptyFallbackToast, Toast.LENGTH_SHORT).show()
                 }
             }
         }
-        return true
     }
 
     @JavascriptInterface
@@ -1449,16 +1620,42 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun openExternalUrl(url: String) {
-        mainHandler.post {
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "openExternalUrl failed: $url", e)
+        openExternalUrl(url, null)
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String, optionsJson: String?): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        val uri = try {
+            Uri.parse(trimmed)
+        } catch (e: Exception) {
+            Log.e(TAG, "openExternalUrl invalid URI: $url", e)
+            return false
+        }
+        // Raw file:// URIs trigger FileUriExposedException on modern Android; callers must use openFile().
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            Log.w(TAG, "openExternalUrl blocked raw file:// URI; use openFile() instead: $url")
+            return false
+        }
+        val opts = parseIntentOptions(optionsJson)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (opts.packageName != null) {
+                setPackage(opts.packageName)
             }
         }
+        mainHandler.post {
+            launchViewIntent(
+                intent = intent,
+                showChooser = opts.showChooser,
+                chooserTitle = opts.chooserTitle ?: "Open with",
+                grantReadUriPermission = false,
+                emptyFallbackToast = "No app found to open this link",
+                logLabel = "openExternalUrl($url)"
+            )
+        }
+        return true
     }
 
     @JavascriptInterface

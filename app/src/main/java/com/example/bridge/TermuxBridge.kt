@@ -105,9 +105,12 @@ object TermuxBridge {
             Log.e(TAG, errorMsg)
             val errorJson = JSONObject().apply {
                 put("success", false)
-                put("exitCode", -1)
-                put("error", errorMsg)
                 put("commandId", commandId)
+                put("exitCode", -1)
+                put("errCode", -1)
+                put("stdout", "")
+                put("stderr", "")
+                put("error", errorMsg)
             }
             TermuxResultReceiver.dispatchResult(commandId, callbackName, errorJson.toString())
             return commandId
@@ -157,8 +160,12 @@ object TermuxBridge {
             Log.e(TAG, "Failed to start Termux service", e)
             val errorJson = JSONObject().apply {
                 put("success", false)
-                put("error", e.message ?: "Failed to dispatch Termux command")
                 put("commandId", commandId)
+                put("exitCode", -1)
+                put("errCode", -1)
+                put("stdout", "")
+                put("stderr", "")
+                put("error", e.message ?: "Failed to dispatch Termux command")
             }
             TermuxResultReceiver.dispatchResult(commandId, callbackName, errorJson.toString())
         }
