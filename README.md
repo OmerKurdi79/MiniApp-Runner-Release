@@ -4,7 +4,7 @@
 
 **MiniApp Runner** is an offline-first Android host engine that runs standalone HTML/CSS/JS apps ("MiniApps") from a folder on your device — backed by a deep native Android bridge (`window.Android` / `window.MiniApp`).
 
-No Gradle builds. No 50 MB APKs. No app store gates. No ads. Just drop an `index.html` into `/sdcard/Download/MiniApps/APPs/<name>/`, open it instantly, and tap into Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, Termux, and Shizuku.
+No Gradle builds. No 50 MB APKs. No app store gates. No ads. Just drop an `index.html` into `/sdcard/Download/MiniApps/APPs/<name>/`, open it instantly, and tap into Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, floating overlays, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, Termux, and Shizuku.
 
 > **Status & Philosophy (Read First):**
 > I built this for myself and I'm open-sourcing it **as-is**. I don't have the bandwidth to actively maintain it around feature requests or issues — **forks, PRs, redesigns, and co-maintainers are warmly welcome!** Take the idea, improve it, and make it yours.
@@ -35,8 +35,8 @@ flowchart LR
     Folder --> Runner["MiniApp Runner\n(Kotlin + Compose + WebView)"]
     Runner <-->|"window.Android\nwindow.MiniApp"| Bridge["Native JS Bridge"]
     Bridge --> Media["Media3 ExoPlayer\n+ FFmpeg + Offline Cache"]
-    Bridge --> Tor["Embedded TorrServer\n(arm64-v8a)"]
-    Bridge --> OS["Files • MediaStore\nDownloads • Widgets\nNotifications • Sniffer"]
+    Bridge --> Tor["Embedded TorrServer\n(arm64-v8a / armv7)"]
+    Bridge --> OS["Floating Overlays • Files\nMediaStore • Downloads\nWidgets • Notifications • Sniffer"]
     Bridge --> Shell["Optional Termux\n& Shizuku CLI"]
 ```
 
@@ -54,7 +54,9 @@ MiniApp-Runner/
 │   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~128 KB)
 │   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~280 KB code)
 │   ├── command-deck/        # Customizable Shizuku + Termux switch & action deck (~78 KB)
-│   └── mx-lite/             # Local video & audio player powered by Media3 + FFmpeg (~273 KB)
+│   ├── mx-lite/             # Local video & audio player powered by Media3 + FFmpeg (~273 KB)
+│   ├── power-log/           # Battery & screen-off drain tracker via Shizuku (~127 KB)
+│   └── ram-pill/            # Floating RAM & system monitor overlay (~58 KB code)
 ├── skills/
 │   └── miniapp-builder/     # Reusable SKILL.md + reference guides for AI coding agents
 ├── .github/workflows/       # GitHub Actions APK build & release workflow
@@ -67,7 +69,10 @@ MiniApp-Runner/
 
 - **Instant Local Execution**: Folder-based MiniApps discovered automatically from `/sdcard/Download/MiniApps/APPs/<name>/index.html` with optional `miniapp.json` manifest and `icon.png`.
 - **Native Video & Audio (Media3 ExoPlayer + NextLib FFmpeg)**: Fullscreen and inline/underlay player synced with your custom HTML/CSS UI, EAC3/AC3/DTS/TrueHD software decoding, subtitles, Audio DSP, and persistent offline range caching (`SimpleCache`).
-- **Embedded TorrServer (arm64-v8a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) fetched automatically during Release CI builds.
+- **Floating Overlays (Single-WebView)**: Detach any MiniApp into a draggable, edge-snapping `WindowManager` overlay (compact pill ↔ expandable card) without spinning up a second WebView. Manage `Display over other apps` directly in Runner Settings.
+- **Native RAM & Battery APIs**: Read live memory (`getMemoryInfo()`) and sticky battery stats (`getBatteryInfo()`) directly from Android with zero root or Shizuku required.
+- **Embedded TorrServer (arm64-v8a / optional armeabi-v7a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) fetched automatically during Release CI builds.
+- **Android TV & 32-bit Support**: Ships a `LEANBACK_LAUNCHER` entry and banner (`320×180`) alongside opt-in `armeabi-v7a` split APK releases for older phones and 32-bit Android TV / Google TV boxes (touch-first UI; remote/D-pad polish is ongoing).
 - **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
 - **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
 - **Power-User Hooks**: Optional silent `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands.
@@ -84,7 +89,7 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
   ```bash
   ./gradlew assembleDebug
   ```
-  *(Note: `debug` builds are universal across ABIs; `release` builds target `arm64-v8a` and expect `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` if you want embedded TorrServer. See [`.github/workflows/build.yml`](.github/workflows/build.yml) for the exact CI fetch step.)*
+  *(Note: `debug` builds are universal across ABIs; default `release` builds target `arm64-v8a` and expect `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` if you want embedded TorrServer. Pass `-PincludeArmv7=true` to generate split APKs for both `arm64-v8a` and `armeabi-v7a` — see [`.github/workflows/build.yml`](.github/workflows/build.yml) for the exact CI fetch step.)*
 - **GitHub Actions:** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets to auto-build signed APKs and publish GitHub Releases on push.
 
 ### 2. Run an Example MiniApp
@@ -95,6 +100,8 @@ Copy any folder from `examples/` into your phone's storage:
 /sdcard/Download/MiniApps/APPs/agy-pocket/           # Requires Termux + agy CLI (see examples/agy-pocket/README.md)
 /sdcard/Download/MiniApps/APPs/command-deck/         # Shizuku + Termux control deck (see examples/command-deck/README.md)
 /sdcard/Download/MiniApps/APPs/mx-lite/              # Local video & audio player (see examples/mx-lite/README.md)
+/sdcard/Download/MiniApps/APPs/power-log/            # Battery & screen-off tracker (see examples/power-log/README.md)
+/sdcard/Download/MiniApps/APPs/ram-pill/             # Floating RAM & system monitor (see examples/ram-pill/README.md)
 ```
 Open **MiniApp Runner** — it discovers them immediately.
 
