@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>RAM Pill</title>
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 <body>
   <!-- ======================== FULL APP SHELL ======================== -->
@@ -36,9 +36,9 @@
         <div class="hero-sub">
           <span class="meta-item">Free <strong class="num" id="metaFree">—</strong></span>
           <span class="meta-item">CPU <strong class="num" id="metaCpu">—</strong></span>
-          <span class="meta-item">Therm <strong class="num" id="metaTherm">—</strong></span>
+          <span class="meta-item">CPU °C <strong class="num" id="metaTherm">—</strong></span>
           <span class="meta-item">Net <strong class="num" id="metaNet">—</strong></span>
-          <span class="meta-item">Temp <strong class="num" id="metaTemp">—</strong></span>
+          <span class="meta-item">BAT °C <strong class="num" id="metaTemp">—</strong></span>
           <span class="meta-item">Batt <strong class="num" id="metaBatt">—</strong></span>
           <span class="meta-item">FPS <strong class="num" id="metaFps">—</strong></span>
           <span class="meta-item">Ping <strong class="num" id="metaPing">—</strong></span>
@@ -102,10 +102,10 @@
         <div class="metric-chips" id="pillChips">
           <button class="mchip active" data-pill="ramPct">RAM %</button>
           <button class="mchip active" data-pill="ramGb">RAM GB</button>
-          <button class="mchip active" data-pill="temp">Temp</button>
+          <button class="mchip active" data-pill="temp">BAT °C</button>
           <button class="mchip" data-pill="fps">FPS</button>
           <button class="mchip" data-pill="cpu">CPU</button>
-          <button class="mchip" data-pill="therm">Therm</button>
+          <button class="mchip" data-pill="therm">CPU °C</button>
           <button class="mchip" data-pill="net">Net</button>
           <button class="mchip" data-pill="ping">Ping</button>
           <button class="mchip" data-pill="batt">Batt</button>
@@ -121,10 +121,10 @@
         </div>
         <div class="metric-chips" id="metricChips">
           <button class="mchip active" data-metric="cpu">CPU</button>
-          <button class="mchip active" data-metric="therm">Therm</button>
+          <button class="mchip active" data-metric="therm">CPU °C</button>
           <button class="mchip active" data-metric="net">Net</button>
           <button class="mchip active" data-metric="free">Free</button>
-          <button class="mchip active" data-metric="temp">Temp</button>
+          <button class="mchip active" data-metric="temp">BAT °C</button>
           <button class="mchip active" data-metric="batt">Batt</button>
           <button class="mchip" data-metric="fps">FPS</button>
           <button class="mchip" data-metric="ping">Ping</button>
@@ -204,7 +204,7 @@
           <strong class="num" id="ovCardCpu">—</strong>
         </div>
         <div class="ov-stat" data-metric="therm">
-          <span>THERM</span>
+          <span>CPU °C</span>
           <strong class="num" id="ovCardTherm">—</strong>
         </div>
         <div class="ov-stat" data-metric="net">
@@ -216,7 +216,7 @@
           <strong class="num" id="ovCardFree">—</strong>
         </div>
         <div class="ov-stat" data-metric="temp">
-          <span>TEMP</span>
+          <span>BAT °C</span>
           <strong class="num" id="ovCardTemp">—</strong>
         </div>
         <div class="ov-stat" data-metric="batt">
@@ -245,6 +245,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

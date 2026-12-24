@@ -656,7 +656,9 @@
     $("metaBatt").textContent = battStr;
     $("metaFps").textContent = s.fps !== null ? String(s.fps) : "—";
     $("metaPing").textContent = s.pingMs !== null ? s.pingMs + "ms" : "—";
-    $("metaClusters").textContent = s.clustersText ? s.clustersText.replace(" MHz", "") : "—";
+    $("metaClusters").textContent = s.clustersText
+      ? s.clustersText.replace(" MHz", "").replace(/E:(\d+)\s+P:(\d+)/, "$1 / $2")
+      : "—";
     $("sourceBadge").textContent = s.source;
     $("liveDot").className = "brand-dot " + dotCls;
 

@@ -234,18 +234,39 @@ body:not(.is-overlay) .overlay-root {
 .hero-sub {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px 10px;
+  gap: 8px;
 }
 
 .meta-item {
-  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-3);
+  text-align: center;
+  min-width: 0;
 }
 
 .meta-item strong {
   color: var(--text);
-  font-weight: 600;
-  margin-left: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  margin-left: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 /* ACTIONS */
@@ -672,10 +693,11 @@ body.is-overlay.is-expanded .ov-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 10px;
+  gap: 6px;
+  font-size: 9.5px;
   color: var(--text-3);
   padding: 0 2px;
+  white-space: nowrap;
 }
 
 .ov-card-foot {
