@@ -93,7 +93,7 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 - **GitHub Actions:** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets to auto-build signed APKs and publish GitHub Releases on push.
 
 ### 2. Run an Example MiniApp
-Copy any folder from `examples/` into your phone's storage:
+Copy any folder from `examples/` into your phone's storage (see [**examples/README.md**](examples/README.md) for 1-tap folder-ZIP downloads and exact file lists — you can skip each example's `README.md` and `screenshots/` folder):
 ```text
 /sdcard/Download/MiniApps/APPs/calculator/index.html
 /sdcard/Download/MiniApps/APPs/quick-notes/index.html

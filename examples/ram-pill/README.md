@@ -16,8 +16,21 @@ A lightweight floating system monitor MiniApp for **MiniApp Runner** showcasing 
 | :---: | :---: | :---: | :---: |
 | ![Console](screenshots/01-console.jpg) | ![Settings](screenshots/02-settings.jpg) | ![Compact Pill](screenshots/03-compact-pill.jpg) | ![Expanded Card](screenshots/04-expanded-card.jpg) |
 
-## Usage
+## How to Install
 
-1. Enable **Display over other apps** in **MiniApp Runner Settings**.
-2. Copy the `ram-pill` folder into your MiniApps directory and open **RAM Pill**.
-3. Tap **Launch Floating Pill**, drag it anywhere on screen, or tap it to expand/collapse.
+1. **Download this folder:**
+   - **1-tap folder ZIP:** [Download `ram-pill`](https://download-directory.github.io/?url=https://github.com/OmerKurdi79/MiniApp-Runner-Release/tree/main/examples/ram-pill) (or use **Code → Download ZIP** on the repo page).
+2. **Copy these files into a subfolder on your phone:**
+   ```text
+   /sdcard/Download/MiniApps/APPs/ram-pill/
+     ├── index.html
+     ├── style.css
+     ├── app.js
+     ├── miniapp.json
+     └── icon.png
+   ```
+   *(You can skip or delete `README.md` and `screenshots/` — they're just for GitHub.)*
+3. Open **MiniApp Runner → Settings** and allow **Display over other apps**.
+4. Open **RAM Pill** and tap **Launch Floating Pill** — drag it anywhere on screen, or tap it to expand/collapse.
+
+> **Tip:** To match a minimal text-only look, turn off extra items under **Compact Pill Items** (keep only `RAM GB` or `RAM %`), and feel free to remove the pill background/border in `style.css`.
