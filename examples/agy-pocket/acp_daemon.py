@@ -219,7 +219,7 @@ def _opencode_cmdline_active(parts):
     return False
 
 
-def _opencode_health_active(timeout=0.6):
+def _opencode_health_active(timeout=0.25):
     """Fallback probe: OpenCode local server health endpoint."""
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -396,7 +396,7 @@ class AcpWorker:
             if not st:
                 return
             now = time.time()
-            if force or (now - self.last_flush) >= 0.22:
+            if force or (now - self.last_flush) >= 0.12:
                 if st["status"] == "running":
                     st["duration"] = round(now - self.turn_started, 1)
                 st["updatedAt"] = now
@@ -432,6 +432,7 @@ class AcpWorker:
         upd = params.get("update") or {}
         kind = upd.get("sessionUpdate", "")
 
+        force_flush = False
         with self.state_lock:
             st = self.turn_state
             if not st:
@@ -441,16 +442,21 @@ class AcpWorker:
                 content = upd.get("content") or {}
                 chunk = content.get("text") or ""
                 if chunk:
+                    if not st["text"]:
+                        force_flush = True
                     st["text"] += chunk
                 st["phase"] = "Writing..."
             elif kind == "agent_thought_chunk":
                 content = upd.get("content") or {}
                 chunk = content.get("text") or ""
                 if chunk:
+                    if not st["thoughts"]:
+                        force_flush = True
                     st["thoughts"] += chunk
                 st["phase"] = "Reasoning..."
                 if not st["trace"] or st["trace"][-1].get("kind") != "thinking":
                     st["trace"].append({"kind": "thinking", "label": "Reasoning", "detail": ""})
+                    force_flush = True
             elif kind in ("tool_call", "tool_call_update"):
                 raw_name = str(upd.get("name") or upd.get("title") or "tool").strip()
                 if raw_name in ("user_input", "system_message"):
@@ -553,7 +559,7 @@ class AcpWorker:
                 if used:
                     st["tokens"] = used
 
-        self._flush_state(force=False)
+        self._flush_state(force=force_flush)
 
     def _prepare_prompt(self, req):
         req_id = req.get("requestId", int(time.time() * 1000))
@@ -657,17 +663,39 @@ class AcpWorker:
 
             req_cid = str(req.get("conversationId") or "").strip()
             if req_cid and (req_cid != self.active_session_id or cwd != self.active_cwd):
-                try:
-                    self.call("session/resume", {"sessionId": req_cid, "cwd": cwd, "mcpServers": []}, timeout=25)
-                    self.active_session_id = req_cid
-                except Exception:
-                    res_new = self.call("session/new", {"cwd": cwd, "mcpServers": []}, timeout=25)
-                    self.active_session_id = res_new.get("sessionId") or ""
+                last_resume_err = None
+                resumed = False
+                for attempt in range(2):
+                    if self.cancel_requested:
+                        break
+                    try:
+                        self.ensure_started()
+                        with self.state_lock:
+                            self.turn_state["agyPid"] = self.proc.pid
+                            self.turn_state["phase"] = "Resuming chat..." if attempt == 0 else "Retrying resume..."
+                        self._flush_state(force=True)
+                        self.call("session/resume", {"sessionId": req_cid, "cwd": cwd, "mcpServers": []}, timeout=60)
+                        self.active_session_id = req_cid
+                        resumed = True
+                        break
+                    except Exception as exc:
+                        last_resume_err = exc
+                        err_low = str(exc).lower()
+                        if attempt == 0 and ("timeout" in err_low or "exited" in err_low or "broken pipe" in err_low or "write failed" in err_low):
+                            self.shutdown()
+                            time.sleep(1.0)
+                            continue
+                        break
+                if not resumed and not self.cancel_requested:
+                    raise RuntimeError(
+                        f"Could not resume chat {req_cid[:8]} ({last_resume_err}). "
+                        "Kept your existing chat — tap Retry when connection stabilizes."
+                    )
                 self.active_cwd = cwd
                 self.active_model = ""
                 self.active_mode = ""
-            elif not req_cid or not self.active_session_id or cwd != self.active_cwd:
-                res_new = self.call("session/new", {"cwd": cwd, "mcpServers": []}, timeout=25)
+            elif not req_cid and (not self.active_session_id or cwd != self.active_cwd or req_cid != self.active_session_id):
+                res_new = self.call("session/new", {"cwd": cwd, "mcpServers": []}, timeout=45)
                 self.active_session_id = res_new.get("sessionId") or ""
                 self.active_cwd = cwd
                 self.active_model = ""
@@ -774,7 +802,7 @@ class AcpWorker:
                     except Exception:
                         pass
                 try:
-                    proc.wait(timeout=2)
+                    proc.wait(timeout=0.5)
                 except Exception:
                     try:
                         os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -1136,7 +1164,7 @@ def _stop_server():
     if not _stop_lock.acquire(blocking=False):
         return
     try:
-        time.sleep(0.05)
+        time.sleep(0.02)
         try:
             POOL.shutdown_all()
         except Exception:

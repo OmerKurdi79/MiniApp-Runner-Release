@@ -1024,7 +1024,7 @@ def _opencode_cmdline_active(parts):
     return False
 
 
-def _opencode_health_active(timeout=0.6):
+def _opencode_health_active(timeout=0.25):
     """Fallback probe: OpenCode local server health endpoint."""
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1319,24 +1319,33 @@ def _daemon_start_locked(quiet=False):
 
 def daemon_stop():
     pid = _daemon_pid()
+    http_ok = False
     try:
-        _daemon_post("/shutdown", {}, timeout=2.0)
+        _daemon_post("/shutdown", {}, timeout=0.8)
+        http_ok = True
     except Exception:
         pass
-    deadline = time.time() + 2.5
+    deadline = time.time() + (1.2 if http_ok else 0.8)
     while time.time() < deadline:
         alive_pid = bool(pid and _pid_alive(pid))
-        if not _daemon_health(0.25) and not alive_pid:
+        if not _daemon_health(0.2) and not alive_pid:
             break
-        time.sleep(0.12)
+        time.sleep(0.08)
+    forced_kill = False
     if pid and _pid_alive(pid) and _pid_is_daemon(pid):
-        _terminate_pid(pid, grace=2.0)
+        _terminate_pid(pid, grace=0.5)
+        forced_kill = True
     try:
         if os.path.isfile(DAEMON_PID_FILE):
             os.remove(DAEMON_PID_FILE)
     except OSError:
         pass
-    wake_guard = release_wake_lock_safe()
+    if http_ok and not forced_kill:
+        # acp_daemon._stop_server already released the wake lock (respecting OpenCode).
+        oc_active = opencode_running()
+        wake_guard = {"unlocked": not oc_active, "skipped": "opencode_active" if oc_active else ""}
+    else:
+        wake_guard = release_wake_lock_safe()
     unlocked = bool(wake_guard.get("unlocked"))
     skipped = wake_guard.get("skipped", "")
     out = {

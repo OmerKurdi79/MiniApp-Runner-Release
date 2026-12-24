@@ -733,7 +733,6 @@
       padding: 7px 14px 8px;
       background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.92) 22%, #000000 100%);
       z-index: 40;
-      contain: layout style;
     }
 
     .controls-strip {
@@ -797,6 +796,8 @@
       padding: 5px 0;
       unicode-bidi: plaintext;
       text-align: start;
+      transform: translateZ(0);
+      backface-visibility: hidden;
     }
     textarea::placeholder { color: var(--dim); }
 
@@ -1619,7 +1620,7 @@
 
   <script>
     const bridge = window.Android || window.MiniApp || null;
-    const APP_DIR = (bridge && typeof bridge.getAppDir === "function" && bridge.getAppDir()) || "/sdcard/Download/MiniApps/APPs/agy-pocket";
+    const APP_DIR = (bridge && typeof bridge.getAppDir === "function" && bridge.getAppDir()) || "/sdcard/Download/MiniApps/Apps/agy-pocket";
     const DAEMON_URL = "http://127.0.0.1:18923";
     const EXPECTED_DAEMON_VERSION = 11;
     const ENV_PREFIX = "export PATH=/data/data/com.termux/files/usr/bin:/data/data/com.termux/files/home/.gemini/antigravity-cli/bin:$PATH PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home TMPDIR=/data/data/com.termux/files/usr/tmp SSL_CERT_FILE=/data/data/com.termux/files/usr/etc/tls/cert.pem TERMUX_VERSION=0.118.3;";
@@ -1665,7 +1666,7 @@
 
     const STARTER_PROMPTS = [
       "What's inside /sdcard/Download?",
-      "Summarize the project files in my working folder",
+      "سڵاو، بە کوردی سۆرانی قسەم لەگەڵ بکە",
       "Write a quick Python one-liner to check disk space"
     ];
 
@@ -2390,7 +2391,6 @@
         renderStream(false);
         return;
       }
-      const wasNearBottom = (document.documentElement.scrollHeight - (window.scrollY + window.innerHeight)) < 120;
       const m = t.messages[idx];
       const slots = computeAssistantSlots(m, idx);
       const slotTrace = node.querySelector(".slot-trace");
@@ -2428,9 +2428,7 @@
         }
       }
       updateStatusUI(m.status === "running" ? m.phase : "");
-      if (wasNearBottom) {
-        requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "auto" }));
-      } else if (typeof updateScrollBtn === "function") {
+      if (typeof updateScrollBtn === "function") {
         updateScrollBtn();
       }
     }
@@ -2543,7 +2541,9 @@
       if (!assistantMsg || assistantMsg.role !== "assistant") return false;
 
       const wasRunning = assistantMsg.status === "running";
-      if (parsed.conversationId) t.conversationId = parsed.conversationId;
+      if (parsed.conversationId && !t.conversationId) {
+        t.conversationId = parsed.conversationId;
+      }
       const sec = Math.floor((Date.now() - run.started) / 1000);
       const nextText = parsed.text || "";
       const nextBasePhase = parsed.phase || "Running...";
@@ -2687,7 +2687,7 @@
           if (!netRuns.length) return;
 
           const handledIds = new Set();
-          if (state.prefs.engineMode === "daemon" && !httpInFlight) {
+          if ((state.prefs.engineMode === "daemon" || state.daemonStatus === "running") && !httpInFlight) {
             httpInFlight = true;
             try {
               const idsParam = netRuns.map(r => r.reqId).join(",");
@@ -2732,7 +2732,7 @@
               probeAlive(run.reqId, applyRunSnapshot);
             }
           }
-        }, 380);
+        }, 260);
       }
     }
 
@@ -3296,7 +3296,7 @@
           uploadList.length ? { ...basePayload, attachments: uploadList } : basePayload
         );
         const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 3200) : 0;
+        const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : 0;
         fetch(`${DAEMON_URL}/chat`, {
           method: "POST",
           body: daemonPayloadJson,
@@ -3965,7 +3965,7 @@
       }
       if (state.daemonAction) return null;
       const seq = ++state.daemonProbeSeq;
-      const info = await fetchDaemonHealth(1400);
+      const info = await fetchDaemonHealth(2400);
       if (seq !== state.daemonProbeSeq || state.daemonAction) return null;
       if (info) {
         state.daemonFailures = 0;
@@ -3979,7 +3979,7 @@
             state.daemonStatus = "stopped";
             state.daemonInfo = null;
           }
-        } else if (state.daemonStatus === "running" && state.daemonFailures >= 2) {
+        } else if (state.daemonStatus === "running" && state.daemonFailures >= 4) {
           state.daemonStatus = "stopped";
           state.daemonInfo = null;
         }
@@ -4098,36 +4098,66 @@
       state.daemonProbeSeq += 1;
       updateStatusUI();
       if (stopTasks) markActiveRunsStopped();
-      if (announce) showToast("Stopping daemon...");
-      const tasks = [];
-      tasks.push((async () => {
+      if (announce) showToast(closeApp ? "Powering off..." : "Stopping daemon...");
+
+      let httpShutdownOk = false;
+      try {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tmr = ctrl ? setTimeout(() => ctrl.abort(), closeApp ? 700 : 1200) : 0;
         try {
-          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-          const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1600) : 0;
-          try {
-            await fetch(`${DAEMON_URL}/shutdown`, {
-              method: "POST",
-              signal: ctrl ? ctrl.signal : undefined
-            });
-          } finally {
-            if (tmr) clearTimeout(tmr);
-          }
-        } catch {}
-      })());
+          const resp = await fetch(`${DAEMON_URL}/shutdown`, {
+            method: "POST",
+            signal: ctrl ? ctrl.signal : undefined
+          });
+          httpShutdownOk = Boolean(resp && resp.ok);
+        } finally {
+          if (tmr) clearTimeout(tmr);
+        }
+      } catch {}
+
       let stopParsed = null;
-      if (typeof bridge.runTermuxAsync === "function") {
-        tasks.push(bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`).then((res) => {
-          const parsed = parseDaemonMarker(res);
-          if (parsed) stopParsed = parsed;
-        }).catch(() => {}));
-      } else if (typeof bridge.runTermux === "function") {
-        try { bridge.runTermux(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`); } catch {}
-      }
       let stopTimedOut = false;
-      await Promise.race([
-        Promise.allSettled(tasks),
-        new Promise((r) => { setTimeout(() => { stopTimedOut = true; r(); }, 12000); })
-      ]);
+
+      if (closeApp) {
+        // Don't block app exit on Termux intent/shell startup when daemon already accepted /shutdown.
+        if (!httpShutdownOk) {
+          if (typeof bridge.runTermuxAsync === "function") {
+            bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`).catch(() => {});
+          } else if (typeof bridge.runTermux === "function") {
+            try { bridge.runTermux(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`); } catch {}
+          }
+        }
+        state.daemonAction = "";
+        state.daemonStatus = "stopped";
+        state.daemonInfo = null;
+        state.daemonFailures = 2;
+        state.daemonProbeSeq += 1;
+        renderSettings();
+        updateStatusUI();
+        if (announce) showToast(toastText || "Power off · Daemon stopping");
+        await new Promise((r) => setTimeout(r, 60));
+        if (bridge && typeof bridge.closeApp === "function") {
+          bridge.closeApp();
+        } else {
+          try { window.close(); } catch {}
+        }
+        return true;
+      }
+
+      if (!httpShutdownOk || typeof bridge.runTermuxAsync === "function") {
+        if (typeof bridge.runTermuxAsync === "function") {
+          const stopPromise = bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`).then((res) => {
+            const parsed = parseDaemonMarker(res);
+            if (parsed) stopParsed = parsed;
+          }).catch(() => {});
+          await Promise.race([
+            stopPromise,
+            new Promise((r) => { setTimeout(() => { stopTimedOut = true; r(); }, 4500); })
+          ]);
+        } else if (typeof bridge.runTermux === "function") {
+          try { bridge.runTermux(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`); } catch {}
+        }
+      }
       state.daemonAction = "";
       state.daemonStatus = "stopped";
       state.daemonInfo = null;
@@ -4137,14 +4167,6 @@
       updateStatusUI();
       if (announce) {
         showToast(daemonStopToastText(stopParsed, stopTimedOut, { toastText, opencodeToastText }));
-      }
-      if (closeApp) {
-        await new Promise((r) => setTimeout(r, 250));
-        if (bridge && typeof bridge.closeApp === "function") {
-          bridge.closeApp();
-        } else {
-          try { window.close(); } catch {}
-        }
       }
       return true;
     }
@@ -4231,7 +4253,7 @@
       let savedPath = "";
       if (bridge && typeof bridge.writeFile === "function") {
         const safeName = (t.title || "chat").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "chat";
-        const targetPath = `/sdcard/Download/AGY-Pocket-Exports/${safeName}_${Date.now().toString().slice(-4)}.md`;
+        const targetPath = `/sdcard/Download/Output/${safeName}_${Date.now().toString().slice(-4)}.md`;
         try {
           bridge.writeFile(targetPath, md);
           savedPath = targetPath;
@@ -4246,7 +4268,7 @@
         a.click();
         setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
       }
-      showToast(savedPath ? "Copied & saved .md to Downloads ✓" : "Copied chat as Markdown ✓");
+      showToast(savedPath ? "Copied & saved .md to Output ✓" : "Copied chat as Markdown ✓");
     }
 
     document.getElementById("btnSettings").addEventListener("click", () => { openSheet("settingsSheet"); renderSettings(); refreshDaemonStatus(); });
@@ -4439,6 +4461,38 @@
     document.addEventListener("visibilitychange", probeDaemonOnResume);
     window.addEventListener("focus", probeDaemonOnResume);
     window.addEventListener("pageshow", probeDaemonOnResume);
+
+    // Android WebView can drop the painted text layer of a fixed RTL textarea after backgrounding.
+    let _composerRepaintRaf = 0;
+    const repaintComposerOnResume = () => {
+      if (document.hidden || !inputEl) return;
+      if (_composerRepaintRaf) cancelAnimationFrame(_composerRepaintRaf);
+      _composerRepaintRaf = requestAnimationFrame(() => {
+        _composerRepaintRaf = 0;
+        const val = inputEl.value;
+        if (!val) return;
+        const selStart = inputEl.selectionStart;
+        const selEnd = inputEl.selectionEnd;
+        const prevScroll = inputEl.scrollTop;
+        inputEl.style.height = "auto";
+        const nextH = Math.min(inputEl.scrollHeight, 120);
+        inputEl.style.height = nextH + "px";
+        prevInputHeight = nextH;
+        prevInputLen = val.length;
+        // Toggle a non-destructive paint invalidation so WebView re-rasterizes the text glyphs.
+        inputEl.style.transform = "translate3d(0,0,0)";
+        void inputEl.offsetHeight;
+        inputEl.scrollTop = prevScroll + 1;
+        inputEl.scrollTop = prevScroll;
+        if (document.activeElement === inputEl && typeof selStart === "number" && typeof selEnd === "number") {
+          try { inputEl.setSelectionRange(selStart, selEnd); } catch {}
+        }
+        inputEl.style.transform = "translateZ(0)";
+      });
+    };
+    document.addEventListener("visibilitychange", repaintComposerOnResume);
+    window.addEventListener("focus", repaintComposerOnResume);
+    window.addEventListener("pageshow", repaintComposerOnResume);
 
     document.addEventListener("click", async (e) => {
       const mdLink = e.target.closest("a.md-link");
@@ -4766,13 +4820,7 @@
     async function initDaemonMonitor() {
       updateStatusUI();
       if (!bridge) return;
-      const info = await probeDaemon();
-      if (state.prefs.engineMode === "daemon") {
-        const healthy = Boolean(info && info.ok && info.version === EXPECTED_DAEMON_VERSION);
-        if (!healthy && !(info && info.busy) && !state.daemonAction) {
-          await startDaemonFromUI({ announce: false });
-        }
-      }
+      await probeDaemon();
       if (!state.daemonTimer) {
         state.daemonTimer = setInterval(() => {
           if (!document.hidden) probeDaemon();
