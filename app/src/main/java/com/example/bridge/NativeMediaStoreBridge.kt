@@ -704,6 +704,10 @@ object NativeMediaStoreBridge {
         }
     }
 
+    fun trimMemoryCache() {
+        memoryCache.evictAll()
+    }
+
     fun clearThumbnailCache(context: Context): Boolean {
         return try {
             memoryCache.evictAll()

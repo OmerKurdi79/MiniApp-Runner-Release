@@ -80,6 +80,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MiniAppItem
+import com.example.overlay.FloatingOverlayManager
 import com.example.scanner.DirectoryScanner
 import com.example.storage.MiniAppBackupManager
 import com.example.ui.AppDataManageSheet
@@ -234,6 +235,7 @@ fun MainScreen(
     var commonPermissionsGrantedCount by remember { mutableStateOf(countGrantedCommonPermissions(context)) }
     val totalCommonPermissions = remember { getCommonRuntimePermissions().size }
     var isBatteryUnrestricted by remember { mutableStateOf(checkBatteryUnrestricted(context)) }
+    var hasOverlayPermission by remember { mutableStateOf(FloatingOverlayManager.hasOverlayPermission(context)) }
 
     val rootFolderName = remember(selectedFolderPath) {
         File(selectedFolderPath).name.ifBlank { "MiniApps" }
@@ -252,6 +254,7 @@ fun MainScreen(
                 hasStoragePermission = checkStoragePermission(context)
                 commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
                 isBatteryUnrestricted = checkBatteryUnrestricted(context)
+                hasOverlayPermission = FloatingOverlayManager.hasOverlayPermission(context)
                 viewModel.refreshIntegrationStatus()
                 if (hasStoragePermission) {
                     viewModel.scanCurrentDirectory(force = false)
@@ -826,6 +829,7 @@ fun MainScreen(
             commonPermissionsGrantedCount = commonPermissionsGrantedCount,
             totalCommonPermissions = totalCommonPermissions,
             isBatteryUnrestricted = isBatteryUnrestricted,
+            hasOverlayPermission = hasOverlayPermission,
             onDismiss = { showSettingsSheet = false },
             onUpdateLaunchDisplayConfig = { viewModel.updateLaunchDisplayConfig(it) },
             onPickFolder = { folderPickerLauncher.launch(null) },
@@ -833,6 +837,7 @@ fun MainScreen(
             onRefreshIntegrations = {
                 commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
                 isBatteryUnrestricted = checkBatteryUnrestricted(context)
+                hasOverlayPermission = FloatingOverlayManager.hasOverlayPermission(context)
                 viewModel.refreshIntegrationStatus()
             },
             onGrantTermux = { viewModel.grantTermuxPermission() },
@@ -847,6 +852,9 @@ fun MainScreen(
             },
             onRequestBatteryUnrestricted = {
                 requestBatteryUnrestricted(context)
+            },
+            onRequestOverlayPermission = {
+                FloatingOverlayManager.requestOverlayPermission(context)
             }
         )
     }

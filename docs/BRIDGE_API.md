@@ -533,6 +533,8 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 | `getClipboardText()` / `readClipboard()` | — | `string` | Reads current system clipboard text. |
 | `getSharedText()` / `getSharedSubject()` / `getSharedPayload()` / `clearSharedText()` | — | `string` / `void` | Reads or clears text shared into this MiniApp from Android Share Sheet. |
 | `getDeviceInfo()` | — | `string` (JSON) | Returns device model, Android SDK, screen metrics, etc. |
+| `getMemoryInfo()` | — | `string` (JSON) | Returns native RAM metrics from `ActivityManager.MemoryInfo` (no Shizuku needed): `{ totalBytes, availBytes, usedBytes, pct, lowMemory }`. |
+| `getBatteryInfo()` | — | `string` (JSON) | Returns sticky `ACTION_BATTERY_CHANGED` data (no Shizuku or persistent receiver): `{ level, tempC, voltageMv, charging, plug }` (`plug`: `"ac"\|"usb"\|"wireless"\|"dock"\|"none"`). |
 | `isFullscreen()` | — | `boolean` | Returns `true` if `WebAppActivity` is currently in immersive fullscreen. |
 | `setFullscreen(enabled)` | `enabled: boolean` | `boolean` | Toggles native Android immersive fullscreen (hides system bars, status-bar spacer, and side cutout padding with `ALWAYS`/`SHORT_EDGES` cutout mode for edge-to-edge video; restores `DEFAULT` cutout mode & safe-area framing on exit). |
 | `setOrientation(mode)` | `'landscape'\|'reverse_landscape'\|'portrait'\|'auto'\|'sensor'` | `boolean` | Locks or unlocks screen orientation natively without requiring phone auto-rotate. |
@@ -545,8 +547,31 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 
 ---
 
-## Build & Dependency Notes
-- **Tech Stack**: Kotlin, Jetpack Compose (Material 3 AMOLED dark theme), AndroidX WebKit, OkHttp 4, Jetpack Media3 ExoPlayer (`1.8.0` — core, HLS, DASH, OkHttp DataSource, UI), NextLib Media3 FFmpeg Extensions (`io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0` via Maven Central for EAC3/AC3/DTS/TrueHD software decoding), Embedded TorrServer (`YouROK/TorrServer` `arm64-v8a` fetched in GitHub Actions as `libtorrserver.so`), Shizuku API (`13.1.5`), AndroidX Media (`1.7.0`).
-- **ABI & Packaging Support**: `debug` builds remain universal (all ABIs for emulators and test devices), while `release` builds filter strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`) with `packaging.jniLibs.useLegacyPackaging = true` and `keepDebugSymbols += "**/libtorrserver.so"`.
-- **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
+### 12. Floating Overlay (Single-WebView WindowManager)
 
+Reuses the MiniApp's existing `WebView` inside a lightweight `WindowManager` window (zero extra WebView process, zero overhead when unused). Uses `MiniAppKeepAliveService` while active and safely trims Runner's in-memory icon/thumbnail caches on entry.
+
+| Method | Parameters | Returns | Description |
+| :--- | :--- | :--- | :--- |
+| `hasOverlayPermission()` | — | `boolean` | Checks whether `SYSTEM_ALERT_WINDOW` ("Display over other apps") is granted. |
+| `requestOverlayPermission()` | — | `void` | Opens system "Display over other apps" settings screen (users can also manage this in Runner Settings). |
+| `showOverlay(configJson?)` | optional JSON `{ widthDp, heightDp, x, y, draggable, snapToEdge, transparent, touchable, focusable }` | `boolean` | Detaches and floats the active MiniApp `WebView` over other apps (defaults: `180×48 dp`, draggable, snap-to-edge, transparent, `focusable: false`). |
+| `resizeOverlay(widthDp, heightDp)` | `widthDp`, `heightDp` | `void` | Resizes the floating overlay window (e.g., compact pill ↔ expanded card). |
+| `setOverlayPosition(x, y)` | `x`, `y` | `void` | Moves the floating overlay window to `(x, y)` in pixels. |
+| `setOverlayDraggable(enabled)` | `enabled: boolean` | `void` | Enables or disables touch drag movement. |
+| `setOverlayFocusable(focusable)` | `focusable: boolean` | `void` | Toggles window keyboard/Back focusability (`false` by default). |
+| `restoreFromOverlay()` | — | `void` | Returns to the full MiniApp Activity reusing the same `WebView`. |
+| `hideOverlay()` | — | `void` | Closes the floating overlay window and reattaches the `WebView` to the Activity. |
+| `isOverlayActive()` | — | `boolean` | Returns `true` if the MiniApp is currently floating as an overlay. |
+
+**Overlay Events**:
+- `miniapp-overlay-mode` (`CustomEvent`, `detail: { active: true | false }`)
+- `window.onOverlayModeChange({ active: true | false })`
+
+---
+
+## Build & Dependency Notes
+- **Tech Stack**: Kotlin, Jetpack Compose (Material 3 AMOLED dark theme), AndroidX WebKit, OkHttp 4, Jetpack Media3 ExoPlayer (`1.8.0` — core, HLS, DASH, OkHttp DataSource, UI), NextLib Media3 FFmpeg Extensions (`io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0` via Maven Central for EAC3/AC3/DTS/TrueHD software decoding), Embedded TorrServer (`YouROK/TorrServer` `arm64-v8a` and optional `armeabi-v7a` fetched in GitHub Actions as `libtorrserver.so`), Shizuku API (`13.1.5`), AndroidX Media (`1.7.0`).
+- **ABI & Packaging Support**: Daily pushes to `main` keep `release` builds filtered strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`). Passing `-PincludeArmv7=true` (used on version tags `v*` or manual `workflow_dispatch` with `include_armv7=true`) enables `splits.abi` for `arm64-v8a` and `armeabi-v7a` (`isUniversalApk = false`) to produce two lightweight APKs for phones and 32-bit Android TV devices.
+- **Android TV Support**: Declares `touchscreen` and `leanback` features as `required="false"`, registers `LEANBACK_LAUNCHER` on `MainActivity`, and ships `@drawable/tv_banner` (`320×180`) with zero mobile overhead.
+- **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.

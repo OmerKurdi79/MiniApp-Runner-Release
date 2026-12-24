@@ -16,6 +16,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.WebAppActivity
+import com.example.overlay.FloatingOverlayManager
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -37,6 +39,7 @@ class MiniAppKeepAliveService : Service() {
         const val ACTION_STOP_ALL = "com.omer.miniapprunner.KEEP_ALIVE_STOP_ALL"
 
         private val activeApps = ConcurrentHashMap<String, String>()
+        private val activeOverlayApps = ConcurrentHashMap<String, String>()
         private val listeners = CopyOnWriteArraySet<(String, Boolean) -> Unit>()
 
         fun canonicalKey(appPath: String?): String {
@@ -101,17 +104,30 @@ class MiniAppKeepAliveService : Service() {
             return enabled
         }
 
+        fun setOverlayActive(context: Context, appPath: String?, appTitle: String?, active: Boolean) {
+            val key = canonicalKey(appPath)
+            if (key.isEmpty()) return
+            if (active) {
+                activeOverlayApps[key] = appTitle?.takeIf { it.isNotBlank() } ?: File(key).name.ifBlank { "MiniApp" }
+            } else {
+                activeOverlayApps.remove(key)
+            }
+            syncServiceState(context.applicationContext)
+        }
+
         fun unregisterActive(context: Context, appPath: String?) {
             val key = canonicalKey(appPath)
             if (key.isEmpty()) return
-            if (activeApps.remove(key) != null) {
+            val removedKeepAlive = activeApps.remove(key) != null
+            val removedOverlay = activeOverlayApps.remove(key) != null
+            if (removedKeepAlive || removedOverlay) {
                 syncServiceState(context.applicationContext)
             }
         }
 
         fun isActivelyKeptAlive(appPath: String?): Boolean {
             val key = canonicalKey(appPath)
-            return key.isNotEmpty() && activeApps.containsKey(key)
+            return key.isNotEmpty() && (activeApps.containsKey(key) || activeOverlayApps.containsKey(key))
         }
 
         fun addStateListener(listener: (String, Boolean) -> Unit) {
@@ -132,7 +148,7 @@ class MiniAppKeepAliveService : Service() {
 
         private fun syncServiceState(appCtx: Context) {
             try {
-                if (activeApps.isNotEmpty()) {
+                if (activeApps.isNotEmpty() || activeOverlayApps.isNotEmpty()) {
                     val intent = Intent(appCtx, MiniAppKeepAliveService::class.java).apply {
                         action = ACTION_SYNC
                     }
@@ -153,6 +169,9 @@ class MiniAppKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_ALL) {
+            // Detach any active floating overlay window first so nothing leaks on screen.
+            FloatingOverlayManager.hideFromKeepAliveStopAll()
+            activeOverlayApps.clear()
             val keys = activeApps.keys.toList()
             activeApps.clear()
             val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -168,7 +187,7 @@ class MiniAppKeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
-        if (activeApps.isEmpty()) {
+        if (activeApps.isEmpty() && activeOverlayApps.isEmpty()) {
             // If launched via startForegroundService right as the last app exited, satisfy FGS contract before stopping
             if (!isInForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent?.action == ACTION_SYNC) {
                 startForegroundSafe(buildNotification())
@@ -238,20 +257,38 @@ class MiniAppKeepAliveService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val titles = activeApps.values.toList()
+        val combined = LinkedHashMap<String, String>()
+        activeApps.forEach { (k, v) -> combined[k] = v }
+        activeOverlayApps.forEach { (k, v) -> combined[k] = v }
+        val titles = combined.values.toList()
+        val overlayTitle = FloatingOverlayManager.getActiveAppTitle().takeIf { FloatingOverlayManager.isActive() }
         val titleText = when {
+            overlayTitle != null && titles.size <= 1 -> "Floating: $overlayTitle"
             titles.isEmpty() -> "MiniApp Keep Alive"
             titles.size == 1 -> "Keep Alive: ${titles.first()}"
-            else -> "Keep Alive: ${titles.size} MiniApps active"
+            else -> "Active: ${titles.size} MiniApps"
         }
-        val bodyText = if (titles.size > 1) {
-            titles.joinToString(", ")
-        } else {
-            "Staying active in background for timers & alerts"
+        val bodyText = when {
+            overlayTitle != null -> "Tap to return to fullscreen"
+            titles.size > 1 -> titles.joinToString(", ")
+            else -> "Staying active in background for timers & alerts"
         }
 
-        val tapIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        val overlayRestoreIntent = FloatingOverlayManager.getActiveRestoreIntent()
+        val tapIntent = if (overlayRestoreIntent != null) {
+            overlayRestoreIntent.apply {
+                putExtra(WebAppActivity.EXTRA_RESTORE_FROM_OVERLAY, true)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+        } else {
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
         }
         val tapPi = PendingIntent.getActivity(
             this,

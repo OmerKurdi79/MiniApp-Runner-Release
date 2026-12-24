@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>RAM Pill</title>
+  <link rel="stylesheet" href="style.css?v=5" />
+</head>
+<body>
+  <!-- ======================== FULL APP SHELL ======================== -->
+  <div class="app-shell" id="appShell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="liveDot"></span>
+        <h1>RAM Pill</h1>
+      </div>
+      <span class="status-pill" id="permBadge">Overlay</span>
+    </header>
+
+    <main class="content">
+      <!-- HERO METRIC -->
+      <section class="hero-card">
+        <div class="hero-top">
+          <span class="hero-label">LIVE MEMORY</span>
+          <span class="hero-source" id="sourceBadge">Waiting...</span>
+        </div>
+        <div class="hero-metric">
+          <span class="hero-num num" id="heroUsed">—</span>
+          <span class="hero-unit" id="heroTotal">/ — GB</span>
+          <span class="hero-pct num" id="heroPct">—%</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" id="heroBar"></div>
+        </div>
+        <canvas class="sparkline" id="heroSpark" width="600" height="84"></canvas>
+        <div class="hero-sub">
+          <span class="meta-item">Free <strong class="num" id="metaFree">—</strong></span>
+          <span class="meta-item">CPU <strong class="num" id="metaCpu">—</strong></span>
+          <span class="meta-item">Therm <strong class="num" id="metaTherm">—</strong></span>
+          <span class="meta-item">Net <strong class="num" id="metaNet">—</strong></span>
+          <span class="meta-item">Temp <strong class="num" id="metaTemp">—</strong></span>
+          <span class="meta-item">Batt <strong class="num" id="metaBatt">—</strong></span>
+          <span class="meta-item">FPS <strong class="num" id="metaFps">—</strong></span>
+          <span class="meta-item">Ping <strong class="num" id="metaPing">—</strong></span>
+          <span class="meta-item">Cores <strong class="num" id="metaClusters">—</strong></span>
+        </div>
+      </section>
+
+      <!-- PRIMARY OVERLAY ACTION -->
+      <section class="action-card">
+        <button class="btn-primary" id="btnLaunchOverlay">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <rect x="11" y="5" width="8" height="5" rx="1.5" fill="currentColor" stroke="none"></rect>
+          </svg>
+          <span id="launchLabel">Launch Floating Pill</span>
+        </button>
+        <div class="btn-row">
+          <button class="btn-chip" id="btnRefreshNow">Sample Now</button>
+        </div>
+        <p class="inline-hint" id="hintText">Enable "Display over other apps" in Runner Settings. Tap the pill to expand or collapse.</p>
+      </section>
+
+      <!-- POLLING & BEHAVIOR -->
+      <section class="settings-card">
+        <div class="card-head">
+          <span>Overlay Settings</span>
+          <span class="tiny-tag num" id="pollLabel">2s</span>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-title">Update interval</span>
+          <div class="seg-group" id="pollChips">
+            <button class="seg" data-ms="1000">1s</button>
+            <button class="seg active" data-ms="2000">2s</button>
+            <button class="seg" data-ms="5000">5s</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-title">Snap to edge</span>
+          <button class="toggle active" id="togSnap" aria-pressed="true"><span class="knob"></span></button>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-title">Draggable pill</span>
+          <button class="toggle active" id="togDrag" aria-pressed="true"><span class="knob"></span></button>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-title">Start compact</span>
+          <button class="toggle active" id="togCompact" aria-pressed="true"><span class="knob"></span></button>
+        </div>
+      </section>
+
+      <!-- COMPACT PILL METRICS -->
+      <section class="settings-card">
+        <div class="card-head">
+          <span>Compact Pill Items</span>
+          <span class="tiny-tag">Mini View</span>
+        </div>
+        <div class="metric-chips" id="pillChips">
+          <button class="mchip active" data-pill="ramPct">RAM %</button>
+          <button class="mchip active" data-pill="ramGb">RAM GB</button>
+          <button class="mchip active" data-pill="temp">Temp</button>
+          <button class="mchip" data-pill="fps">FPS</button>
+          <button class="mchip" data-pill="cpu">CPU</button>
+          <button class="mchip" data-pill="therm">Therm</button>
+          <button class="mchip" data-pill="net">Net</button>
+          <button class="mchip" data-pill="ping">Ping</button>
+          <button class="mchip" data-pill="batt">Batt</button>
+        </div>
+        <p class="inline-hint" style="margin-top:8px;">Pick just one (like FPS) or mix a few. The pill auto-sizes to fit.</p>
+      </section>
+
+      <!-- METRIC TOGGLES -->
+      <section class="settings-card">
+        <div class="card-head">
+          <span>Expanded Card Metrics</span>
+          <span class="tiny-tag">Full Card</span>
+        </div>
+        <div class="metric-chips" id="metricChips">
+          <button class="mchip active" data-metric="cpu">CPU</button>
+          <button class="mchip active" data-metric="therm">Therm</button>
+          <button class="mchip active" data-metric="net">Net</button>
+          <button class="mchip active" data-metric="free">Free</button>
+          <button class="mchip active" data-metric="temp">Temp</button>
+          <button class="mchip active" data-metric="batt">Batt</button>
+          <button class="mchip" data-metric="fps">FPS</button>
+          <button class="mchip" data-metric="ping">Ping</button>
+          <button class="mchip active" data-metric="meta">Clusters</button>
+        </div>
+        <p class="inline-hint" style="margin-top:8px;">Off metrics are hidden and skipped during polling to save battery.</p>
+      </section>
+
+      <!-- BRIDGE STATUS -->
+      <section class="settings-card">
+        <div class="card-head">
+          <span>Diagnostics</span>
+          <span class="tiny-tag" id="apiBadge">Checking</span>
+        </div>
+        <div class="diag-row"><span>Overlay API</span><strong id="diagOverlay">—</strong></div>
+        <div class="diag-row"><span>Overlay Permission</span><strong id="diagPerm">—</strong></div>
+        <div class="diag-row"><span>Shizuku</span><strong id="diagShizuku">—</strong></div>
+        <div class="diag-row"><span>Overlay Active</span><strong id="diagActive">—</strong></div>
+        <div class="diag-row"><span>Last Mode Event</span><strong class="num" id="diagEvent">—</strong></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ======================== FLOATING OVERLAY UI ======================== -->
+  <div class="overlay-root" id="overlayRoot" aria-label="Floating RAM Monitor">
+    <!-- COLLAPSED PILL (customizable compact bar) -->
+    <div class="ov-pill" id="ovPill">
+      <span class="ov-dot" id="ovDot"></span>
+      <span class="ov-pill-items" id="ovPillItems"></span>
+    </div>
+
+    <!-- EXPANDED CARD -->
+    <div class="ov-card" id="ovCard">
+      <div class="ov-card-head">
+        <div class="ov-title-wrap">
+          <span class="ov-dot" id="ovCardDot"></span>
+          <span class="ov-title">RAM</span>
+          <span class="ov-badge num" id="ovCardPct">—%</span>
+        </div>
+        <div class="ov-head-actions">
+          <button class="ov-icon-btn" id="btnOvOpen" title="Open Full App" aria-label="Open Full App">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+          <button class="ov-icon-btn" id="btnOvCollapse" title="Collapse" aria-label="Collapse">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+          <button class="ov-icon-btn danger" id="btnOvClose" title="Close Overlay" aria-label="Close Overlay">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="ov-big-row">
+        <span class="ov-big num" id="ovCardUsed">—</span>
+        <span class="ov-big-sub num" id="ovCardTotal">/ — GB</span>
+      </div>
+
+      <div class="ov-bar-track">
+        <div class="ov-bar-fill" id="ovCardBar"></div>
+      </div>
+
+      <canvas class="ov-spark" id="ovSpark" width="380" height="58"></canvas>
+
+      <div class="ov-stats-grid" id="ovStatsGrid">
+        <div class="ov-stat" data-metric="cpu">
+          <span>CPU</span>
+          <strong class="num" id="ovCardCpu">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="therm">
+          <span>THERM</span>
+          <strong class="num" id="ovCardTherm">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="net">
+          <span>NET</span>
+          <strong class="num" id="ovCardNet">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="free">
+          <span>FREE</span>
+          <strong class="num" id="ovCardFree">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="temp">
+          <span>TEMP</span>
+          <strong class="num" id="ovCardTemp">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="batt">
+          <span>BATT</span>
+          <strong class="num" id="ovCardBatt">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="fps" style="display:none;">
+          <span>FPS</span>
+          <strong class="num" id="ovCardFps">—</strong>
+        </div>
+        <div class="ov-stat" data-metric="ping" style="display:none;">
+          <span>PING</span>
+          <strong class="num" id="ovCardPing">—</strong>
+        </div>
+      </div>
+
+      <div class="ov-meta-strip" id="ovMetaStrip">
+        <span class="num" id="ovClusters">—</span>
+        <span class="num" id="ovSession">00:00</span>
+      </div>
+
+      <div class="ov-card-foot">
+        <button class="ov-foot-btn" id="btnOvPoll">Poll: 2s</button>
+        <button class="ov-foot-btn" id="btnOvDrag">Drag: On</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=5"></script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Background gradient matching launcher icon -->
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="320"
+                android:endY="180"
+                android:type="linear">
+                <item android:color="#0F172A" android:offset="0.0" />
+                <item android:color="#1E1B4B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle concentric tech rings -->
+    <path
+        android:pathData="M160,90m-118,0a118,118 0 1,1 236,0a118,118 0 1,1 -236,0"
+        android:strokeWidth="1.2"
+        android:strokeColor="#1E3A8A"
+        android:strokeAlpha="0.55"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M160,90m-80,0a80,80 0 1,1 160,0a80,80 0 1,1 -160,0"
+        android:strokeWidth="1"
+        android:strokeColor="#0284C7"
+        android:strokeAlpha="0.45"
+        android:fillColor="#00000000" />
+
+    <!-- Centered browser window card -->
+    <path
+        android:pathData="M104,42h112c7.7,0 14,6.3 14,14v68c0,7.7 -6.3,14 -14,14h-112c-7.7,0 -14,-6.3 -14,-14v-68c0,-7.7 6.3,-14 14,-14z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="90"
+                android:startY="42"
+                android:endX="230"
+                android:endY="138"
+                android:type="linear">
+                <item android:color="#1E293B" android:offset="0.0" />
+                <item android:color="#0F172A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Card outline -->
+    <path
+        android:pathData="M104,42h112c7.7,0 14,6.3 14,14v68c0,7.7 -6.3,14 -14,14h-112c-7.7,0 -14,-6.3 -14,-14v-68c0,-7.7 6.3,-14 14,-14z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#334155"
+        android:fillColor="#00000000" />
+
+    <!-- Browser top header bar -->
+    <path
+        android:pathData="M104,42h112c7.7,0 14,6.3 14,14v10h-140v-10c0,-7.7 6.3,-14 14,-14z"
+        android:fillColor="#334155" />
+
+    <!-- Three window dots -->
+    <path
+        android:pathData="M110,54m-3.2,0a3.2,3.2 0 1,1 6.4,0a3.2,3.2 0 1,1 -6.4,0"
+        android:fillColor="#EF4444" />
+    <path
+        android:pathData="M121,54m-3.2,0a3.2,3.2 0 1,1 6.4,0a3.2,3.2 0 1,1 -6.4,0"
+        android:fillColor="#F59E0B" />
+    <path
+        android:pathData="M132,54m-3.2,0a3.2,3.2 0 1,1 6.4,0a3.2,3.2 0 1,1 -6.4,0"
+        android:fillColor="#10B981" />
+
+    <!-- Left bracket < -->
+    <path
+        android:pathData="M140,86l-14,14l14,14"
+        android:strokeWidth="6.5"
+        android:strokeColor="#00D2B4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Right bracket > -->
+    <path
+        android:pathData="M180,86l14,14l-14,14"
+        android:strokeWidth="6.5"
+        android:strokeColor="#00D2B4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Center lightning bolt -->
+    <path
+        android:pathData="M163,78l-11,23h10l-5,19l15,-25h-10z"
+        android:fillColor="#FACC15" />
+</vector>

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
@@ -95,6 +96,7 @@ fun SettingsModalSheet(
     commonPermissionsGrantedCount: Int,
     totalCommonPermissions: Int,
     isBatteryUnrestricted: Boolean,
+    hasOverlayPermission: Boolean,
     onDismiss: () -> Unit,
     onUpdateLaunchDisplayConfig: (LaunchDisplayConfig) -> Unit,
     onPickFolder: () -> Unit,
@@ -105,7 +107,8 @@ fun SettingsModalSheet(
     onRefreshWidgets: () -> Unit,
     onOpenStorageTab: () -> Unit,
     onRequestCommonPermissions: () -> Unit,
-    onRequestBatteryUnrestricted: () -> Unit
+    onRequestBatteryUnrestricted: () -> Unit,
+    onRequestOverlayPermission: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var manualPathInput by remember(selectedFolderPath) { mutableStateOf(selectedFolderPath) }
@@ -683,6 +686,44 @@ fun SettingsModalSheet(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
+                            tint = MutedSage,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+
+            SettingsIntegrationRow(
+                icon = Icons.Default.Layers,
+                iconTint = if (hasOverlayPermission) MutedSage else StealthBlue,
+                title = "Floating Overlay",
+                subtitle = if (hasOverlayPermission) {
+                    "Allowed • Display over other apps"
+                } else {
+                    "Not Allowed • Tap Allow for floating MiniApp pills"
+                },
+                subtitleColor = if (hasOverlayPermission) MutedSage else StealthBlue,
+                trailing = {
+                    if (!hasOverlayPermission) {
+                        CraftSatinButton(
+                            onClick = onRequestOverlayPermission,
+                            cornerRadius = 9.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(34.dp)
+                                .testTag("allow_overlay_permission_button")
+                        ) {
+                            Text(
+                                text = "Allow",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = StealthBlue,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Floating overlay permission granted",
                             tint = MutedSage,
                             modifier = Modifier.size(18.dp)
                         )

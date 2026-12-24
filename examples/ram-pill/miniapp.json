@@ -1,0 +1,9 @@
+{
+  "name": "RAM Pill",
+  "keepAlive": true,
+  "fullscreen": false,
+  "landscape": false,
+  "autoPip": false,
+  "virtualOrigin": false,
+  "torrServer": false
+}

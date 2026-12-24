@@ -19,8 +19,8 @@ android {
     applicationId = "com.omerkurdi.miniapprunner"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.0.3"
+    versionCode = 5
+    versionName = "1.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -43,13 +43,30 @@ android {
     }
   }
 
+  val includeArmv7 = providers.gradleProperty("includeArmv7")
+    .orNull
+    ?.equals("true", ignoreCase = true) == true
+
+  if (includeArmv7) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a")
+        isUniversalApk = false
+      }
+    }
+  }
+
   buildTypes {
     release {
       isCrunchPngs = true
       isMinifyEnabled = true
       isShrinkResources = true
-      ndk {
-        abiFilters += "arm64-v8a"
+      if (!includeArmv7) {
+        ndk {
+          abiFilters += "arm64-v8a"
+        }
       }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")

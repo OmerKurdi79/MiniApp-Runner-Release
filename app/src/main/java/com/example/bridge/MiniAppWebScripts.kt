@@ -1548,5 +1548,23 @@ object MiniAppWebScripts {
             })();
         """.trimIndent()
     }
+
+    fun buildOverlayModeDispatchScript(active: Boolean): String {
+        return """
+            (function() {
+                try {
+                    var detail = { active: $active };
+                    if (typeof window.onOverlayModeChange === 'function') {
+                        try { window.onOverlayModeChange(detail); } catch(cbErr) { console.error(cbErr); }
+                    }
+                    window.dispatchEvent(new CustomEvent('miniapp-overlay-mode', {
+                        detail: detail
+                    }));
+                } catch(e) {
+                    console.error('miniapp-overlay-mode dispatch error:', e);
+                }
+            })();
+        """.trimIndent()
+    }
 }
 

@@ -1,11 +1,14 @@
 package com.example.bridge
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +35,7 @@ import com.example.storage.AppStorageIdentity
 import com.example.storage.MiniAppStorageManager
 import com.example.torrent.TorrServerManager
 import com.example.util.NotificationEngine
+import com.example.overlay.FloatingOverlayManager
 import com.example.util.ShortcutHelper
 import com.example.widget.MiniAppWidgetProvider
 import com.example.widget.WidgetCanvasEngine
@@ -47,6 +51,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class NativeJsBridge(
     private val context: Context,
@@ -71,7 +76,11 @@ class NativeJsBridge(
     private val isFullscreenProvider: () -> Boolean = { false },
     private val onSetOrientation: (String) -> Unit = {},
     private val onSetScreenBrightness: (Float) -> Unit = {},
-    private val screenBrightnessProvider: () -> Float = { -1f }
+    private val screenBrightnessProvider: () -> Float = { -1f },
+    private val onShowOverlay: (String?) -> Boolean = { false },
+    private val onRestoreFromOverlay: () -> Boolean = { false },
+    private val onHideOverlay: () -> Boolean = { false },
+    private val isOverlayActiveProvider: () -> Boolean = { false }
 ) {
     companion object {
         private const val TAG = "NativeJsBridge"
@@ -858,6 +867,95 @@ class NativeJsBridge(
     @JavascriptInterface
     fun isKeepAliveEnabled(): Boolean {
         return MiniAppKeepAliveService.isAppKeepAliveEnabled(context, currentAppPathProvider())
+    }
+
+    // =========================================================================
+    // 6E. FLOATING OVERLAY WINDOW (Single-WebView Pill / Card)
+    // =========================================================================
+
+    private fun runOnMainSync(defaultValue: Boolean, block: () -> Boolean): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return try { block() } catch (_: Exception) { defaultValue }
+        }
+        var result = defaultValue
+        val latch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                result = block()
+            } catch (_: Exception) {
+                result = defaultValue
+            } finally {
+                latch.countDown()
+            }
+        }
+        try {
+            latch.await(2L, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+        }
+        return result
+    }
+
+    @JavascriptInterface
+    fun hasOverlayPermission(): Boolean {
+        return FloatingOverlayManager.hasOverlayPermission(context)
+    }
+
+    @JavascriptInterface
+    fun requestOverlayPermission(): Boolean {
+        return FloatingOverlayManager.requestOverlayPermission(context)
+    }
+
+    @JavascriptInterface
+    fun showOverlay(): Boolean {
+        return showOverlay(null)
+    }
+
+    @JavascriptInterface
+    fun showOverlay(configJson: String?): Boolean {
+        if (isHeadlessMode) return false
+        return runOnMainSync(false) { onShowOverlay(configJson) }
+    }
+
+    @JavascriptInterface
+    fun resizeOverlay(widthDp: Int, heightDp: Int): Boolean {
+        if (isHeadlessMode || !isOverlayActiveProvider()) return false
+        return runOnMainSync(false) { FloatingOverlayManager.resize(widthDp, heightDp) }
+    }
+
+    @JavascriptInterface
+    fun setOverlayPosition(x: Int, y: Int): Boolean {
+        if (isHeadlessMode || !isOverlayActiveProvider()) return false
+        return runOnMainSync(false) { FloatingOverlayManager.setPosition(x, y) }
+    }
+
+    @JavascriptInterface
+    fun setOverlayDraggable(enabled: Boolean): Boolean {
+        if (isHeadlessMode || !isOverlayActiveProvider()) return false
+        return runOnMainSync(false) { FloatingOverlayManager.setDraggable(enabled) }
+    }
+
+    @JavascriptInterface
+    fun setOverlayFocusable(focusable: Boolean): Boolean {
+        if (isHeadlessMode || !isOverlayActiveProvider()) return false
+        return runOnMainSync(false) { FloatingOverlayManager.setFocusable(focusable) }
+    }
+
+    @JavascriptInterface
+    fun restoreFromOverlay(): Boolean {
+        if (isHeadlessMode) return false
+        return runOnMainSync(false) { onRestoreFromOverlay() }
+    }
+
+    @JavascriptInterface
+    fun hideOverlay(): Boolean {
+        if (isHeadlessMode) return false
+        return runOnMainSync(false) { onHideOverlay() }
+    }
+
+    @JavascriptInterface
+    fun isOverlayActive(): Boolean {
+        if (isHeadlessMode) return false
+        return isOverlayActiveProvider()
     }
 
     // =========================================================================
@@ -1685,6 +1783,82 @@ class NativeJsBridge(
             put("widgetBroadcastAction", MiniAppWidgetProvider.ACTION_UPDATE_WIDGET)
             put("browserSlotSupported", !isHeadlessMode)
         }.toString()
+    }
+
+    @JavascriptInterface
+    fun getMemoryInfo(): String {
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mi)
+            val total = mi.totalMem.coerceAtLeast(0L)
+            val avail = mi.availMem.coerceIn(0L, total)
+            val used = (total - avail).coerceAtLeast(0L)
+            val pct = if (total > 0L) {
+                ((used.toDouble() * 1000.0) / total.toDouble()).roundToInt() / 10.0
+            } else {
+                0.0
+            }
+            JSONObject().apply {
+                put("totalBytes", total)
+                put("availBytes", avail)
+                put("usedBytes", used)
+                put("pct", pct)
+                put("lowMemory", mi.lowMemory)
+            }.toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "getMemoryInfo failed", e)
+            JSONObject().apply {
+                put("totalBytes", 0L)
+                put("availBytes", 0L)
+                put("usedBytes", 0L)
+                put("pct", 0.0)
+                put("lowMemory", false)
+            }.toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun getBatteryInfo(): String {
+        return try {
+            val intent = context.applicationContext.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )
+            val rawLevel = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val level = if (rawLevel >= 0 && scale > 0) (rawLevel * 100) / scale else -1
+            val rawTemp = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+            val tempC = if (rawTemp != Int.MIN_VALUE) rawTemp / 10.0 else 0.0
+            val voltageMv = (intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0).coerceAtLeast(0)
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+                ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            val plug = when (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) {
+                BatteryManager.BATTERY_PLUGGED_AC -> "ac"
+                BatteryManager.BATTERY_PLUGGED_USB -> "usb"
+                BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
+                BatteryManager.BATTERY_PLUGGED_DOCK -> "dock"
+                else -> "none"
+            }
+            JSONObject().apply {
+                put("level", level)
+                put("tempC", tempC)
+                put("voltageMv", voltageMv)
+                put("charging", charging)
+                put("plug", plug)
+            }.toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "getBatteryInfo failed", e)
+            JSONObject().apply {
+                put("level", -1)
+                put("tempC", 0.0)
+                put("voltageMv", 0)
+                put("charging", false)
+                put("plug", "none")
+            }.toString()
+        }
     }
 
     // =========================================================================

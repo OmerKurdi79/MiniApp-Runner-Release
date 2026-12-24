@@ -8,6 +8,7 @@ import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -69,6 +70,7 @@ import com.example.bridge.NativeMediaStoreBridge
 import com.example.bridge.ShizukuBridge
 import com.example.keepalive.MiniAppKeepAliveService
 import com.example.media.MiniAppMediaService
+import com.example.overlay.FloatingOverlayManager
 import com.example.player.InlineExoPlayerController
 import com.example.sniffer.SnifferBrowserController
 import com.example.storage.MiniAppStorageManager
@@ -98,6 +100,7 @@ class WebAppActivity : ComponentActivity() {
         const val EXTRA_NOTIFICATION_TAG = "extra_notification_tag"
         const val EXTRA_PENDING_ACTION_JSON = "extra_pending_action_json"
         const val EXTRA_DISMISS_NOTIFICATION_ON_LAUNCH = "extra_dismiss_notification_on_launch"
+        const val EXTRA_RESTORE_FROM_OVERLAY = "extra_restore_from_overlay"
 
         fun createLaunchIntent(
             context: Context,
@@ -462,6 +465,7 @@ class WebAppActivity : ComponentActivity() {
     private lateinit var forwardButton: ImageButton
 
     private var webView: WebView? = null
+    private var webViewContextWrapper: MutableContextWrapper? = null
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var isFullscreen = false
@@ -656,7 +660,25 @@ class WebAppActivity : ComponentActivity() {
                     }
                 }
             },
-            screenBrightnessProvider = { window.attributes.screenBrightness }
+            screenBrightnessProvider = { window.attributes.screenBrightness },
+            onShowOverlay = { configJson -> enterOverlayMode(configJson) },
+            onRestoreFromOverlay = {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        restoreFromOverlayMode(bringToFront = true)
+                    }
+                }
+                true
+            },
+            onHideOverlay = {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        hideOverlayMode()
+                    }
+                }
+                true
+            },
+            isOverlayActiveProvider = { FloatingOverlayManager.isOwnedBy(this) }
         )
 
         keepAliveEnabled = MiniAppKeepAliveService.registerIfEnabled(this, appPath, initialTitle)
@@ -681,6 +703,7 @@ class WebAppActivity : ComponentActivity() {
                         updateWebViewRendererPriority(wv, forceImportant = isPlaying || keepAliveEnabled)
                         if (isPlaying) {
                             (wv as? MiniAppWebView)?.ensureBackgroundMediaVisible()
+                            isWebViewPaused = false
                             if (::snifferBrowserController.isInitialized) {
                                 snifferBrowserController.wakeActiveTabForBackgroundPlayback()
                             }
@@ -701,8 +724,101 @@ class WebAppActivity : ComponentActivity() {
     }
 
     private fun shouldKeepAliveInBackground(): Boolean {
+        if (FloatingOverlayManager.isOwnedBy(this)) return true
         val currentApp = currentUrlSnapshot.ifBlank { appPath }
         return keepAliveEnabled || MiniAppMediaService.isMediaActivelyPlayingFor(currentApp)
+    }
+
+    private fun buildOverlayRestoreIntent(): Intent {
+        val currentApp = currentUrlSnapshot.ifBlank { appPath }
+        val currentTitle = currentTitleSnapshot.ifBlank { initialTitle }
+        return createLaunchIntent(this, appPath.ifBlank { currentApp }, currentTitle).apply {
+            putExtra(EXTRA_RESTORE_FROM_OVERLAY, true)
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+    }
+
+    private fun enterOverlayMode(configJson: String?): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val wv = webView ?: return false
+        if (!FloatingOverlayManager.hasOverlayPermission(this)) return false
+        if (customView != null) {
+            exitCustomViewFullscreen()
+        }
+        val config = FloatingOverlayManager.parseConfig(configJson)
+        val currentApp = currentUrlSnapshot.ifBlank { appPath }
+        val currentTitle = currentTitleSnapshot.ifBlank { initialTitle }
+        val started = FloatingOverlayManager.show(
+            activity = this,
+            webView = wv,
+            contextWrapper = webViewContextWrapper,
+            appPath = currentApp,
+            appTitle = currentTitle,
+            restoreIntent = buildOverlayRestoreIntent(),
+            config = config,
+            onRestore = {
+                runOnUiThread { reattachWebViewFromOverlay() }
+            },
+            onHide = {
+                runOnUiThread { reattachWebViewFromOverlay() }
+            }
+        )
+        if (started) {
+            updateWebViewRendererPriority(wv, forceImportant = true)
+            (wv as? MiniAppWebView)?.ensureBackgroundMediaVisible()
+            isWebViewPaused = false
+            // Gently drop re-creatable RAM-only launcher/gallery caches while floating (disk caches stay untouched).
+            com.example.ui.invalidateMiniAppIconCache()
+            NativeMediaStoreBridge.trimMemoryCache()
+            dispatchOverlayModeEvent(true)
+            // Keep Activity alive in memory (never finish()) so single WebView & bridge stay healthy.
+            runCatching { moveTaskToBack(true) }
+        }
+        return started
+    }
+
+    private fun restoreFromOverlayMode(bringToFront: Boolean): Boolean {
+        if (!FloatingOverlayManager.isOwnedBy(this)) return false
+        return if (bringToFront) {
+            FloatingOverlayManager.restore()
+        } else {
+            FloatingOverlayManager.hide(notifyOwner = true)
+        }
+    }
+
+    private fun hideOverlayMode(): Boolean {
+        if (!FloatingOverlayManager.isOwnedBy(this)) return false
+        return FloatingOverlayManager.hide(notifyOwner = true)
+    }
+
+    private fun reattachWebViewFromOverlay() {
+        val wv = webView ?: return
+        webViewContextWrapper?.baseContext = this
+        if (::webViewContainer.isInitialized && wv.parent !== webViewContainer) {
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            webViewContainer.removeAllViews()
+            webViewContainer.addView(wv)
+        }
+        val inlineActive = ::inlineExoPlayerController.isInitialized && inlineExoPlayerController.isActive()
+        val bg = if (inlineActive) Color.TRANSPARENT else Color.BLACK
+        wv.setBackgroundColor(bg)
+        if (::webViewContainer.isInitialized) {
+            webViewContainer.setBackgroundColor(bg)
+        }
+        if (!isFinishing && !isDestroyed) {
+            applyCurrentChromeState(force = false)
+            dispatchOverlayModeEvent(false)
+        }
+    }
+
+    private fun dispatchOverlayModeEvent(active: Boolean) {
+        val wv = webView ?: return
+        val script = MiniAppWebScripts.buildOverlayModeDispatchScript(active)
+        runCatching { wv.evaluateJavascript(script, null) }
     }
 
     private fun updateWebViewRendererPriority(wv: WebView? = webView, forceImportant: Boolean = false) {
@@ -824,6 +940,14 @@ class WebAppActivity : ComponentActivity() {
         updateTaskDescription(initialTitle, appPath)
         webView?.let { LiveMiniAppHostRegistry.updateMetadata(it, currentUrlSnapshot.ifBlank { appPath }, currentTitleSnapshot.ifBlank { initialTitle }) }
 
+        val restoreFromOverlay = intent.getBooleanExtra(EXTRA_RESTORE_FROM_OVERLAY, false)
+        if (restoreFromOverlay) {
+            intent.removeExtra(EXTRA_RESTORE_FROM_OVERLAY)
+            if (FloatingOverlayManager.isOwnedBy(this)) {
+                restoreFromOverlayMode(bringToFront = false)
+            }
+        }
+
         val sameAppAlreadyLoaded = webView != null && previousBaseUrl.isNotBlank() && previousBaseUrl == newBaseUrl
         if (sameAppAlreadyLoaded) {
             // Deliver notification/widget action or incoming shared text live without reloading the open card
@@ -838,7 +962,7 @@ class WebAppActivity : ComponentActivity() {
                     null
                 )
             }
-            if (intent.action == Intent.ACTION_VIEW) {
+            if (intent.action == Intent.ACTION_VIEW && !restoreFromOverlay) {
                 applyLaunchFullscreenPref()
             }
         } else {
@@ -849,6 +973,11 @@ class WebAppActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // If this MiniApp returns to the foreground (via notification or Recents), re-attach its floating WebView.
+        if (FloatingOverlayManager.isOwnedBy(this)) {
+            intent?.removeExtra(EXTRA_RESTORE_FROM_OVERLAY)
+            restoreFromOverlayMode(bringToFront = false)
+        }
         // Resume WebView in onStart() (ahead of onResume & first draw) so Chromium wakes up
         // and begins rasterizing tiles as soon as the Activity returns from Recents.
         updateWebViewRendererPriority(webView, forceImportant = true)
@@ -936,10 +1065,11 @@ class WebAppActivity : ComponentActivity() {
 
     private fun armResumeVisualSync() {
         releaseResumeVisualSync(forceInvalidate = false)
-        if (isFinishing || isDestroyed || inPipMode || customView != null) return
+        if (isFinishing || isDestroyed || inPipMode || customView != null || FloatingOverlayManager.isOwnedBy(this)) return
         val targetWebView = (if (::snifferBrowserController.isInitialized) {
             snifferBrowserController.getActiveVisibleWebView()
         } else null) ?: webView ?: return
+        if (targetWebView === webView && ::webViewContainer.isInitialized && targetWebView.parent !== webViewContainer) return
         if (targetWebView.url.isNullOrBlank()) return
 
         val decor = window?.decorView ?: return
@@ -1755,7 +1885,10 @@ class WebAppActivity : ComponentActivity() {
 
     private var useSoftwareFallback = false
 
-    private inner class MiniAppWebView(context: Context) : WebView(context) {
+    private class MiniAppWebView(
+        context: Context,
+        private val keepAliveCheck: () -> Boolean
+    ) : WebView(context) {
         private var lastDispatchedVisibility: Int = View.VISIBLE
 
         fun ensureBackgroundMediaVisible() {
@@ -1764,13 +1897,13 @@ class WebAppActivity : ComponentActivity() {
                 super.onWindowVisibilityChanged(View.VISIBLE)
                 onResume()
                 resumeTimers()
-                isWebViewPaused = false
             }
         }
 
         override fun onWindowVisibilityChanged(visibility: Int) {
-            // While this MiniApp's media is playing or Keep Alive is ON, keep WebView timers & JS active in background
-            val effectiveVisibility = if (visibility != View.VISIBLE && shouldKeepAliveInBackground()) {
+            // While this MiniApp's media is playing, Keep Alive is ON, or floating in overlay mode,
+            // keep WebView timers & JS active in background.
+            val effectiveVisibility = if (visibility != View.VISIBLE && keepAliveCheck()) {
                 View.VISIBLE
             } else {
                 visibility
@@ -1787,7 +1920,9 @@ class WebAppActivity : ComponentActivity() {
         isWebViewPaused = false
         lastRendererPriorityImportant = null
 
-        val wv = MiniAppWebView(this).apply {
+        val wrapper = MutableContextWrapper(this)
+        webViewContextWrapper = wrapper
+        val wv = MiniAppWebView(wrapper) { shouldKeepAliveInBackground() }.apply {
             if (useSoftwareFallback) {
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
             } else {
@@ -1897,6 +2032,10 @@ class WebAppActivity : ComponentActivity() {
                     filePathCallback: ValueCallback<Array<Uri>>?,
                     fileChooserParams: FileChooserParams?
                 ): Boolean {
+                    if (FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
+                        filePathCallback?.onReceiveValue(null)
+                        return false
+                    }
                     this@WebAppActivity.filePathCallback?.onReceiveValue(null)
                     this@WebAppActivity.filePathCallback = filePathCallback
                     return try {
@@ -1924,7 +2063,7 @@ class WebAppActivity : ComponentActivity() {
                 }
 
                 override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                    if (isFinishing || isDestroyed) {
+                    if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
                         result?.cancel()
                         return true
                     }
@@ -1938,7 +2077,7 @@ class WebAppActivity : ComponentActivity() {
                 }
 
                 override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                    if (isFinishing || isDestroyed) {
+                    if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
                         result?.cancel()
                         return true
                     }
@@ -1953,7 +2092,7 @@ class WebAppActivity : ComponentActivity() {
                 }
 
                 override fun onJsPrompt(view: WebView?, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?): Boolean {
-                    if (isFinishing || isDestroyed) {
+                    if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
                         result?.cancel()
                         return true
                     }
@@ -2498,6 +2637,9 @@ class WebAppActivity : ComponentActivity() {
     }
 
     private fun destroyWebView() {
+        if (FloatingOverlayManager.isOwnedBy(this)) {
+            FloatingOverlayManager.hide(notifyOwner = false)
+        }
         webView?.let { wv ->
             LiveMiniAppHostRegistry.unregister(wv)
             try {
@@ -2514,6 +2656,8 @@ class WebAppActivity : ComponentActivity() {
                 Log.w(TAG, "Error cleaning up webview", e)
             }
         }
+        webViewContextWrapper?.baseContext = applicationContext
+        webViewContextWrapper = null
         webView = null
     }
 
