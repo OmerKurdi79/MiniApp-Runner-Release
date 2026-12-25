@@ -517,6 +517,33 @@ body:not(.is-overlay) .overlay-root {
   border-color: rgba(110, 168, 254, 0.72);
 }
 
+.ov-pill.is-borderless {
+  background: transparent;
+  border-color: transparent;
+  padding: 0 4px;
+  gap: 0;
+}
+
+.ov-pill.is-borderless:active {
+  border-color: transparent;
+  opacity: 0.75;
+}
+
+.ov-pill.is-borderless .ov-dot {
+  display: none;
+}
+
+.ov-pill.is-borderless .ov-main,
+.ov-pill.is-borderless .ov-sub {
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 6px rgba(0, 0, 0, 0.65);
+}
+
+.ov-pill.is-borderless .ov-sep {
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+
 .ov-main {
   font-size: 13px;
   font-weight: 700;

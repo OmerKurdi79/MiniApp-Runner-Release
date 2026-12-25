@@ -15,6 +15,7 @@
     snapToEdge: true,
     draggable: true,
     startCompact: true,
+    borderless: false,
     pillMetrics: {
       ramPct: true,
       ramGb: true,
@@ -58,12 +59,12 @@
       temp: 32,
       batt: 38
     };
-    let total = 34; // dot + horizontal padding
+    let total = settings.borderless ? 16 : 34; // dot + horizontal padding
     keys.forEach((k, idx) => {
       total += widths[k] || 42;
       if (idx > 0) total += 15; // separator + gaps
     });
-    return Math.max(76, Math.min(340, total));
+    return Math.max(settings.borderless ? 58 : 76, Math.min(340, total));
   }
 
   function resizePillToFit() {
@@ -738,6 +739,9 @@
     setToggle("togSnap", settings.snapToEdge);
     setToggle("togDrag", settings.draggable);
     setToggle("togCompact", settings.startCompact);
+    setToggle("togBorderless", settings.borderless);
+    const ovPillEl = $("ovPill");
+    if (ovPillEl) ovPillEl.classList.toggle("is-borderless", !!settings.borderless);
     $("btnOvDrag").textContent = "Drag: " + (settings.draggable ? "On" : "Off");
 
     const pm = settings.pillMetrics || defaultSettings.pillMetrics;
@@ -943,6 +947,12 @@
       settings.startCompact = !settings.startCompact;
       saveSettings();
       syncSettingsUI();
+    });
+    $("togBorderless").addEventListener("click", () => {
+      settings.borderless = !settings.borderless;
+      saveSettings();
+      syncSettingsUI();
+      if (isOverlay && !isExpanded) resizePillToFit();
     });
 
     // Overlay pill & card controls

@@ -33,4 +33,4 @@ A lightweight floating system monitor MiniApp for **MiniApp Runner** showcasing 
 3. Open **MiniApp Runner → Settings** and allow **Display over other apps**.
 4. Open **RAM Pill** and tap **Launch Floating Pill** — drag it anywhere on screen, or tap it to expand/collapse.
 
-> **Tip:** To match a minimal text-only look, turn off extra items under **Compact Pill Items** (keep only `RAM GB` or `RAM %`), and feel free to remove the pill background/border in `style.css`.
+> **Tip:** For a minimal text-only look, turn on **Borderless pill** under **Overlay Settings** and keep only the item(s) you want (like `RAM GB` or `RAM %`) under **Compact Pill Items**.
