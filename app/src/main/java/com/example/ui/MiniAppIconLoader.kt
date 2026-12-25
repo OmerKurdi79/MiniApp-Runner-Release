@@ -82,10 +82,9 @@ fun rememberMiniAppIcon(iconPath: String?): ImageBitmap? {
     if (iconPath.isNullOrBlank()) return null
     val initial = MiniAppIconCache.getIfCached(iconPath)
     val icon by produceState(initialValue = initial, key1 = iconPath) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                MiniAppIconCache.decodeAndCache(iconPath)
-            }
+        val cached = MiniAppIconCache.getIfCached(iconPath)
+        value = cached ?: withContext(Dispatchers.IO) {
+            MiniAppIconCache.decodeAndCache(iconPath)
         }
     }
     return icon

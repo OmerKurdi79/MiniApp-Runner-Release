@@ -58,9 +58,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +74,9 @@ import com.example.R
 import com.example.formatFileSize
 import com.example.storage.StorageOverview
 import com.example.util.LaunchDisplayConfig
+import com.example.util.rememberIsAndroidTv
+import com.example.util.tvDpadEscape
+import com.example.util.tvFocusHighlight
 import com.example.ui.theme.BurntAmber
 import com.example.ui.theme.BurntAmberSatinBottom
 import com.example.ui.theme.BurntAmberSatinTop
@@ -112,11 +121,15 @@ fun SettingsModalSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var manualPathInput by remember(selectedFolderPath) { mutableStateOf(selectedFolderPath) }
+    val focusManager = LocalFocusManager.current
+    val isTv = rememberIsAndroidTv()
+    val pickFolderFocusRequester = remember { FocusRequester() }
+    val applyPathFocusRequester = remember { FocusRequester() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = CraftSurfaceSolid,
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         scrimColor = Color.Black.copy(alpha = 0.78f)
     ) {
@@ -188,6 +201,7 @@ fun SettingsModalSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(46.dp)
+                    .focusRequester(pickFolderFocusRequester)
                     .testTag("change_folder_settings_button")
             ) {
                 Row(
@@ -212,12 +226,21 @@ fun SettingsModalSheet(
                 value = manualPathInput,
                 onValueChange = { manualPathInput = it },
                 label = { Text("Manual Path", color = CraftTextSecondary) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvDpadEscape(
+                        enabled = isTv,
+                        focusManager = focusManager,
+                        downFocusRequester = applyPathFocusRequester,
+                        upFocusRequester = pickFolderFocusRequester
+                    ),
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = CraftDeepWell,
-                    unfocusedContainerColor = CraftDeepWell,
+                    focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+                    unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
                     focusedBorderColor = MutedSage,
                     unfocusedBorderColor = CraftBorder,
                     focusedTextColor = CraftTextPrimary,
@@ -237,6 +260,7 @@ fun SettingsModalSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(44.dp)
+                    .focusRequester(applyPathFocusRequester)
             ) {
                 Text(
                     text = "Apply Path",
@@ -662,10 +686,10 @@ fun SettingsModalSheet(
                 icon = Icons.Default.NotificationsActive,
                 iconTint = if (isBatteryUnrestricted) MutedSage else BurntAmber,
                 title = "Background Keep Alive & Battery",
-                subtitle = if (isBatteryUnrestricted) {
-                    "Unrestricted • Reliable Background & Recents Alerts"
-                } else {
-                    "Optimized • Tap Allow so Honor doesn't freeze Keep Alive"
+                subtitle = when {
+                    isBatteryUnrestricted -> "Unrestricted • Reliable Background & Recents Alerts"
+                    isTv -> "TV power settings vary • Tap Allow if exposed on this TV"
+                    else -> "Optimized • Tap Allow so the system doesn't freeze Keep Alive"
                 },
                 subtitleColor = if (isBatteryUnrestricted) MutedSage else BurntAmber,
                 trailing = {
@@ -748,7 +772,10 @@ private fun SettingsIntegrationRow(
         modifier = Modifier
             .fillMaxWidth()
             .craftDeepWell(cornerRadius = 16.dp, borderColor = CraftBorderSubtle)
-            .let { mod -> if (onClick != null) mod.clickable(onClick = onClick) else mod }
+            .let { mod ->
+                if (onClick != null) mod.tvFocusHighlight(cornerRadius = 16.dp).clickable(onClick = onClick)
+                else mod
+            }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -789,9 +816,8 @@ private fun DisplayPresetChip(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        onClick = onClick,
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) MutedSage.copy(alpha = 0.16f) else CraftSurfaceSolid,
+        color = if (selected) MutedSage.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .border(
@@ -799,6 +825,8 @@ private fun DisplayPresetChip(
                 color = if (selected) MutedSage.copy(alpha = 0.7f) else CraftBorderSubtle,
                 shape = RoundedCornerShape(10.dp)
             )
+            .tvFocusHighlight(cornerRadius = 10.dp)
+            .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -831,6 +859,7 @@ private fun DisplayToggleItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(cornerRadius = 12.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 4.dp)
             .testTag(testTag),

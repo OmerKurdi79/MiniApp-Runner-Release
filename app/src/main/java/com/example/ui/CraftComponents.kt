@@ -76,6 +76,8 @@ import com.example.ui.theme.PitchBlack
 import com.example.ui.theme.StealthBlue
 import com.example.ui.theme.StealthBlueSatinBottom
 import com.example.ui.theme.StealthBlueSatinTop
+import com.example.util.LocalIsAndroidTv
+import com.example.util.tvFocusHighlight
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -99,9 +101,13 @@ fun Modifier.craftSurface(
     topSheenColor: Color = CraftTopSheen,
     leftAccentColor: Color? = null
 ): Modifier = composed {
+    val isTv = LocalIsAndroidTv.current
+    val effectiveTop = if (isTv && topColor == CraftSurfaceTop) Color(0xFF202634) else topColor
+    val effectiveBottom = if (isTv && bottomColor == CraftSurfaceBottom) Color(0xFF161B25) else bottomColor
+    val effectiveBorder = if (isTv && borderColor == CraftBorder) Color(0x45FFFFFF) else borderColor
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val bgBrush = remember(topColor, bottomColor) {
-        Brush.verticalGradient(listOf(topColor, bottomColor))
+    val bgBrush = remember(effectiveTop, effectiveBottom) {
+        Brush.verticalGradient(listOf(effectiveTop, effectiveBottom))
     }
     this
         .clip(shape)
@@ -132,9 +138,9 @@ fun Modifier.craftSurface(
 
             onDrawWithContent {
                 drawContent()
-                // Crisp perimeter border (~19% white)
+                // Crisp perimeter border (~19% white on phone, slightly brighter on TV)
                 drawRoundRect(
-                    color = borderColor,
+                    color = effectiveBorder,
                     topLeft = borderTopLeft,
                     size = borderSize,
                     cornerRadius = corner,
@@ -162,17 +168,25 @@ fun Modifier.craftSurface(
 }
 
 /**
- * Sunken Deep Well surface (#040507) for inputs, badges, and metric wells.
+ * Sunken Deep Well surface (#040507 on phones, subtly lifted on Android TV) for inputs, badges, and metric wells.
  */
 fun Modifier.craftDeepWell(
     cornerRadius: Dp = 14.dp,
     borderColor: Color = CraftBorderSubtle
-): Modifier {
-    val shape = RoundedCornerShape(cornerRadius)
-    return this
+): Modifier = composed {
+    val isTv = LocalIsAndroidTv.current
+    val effectiveBg = if (isTv) Color(0xFF141923) else CraftDeepWell
+    val effectiveBorder = when {
+        !isTv -> borderColor
+        borderColor == CraftBorderSubtle -> Color(0x33FFFFFF)
+        borderColor == CraftBorder -> Color(0x45FFFFFF)
+        else -> borderColor
+    }
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    this
         .clip(shape)
-        .background(CraftDeepWell, shape)
-        .border(1.dp, borderColor, shape)
+        .background(effectiveBg, shape)
+        .border(1.dp, effectiveBorder, shape)
 }
 
 /**
@@ -226,6 +240,7 @@ fun CraftSatinButton(
                 color = if (enabled) borderColor else CraftBorderSubtle,
                 shape = shape
             )
+            .tvFocusHighlight(cornerRadius = cornerRadius)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -357,6 +372,7 @@ private fun ModePillItem(
                     Modifier
                 }
             )
+            .tvFocusHighlight(cornerRadius = 12.dp)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
@@ -449,6 +465,7 @@ fun HeroSubMetricsRow(
             modifier = Modifier
                 .weight(1f)
                 .craftDeepWell(cornerRadius = 20.dp, borderColor = CraftBorder)
+                .tvFocusHighlight(cornerRadius = 20.dp)
                 .clickable(onClick = onOpenStorage)
                 .padding(14.dp)
                 .testTag("storage_summary_banner"),
@@ -522,6 +539,7 @@ fun HeroSubMetricsRow(
             modifier = Modifier
                 .weight(1f)
                 .craftDeepWell(cornerRadius = 20.dp, borderColor = CraftBorder)
+                .tvFocusHighlight(cornerRadius = 20.dp)
                 .clickable(onClick = onOpenReorder)
                 .padding(14.dp)
                 .testTag("hero_apps_metric_card"),
@@ -688,6 +706,7 @@ fun CraftIconAction(
             .clip(CraftIconActionShape)
             .background(tintBackground, CraftIconActionShape)
             .border(1.dp, borderColor, CraftIconActionShape)
+            .tvFocusHighlight(cornerRadius = 12.dp)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -728,6 +747,7 @@ fun InlineAskConfirmBar(
                 .clip(RoundedCornerShape(9.dp))
                 .background(CraftSurfaceElevated)
                 .border(1.dp, CraftBorder, RoundedCornerShape(9.dp))
+                .tvFocusHighlight(cornerRadius = 9.dp)
                 .clickable(onClick = onKeep)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
@@ -742,6 +762,7 @@ fun InlineAskConfirmBar(
                 .clip(RoundedCornerShape(9.dp))
                 .background(confirmColor.copy(alpha = 0.2f))
                 .border(1.dp, confirmColor.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                .tvFocusHighlight(cornerRadius = 9.dp)
                 .clickable(onClick = onConfirm)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {

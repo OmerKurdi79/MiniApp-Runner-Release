@@ -17,11 +17,11 @@ An offline-first Android host engine and runner for standalone HTML/JS/CSS MiniA
 ### Android Components (Activities, Services, Receivers, Providers)
 | Component | Type | Purpose |
 | :--- | :--- | :--- |
-| `.MainActivity` | Activity (`LAUNCHER`, `ACTION_SEND`) | Main launcher console, MiniApp library, reorder/storage/settings UI, Share Sheet router |
+| `.MainActivity` | Activity (`LAUNCHER`, `LEANBACK_LAUNCHER`, `ACTION_SEND`) | Main launcher console, MiniApp library, reorder/storage/settings UI, Share Sheet router, Android TV launcher entry |
 | `.WebAppActivity` | Activity (`VIEW`, PiP enabled) | Foreground MiniApp WebView host container & browser sniffer slot |
 | `.player.ExoPlayerActivity` | Activity (PiP enabled) | Isolated fullscreen Media3 ExoPlayer video player |
 | `.media.MiniAppMediaService` | Foreground Service (`mediaPlayback`) | Native `MediaSessionCompat` lockscreen & media notification controls |
-| `.keepalive.MiniAppKeepAliveService` | Foreground Service (`specialUse`) | Opt-in keep-alive service so backgrounded MiniApps keep running timers/fetches |
+| `.keepalive.MiniAppKeepAliveService` | Foreground Service (`specialUse`) | Opt-in keep-alive service so backgrounded MiniApps & active floating overlays keep running timers/fetches |
 | `.bridge.TermuxResultReceiver` | BroadcastReceiver | Receives stdout/stderr/exitCode callbacks from Termux `RUN_COMMAND` |
 | `.bridge.HeadlessActionReceiver` | BroadcastReceiver | Launches headless JS action execution for notification/widget interactions |
 | `.util.NotificationActionReceiver` | BroadcastReceiver | Handles dynamic notification buttons & inline quick-reply payloads |
@@ -65,7 +65,10 @@ app/src/main/java/com/example/
 │   └── NativeDownloadHelper.kt      # Enqueue system background downloads (with headers/cookies), query status, cancel
 │
 ├── torrent/                         # Isolated Embedded TorrServer Plugin (libtorrserver.so)
-│   └── TorrServerManager.kt         # Manages embedded arm64-v8a TorrServer process, RAM/Disk cache, and offline cleanup
+│   └── TorrServerManager.kt         # Manages embedded arm64-v8a / optional armeabi-v7a TorrServer process, RAM/Disk cache, and offline cleanup
+│
+├── overlay/                         # Lightweight Single-WebView Floating Overlay Plugin
+│   └── FloatingOverlayManager.kt    # WindowManager overlay host (resize, drag, edge-snap, focus toggle, restore/hide)
 │
 ├── sniffer/                         # Multi-Tab Headless/Overlay Browser, Media Sniffer & Native Ad/Popup Blocker
 │   ├── SnifferBrowserController.kt  # Multi-tab WebView slot controller, navigation, userscripts, JS eval, ad/popup blocking
@@ -575,3 +578,4 @@ Reuses the MiniApp's existing `WebView` inside a lightweight `WindowManager` win
 - **ABI & Packaging Support**: Daily pushes to `main` keep `release` builds filtered strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`). Passing `-PincludeArmv7=true` (used on version tags `v*` or manual `workflow_dispatch` with `include_armv7=true`) enables `splits.abi` for `arm64-v8a` and `armeabi-v7a` (`isUniversalApk = false`) to produce two lightweight APKs for phones and 32-bit Android TV devices.
 - **Android TV Support**: Declares `touchscreen` and `leanback` features as `required="false"`, registers `LEANBACK_LAUNCHER` on `MainActivity`, and ships `@drawable/tv_banner` (`320×180`) with zero mobile overhead.
 - **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
+

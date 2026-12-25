@@ -16,6 +16,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,7 @@ import android.util.Log
 import android.util.Rational
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -77,6 +79,7 @@ import com.example.storage.MiniAppStorageManager
 import com.example.util.LaunchDisplayConfig
 import com.example.util.NotificationEngine
 import com.example.util.ShortcutHelper
+import com.example.util.isAndroidTv
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1417,8 +1420,8 @@ class WebAppActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        applyCurrentChromeState(force = true)
         setContentView(rootContainer)
+        applyCurrentChromeState(force = true)
     }
 
     private fun createTopBar(): LinearLayout {
@@ -1616,15 +1619,89 @@ class WebAppActivity : ComponentActivity() {
                 shape = GradientDrawable.OVAL
                 setColor(Color.WHITE)
             }
-            background = android.graphics.drawable.RippleDrawable(
+            val rippleBg = android.graphics.drawable.RippleDrawable(
                 ColorStateList.valueOf(Color.argb(48, 255, 255, 255)),
                 null,
                 rippleMask
             )
+            background = if (isAndroidTv(this@WebAppActivity)) {
+                val focusedRing = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpToPx(10).toFloat()
+                    setColor(Color.argb(42, 111, 207, 151))
+                    setStroke(dpToPx(2), Color.parseColor("#6FCF97"))
+                }
+                StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), focusedRing)
+                    addState(intArrayOf(), rippleBg)
+                }
+            } else {
+                rippleBg
+            }
+            isFocusable = true
             contentDescription = desc
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setOnClickListener { onClick() }
         }
+    }
+
+    private fun focusFirstToolbarButton(): Boolean {
+        if (!::topBarCard.isInitialized || topBarCard.visibility != View.VISIBLE) return false
+        for (i in 0 until topBarCard.childCount) {
+            val child = topBarCard.getChildAt(i)
+            if (child is ImageButton && child.isShown && child.isFocusable) {
+                return child.requestFocus()
+            }
+        }
+        return false
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            isAndroidTv(this) &&
+            !isFinishing &&
+            !isDestroyed &&
+            !FloatingOverlayManager.isOwnedBy(this) &&
+            customView == null &&
+            !inPipMode &&
+            !isFullscreen &&
+            ::topBarCard.isInitialized
+        ) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> {
+                    if (topBarCard.visibility != View.VISIBLE) {
+                        isToolbarTemporarilyRevealed = true
+                        applyCurrentChromeState(force = false)
+                        topBarCard.post { focusFirstToolbarButton() }
+                        return true
+                    }
+                    if (focusFirstToolbarButton()) return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    val activeWeb = webView
+                    val focused = currentFocus
+                    val focusInsideWeb = activeWeb != null &&
+                        (focused === activeWeb || (focused != null && isDescendantOf(focused, activeWeb)))
+                    if (topBarCard.visibility == View.VISIBLE &&
+                        focusInsideWeb &&
+                        activeWeb != null &&
+                        !activeWeb.canScrollVertically(-1)
+                    ) {
+                        if (focusFirstToolbarButton()) return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isDescendantOf(view: View, ancestor: ViewGroup): Boolean {
+        var current = view.parent
+        while (current is ViewGroup) {
+            if (current === ancestor) return true
+            current = current.parent
+        }
+        return false
     }
 
     private fun toggleLandscapeOrientation() {
@@ -1683,7 +1760,24 @@ class WebAppActivity : ComponentActivity() {
 
     private fun effectiveHideNavigationBar(): Boolean = isTrueImmersiveMode() || launchDisplayConfig.hideNavigationBar
 
-    private fun applyWindowChromeState(state: ChromeApplyState) {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed && !FloatingOverlayManager.isOwnedBy(this)) {
+            val hideStatus = effectiveHideStatusBar()
+            val hideNav = effectiveHideNavigationBar()
+            if (hideStatus || hideNav) {
+                val desired = ChromeApplyState(
+                    isImmersive = isTrueImmersiveMode(),
+                    hideStatus = hideStatus,
+                    hideNav = hideNav
+                )
+                appliedChromeState = desired
+                applyWindowChromeState(desired, previousState = null)
+            }
+        }
+    }
+
+    private fun applyWindowChromeState(state: ChromeApplyState, previousState: ChromeApplyState?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val targetCutoutMode = if (state.isImmersive) {
@@ -1702,12 +1796,26 @@ class WebAppActivity : ComponentActivity() {
             }
         }
 
-        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        val anchorView = if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
+            rootContainer
+        } else {
+            window.decorView
+        }
+        val insetsController = WindowCompat.getInsetsController(window, anchorView)
         val hideMask = (if (state.hideStatus) WindowInsetsCompat.Type.statusBars() else 0) or
             (if (state.hideNav) WindowInsetsCompat.Type.navigationBars() else 0)
-        val showMask = (if (!state.hideStatus) WindowInsetsCompat.Type.statusBars() else 0) or
-            (if (!state.hideNav) WindowInsetsCompat.Type.navigationBars() else 0)
+        // Only explicitly show bars that were previously hidden (or when showing everything).
+        // Always invoke show() BEFORE hide() so OEM InsetsControllers / pre-R compat flags
+        // do not cancel hide(navigationBars()) when statusBars remains visible.
+        val showMask = when {
+            hideMask == 0 -> WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+            else -> (if (!state.hideStatus && previousState?.hideStatus == true) WindowInsetsCompat.Type.statusBars() else 0) or
+                (if (!state.hideNav && previousState?.hideNav == true) WindowInsetsCompat.Type.navigationBars() else 0)
+        }
 
+        if (showMask != 0) {
+            insetsController.show(showMask)
+        }
         if (hideMask != 0) {
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1715,9 +1823,6 @@ class WebAppActivity : ComponentActivity() {
         } else {
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-        }
-        if (showMask != 0) {
-            insetsController.show(showMask)
         }
     }
 
@@ -1727,9 +1832,10 @@ class WebAppActivity : ComponentActivity() {
             hideStatus = effectiveHideStatusBar(),
             hideNav = effectiveHideNavigationBar()
         )
-        if (force || appliedChromeState != desired) {
+        val previous = appliedChromeState
+        if (force || previous != desired) {
             appliedChromeState = desired
-            applyWindowChromeState(desired)
+            applyWindowChromeState(desired, previous)
         }
 
         if (::topBarCard.isInitialized) {
@@ -2624,11 +2730,11 @@ class WebAppActivity : ComponentActivity() {
                         )
                     }
                     toggleFullscreen(false)
+                } else if (webView?.canGoBack() == true) {
+                    webView?.goBack()
                 } else if (!inPipMode && launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed) {
                     isToolbarTemporarilyRevealed = true
                     applyCurrentChromeState(force = false)
-                } else if (webView?.canGoBack() == true) {
-                    webView?.goBack()
                 } else {
                     finish()
                 }

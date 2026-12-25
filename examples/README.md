@@ -2,6 +2,8 @@
 
 Every folder here is a standalone MiniApp you can drop straight onto your phone and run inside **MiniApp Runner**.
 
+> **Android TV Note:** These examples are currently built primarily for phones and may not be fully optimized for TV / D-pad remotes yet. There is no dedicated TV-optimized example at the moment.
+
 ---
 
 ## How to Install Any Example

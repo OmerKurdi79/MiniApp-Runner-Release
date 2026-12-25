@@ -61,6 +61,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,7 +80,11 @@ import kotlinx.coroutines.withContext
 import com.example.scanner.DirectoryScanner
 import com.example.storage.AutoBackupScheduler
 import android.widget.Toast
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,6 +125,9 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.StopCircle
 import com.example.storage.CachedVideoItemInfo
 import com.example.storage.OrphanedHeavyDataDir
+import com.example.util.rememberIsAndroidTv
+import com.example.util.tvDpadEscape
+import com.example.util.tvFocusHighlight
 
 private enum class StorageSortMode {
     SAVED_DATA,
@@ -368,15 +376,17 @@ fun StorageConsoleSection(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 sortedApps.forEach { app ->
-                    val usage = overview.perAppUsage[app.storageId]
-                    AppStorageRowCard(
-                        app = app,
-                        usage = usage,
-                        totalSavedBytes = totalSavedAcrossApps,
-                        totalFoldersBytes = overview.totalAppFoldersBytes.coerceAtLeast(1L),
-                        showFolderShare = sortMode == StorageSortMode.FOLDER_SIZE,
-                        onClick = { onSelectApp(app) }
-                    )
+                    key(app.storageId) {
+                        val usage = overview.perAppUsage[app.storageId]
+                        AppStorageRowCard(
+                            app = app,
+                            usage = usage,
+                            totalSavedBytes = totalSavedAcrossApps,
+                            totalFoldersBytes = overview.totalAppFoldersBytes.coerceAtLeast(1L),
+                            showFolderShare = sortMode == StorageSortMode.FOLDER_SIZE,
+                            onClick = { onSelectApp(app) }
+                        )
+                    }
                 }
             }
         }
@@ -1244,9 +1254,11 @@ fun StorageConsoleSection(
         var pathText by remember { mutableStateOf(backupDir.absolutePath) }
         var moveExisting by remember { mutableStateOf(true) }
         var moveBusy by remember { mutableStateOf(false) }
+        val focusManager = LocalFocusManager.current
+        val isTv = rememberIsAndroidTv()
         AlertDialog(
             onDismissRequest = { if (!moveBusy) showBackupFolderDialog = false },
-            containerColor = CraftSurfaceSolid,
+            containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(25.dp),
             titleContentColor = CraftTextPrimary,
             textContentColor = CraftTextSecondary,
@@ -1259,8 +1271,12 @@ fun StorageConsoleSection(
                         onValueChange = { pathText = it },
                         singleLine = true,
                         enabled = !moveBusy,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                         label = { Text("Folder Path") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvDpadEscape(isTv, focusManager)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable(enabled = !moveBusy) { moveExisting = !moveExisting },
@@ -1303,9 +1319,11 @@ fun StorageConsoleSection(
         var selectedMode by remember { mutableStateOf(autoCfg.mode) }
         var customHoursText by remember { mutableStateOf(autoCfg.customHours.toString()) }
         var retentionText by remember { mutableStateOf(autoCfg.retentionLimit.toString()) }
+        val focusManager = LocalFocusManager.current
+        val isTv = rememberIsAndroidTv()
         AlertDialog(
             onDismissRequest = { showAutoBackupDialog = false },
-            containerColor = CraftSurfaceSolid,
+            containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(25.dp),
             titleContentColor = CraftTextPrimary,
             textContentColor = CraftTextSecondary,
@@ -1326,16 +1344,24 @@ fun StorageConsoleSection(
                             value = customHoursText,
                             onValueChange = { customHoursText = it.filter { ch -> ch.isDigit() } },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             label = { Text("Interval (hours)") },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvDpadEscape(isTv, focusManager)
                         )
                     }
                     androidx.compose.material3.OutlinedTextField(
                         value = retentionText,
                         onValueChange = { retentionText = it.filter { ch -> ch.isDigit() } },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                         label = { Text("Keep last N backups") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvDpadEscape(isTv, focusManager)
                     )
                 }
             },
@@ -1565,6 +1591,7 @@ private fun AppStorageRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .craftSurface(cornerRadius = 22.dp)
+            .tvFocusHighlight(cornerRadius = 22.dp)
             .clickable(onClick = onClick)
             .padding(14.dp)
             .testTag("storage_app_row_${app.storageId}"),
@@ -1601,7 +1628,7 @@ private fun AppStorageRowCard(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(

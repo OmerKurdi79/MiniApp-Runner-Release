@@ -24,6 +24,7 @@ import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
 import android.widget.FrameLayout
 import com.example.keepalive.MiniAppKeepAliveService
+import com.example.util.openSettingsSafely
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import kotlin.math.hypot
@@ -127,19 +128,11 @@ object FloatingOverlayManager {
 
     fun requestOverlayPermission(context: Context): Boolean {
         if (hasOverlayPermission(context)) return true
-        return try {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to open overlay permission settings", e)
-            false
-        }
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        return openSettingsSafely(context, listOf(intent))
     }
 
     fun isActive(): Boolean = active

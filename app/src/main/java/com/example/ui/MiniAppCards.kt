@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,9 +49,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +95,9 @@ import com.example.ui.theme.StealthBlue
 import com.example.ui.theme.StealthBlueSatinBottom
 import com.example.ui.theme.StealthBlueSatinTop
 import com.example.ui.theme.StealthBlueTint
+import com.example.util.rememberIsAndroidTv
+import com.example.util.tvDpadEscape
+import com.example.util.tvFocusHighlight
 import java.io.File
 import java.util.Locale
 
@@ -192,11 +210,15 @@ fun SearchBarComponent(
     query: String,
     onQueryChange: (String) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
+    val isTv = rememberIsAndroidTv()
+
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         modifier = Modifier
             .fillMaxWidth()
+            .tvDpadEscape(isTv, focusManager)
             .testTag("search_input"),
         placeholder = {
             Text(
@@ -226,10 +248,12 @@ fun SearchBarComponent(
             }
         },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = CraftDeepWell,
-            unfocusedContainerColor = CraftDeepWell,
+            focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+            unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
             focusedBorderColor = MutedSage.copy(alpha = 0.7f),
             unfocusedBorderColor = CraftBorder,
             focusedTextColor = CraftTextPrimary,
@@ -256,6 +280,9 @@ fun MiniAppCard(
     val diskName = remember(item.appRootPath) { File(item.appRootPath).name }
 
     val customIconBitmap = rememberMiniAppIcon(item.iconPath)
+    val isTv = rememberIsAndroidTv()
+    val runButtonFocusRequester = remember { FocusRequester() }
+    var cardIsFocused by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -264,6 +291,33 @@ fun MiniAppCard(
                 cornerRadius = 25.dp,
                 leftAccentColor = if (isSelected) MutedSage else null
             )
+            .then(
+                if (isTv) {
+                    Modifier
+                        .onFocusChanged { cardIsFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (!cardIsFocused) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                                    if (event.type == KeyEventType.KeyUp) {
+                                        onLaunch()
+                                    }
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        runCatching { runButtonFocusRequester.requestFocus() }
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                } else {
+                    Modifier
+                }
+            )
+            .tvFocusHighlight(cornerRadius = 25.dp)
             .clickable(onClick = onLaunch)
             .padding(16.dp)
             .testTag("local_card_${item.id.hashCode()}"),
@@ -409,6 +463,7 @@ fun MiniAppCard(
                             cornerRadius = 8.dp,
                             borderColor = if (savedDataBytes > 0L) MutedSage.copy(alpha = 0.4f) else CraftBorderSubtle
                         )
+                        .tvFocusHighlight(cornerRadius = 8.dp)
                         .clickable(onClick = onManageData)
                         .padding(horizontal = 7.dp, vertical = 4.dp)
                 ) {
@@ -443,6 +498,7 @@ fun MiniAppCard(
                 cornerRadius = 11.dp,
                 modifier = Modifier
                     .height(38.dp)
+                    .focusRequester(runButtonFocusRequester)
                     .testTag("launch_app_${item.id.hashCode()}")
             ) {
                 Row(

@@ -36,9 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +62,8 @@ import com.example.ui.theme.MatteCrimson
 import com.example.ui.theme.MutedSage
 import com.example.ui.theme.MutedSageInk
 import com.example.ui.theme.StealthBlue
+import com.example.util.rememberIsAndroidTv
+import com.example.util.tvDpadEscape
 import com.example.ui.theme.StealthBlueTint
 import java.io.File
 
@@ -104,10 +110,12 @@ fun RenameMiniAppDialog(
     }
 
     val hasChanges = trimmedTitle != item.title || (alsoRenameDisk && effectiveDiskName != currentDiskName)
+    val focusManager = LocalFocusManager.current
+    val isTv = rememberIsAndroidTv()
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        containerColor = CraftSurfaceSolid,
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(25.dp),
         titleContentColor = CraftTextPrimary,
         textContentColor = CraftTextSecondary,
@@ -168,13 +176,16 @@ fun RenameMiniAppDialog(
                     },
                     label = { Text("App Name (HTML <title>)", color = CraftTextSecondary) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvDpadEscape(isTv, focusManager)
                         .testTag("rename_title_input"),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CraftDeepWell,
-                        unfocusedContainerColor = CraftDeepWell,
+                        focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+                        unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
                         focusedBorderColor = MutedSage,
                         unfocusedBorderColor = CraftBorder,
                         focusedTextColor = CraftTextPrimary,
@@ -263,14 +274,17 @@ fun RenameMiniAppDialog(
                             )
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvDpadEscape(isTv, focusManager)
                             .testTag("rename_source_name_input"),
                         shape = RoundedCornerShape(14.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = CraftDeepWell,
-                            unfocusedContainerColor = CraftDeepWell,
+                            focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+                            unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
                             focusedBorderColor = StealthBlue,
                             unfocusedBorderColor = CraftBorder,
                             focusedTextColor = CraftTextPrimary,

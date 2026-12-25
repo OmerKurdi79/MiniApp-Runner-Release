@@ -109,8 +109,8 @@ import com.example.ui.theme.CraftTextSecondary
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MutedSage
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.PitchBlack
 import com.example.ui.theme.StealthBlue
+import com.example.util.openSettingsSafely
 import java.io.File
 import java.util.Locale
 
@@ -324,8 +324,8 @@ fun MainScreen(
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(PitchBlack),
-        containerColor = PitchBlack,
+            .background(MaterialTheme.colorScheme.background),
+        containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         Box(
@@ -870,29 +870,24 @@ fun checkBatteryUnrestricted(context: Context): Boolean {
 }
 
 fun requestBatteryUnrestricted(context: Context) {
-    try {
-        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+    val candidates = listOf(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
             data = Uri.parse("package:${context.packageName}")
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        try {
-            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        } catch (_: Exception) {}
-    }
+        },
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    )
+    openSettingsSafely(context, candidates)
 }
 
 fun requestAllFilesStoragePermission(context: Context, launchLegacyPermission: (String) -> Unit) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        try {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+        val candidates = listOf(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                 data = Uri.parse("package:${context.packageName}")
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-            context.startActivity(intent)
-        }
+            },
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        )
+        openSettingsSafely(context, candidates)
     } else {
         launchLegacyPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
     }

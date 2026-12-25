@@ -45,9 +45,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +64,9 @@ import com.example.ui.theme.CraftSurfaceSolid
 import com.example.ui.theme.CraftTextMuted
 import com.example.ui.theme.CraftTextPrimary
 import com.example.ui.theme.CraftTextSecondary
+import com.example.util.rememberIsAndroidTv
+import com.example.util.tvDpadEscape
+import com.example.util.tvFocusHighlight
 import com.example.ui.theme.MutedSage
 import com.example.ui.theme.MutedSageTint
 import com.example.ui.theme.StealthBlue
@@ -73,10 +82,13 @@ fun RenameShortcutDialog(
     var shortcutName by remember(item.id) { mutableStateOf(item.title) }
 
     val customIconBitmap = rememberMiniAppIcon(item.iconPath)
+    val focusManager = LocalFocusManager.current
+    val isTv = rememberIsAndroidTv()
+    val liveWidgetFocusRequester = remember { FocusRequester() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CraftSurfaceSolid,
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(25.dp),
         titleContentColor = CraftTextPrimary,
         textContentColor = CraftTextSecondary,
@@ -137,13 +149,20 @@ fun RenameShortcutDialog(
                     onValueChange = { shortcutName = it },
                     label = { Text("Shortcut Label", color = CraftTextSecondary) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvDpadEscape(
+                            enabled = isTv,
+                            focusManager = focusManager,
+                            downFocusRequester = liveWidgetFocusRequester
+                        )
                         .testTag("shortcut_name_input"),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CraftDeepWell,
-                        unfocusedContainerColor = CraftDeepWell,
+                        focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+                        unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
                         focusedBorderColor = MutedSage,
                         unfocusedBorderColor = CraftBorder,
                         focusedTextColor = CraftTextPrimary,
@@ -165,7 +184,9 @@ fun RenameShortcutDialog(
                         }
                         onDismiss()
                     },
-                    modifier = Modifier.height(40.dp)
+                    modifier = Modifier
+                        .height(40.dp)
+                        .focusRequester(liveWidgetFocusRequester)
                 ) {
                     Text(
                         text = "Live Widget",
@@ -219,10 +240,13 @@ fun ShareTargetSelectorSheet(
         }
     }
 
+    val focusManager = LocalFocusManager.current
+    val isTv = rememberIsAndroidTv()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = CraftSurfaceSolid,
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         scrimColor = Color.Black.copy(alpha = 0.78f)
     ) {
@@ -320,11 +344,15 @@ fun ShareTargetSelectorSheet(
                         )
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvDpadEscape(isTv, focusManager),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CraftDeepWell,
-                        unfocusedContainerColor = CraftDeepWell,
+                        focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+                        unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
                         focusedBorderColor = MutedSage,
                         unfocusedBorderColor = CraftBorder,
                         focusedTextColor = CraftTextPrimary,
@@ -355,6 +383,7 @@ fun ShareTargetSelectorSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .craftDeepWell(cornerRadius = 18.dp, borderColor = CraftBorder)
+                                .tvFocusHighlight(cornerRadius = 18.dp)
                                 .clickable { onSelectApp(app, editablePayload) }
                                 .padding(12.dp)
                                 .testTag("share_target_${app.id.hashCode()}"),
