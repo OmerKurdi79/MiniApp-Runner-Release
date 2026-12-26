@@ -1,0 +1,18 @@
+MiniApp Runner is an offline-first Android host engine that runs standalone HTML/CSS/JS apps ("MiniApps") directly from folders on your device, backed by a native Android bridge (window.Android / window.MiniApp).
+
+No Gradle builds, no ads, no tracking, and no app store gates. Drop an index.html into /sdcard/Download/MiniApps/APPs/<name>/, launch it instantly, and edit it in seconds.
+
+Key Features:
+- Instant local discovery with optional miniapp.json manifest and custom icon.png
+- Media3 ExoPlayer with NextLib FFmpeg audio decoding (EAC3, AC3, DTS, TrueHD) and persistent offline range caching
+- Single-WebView floating overlays (compact pill and expandable card)
+- Native RAM and battery stats APIs (no root or Shizuku required)
+- CORS-free OkHttp networking and multi-tab media sniffer browser
+- Scoped MediaStore, DownloadManager, filesystem APIs, rich/scheduled notifications, MediaSession controls, shortcuts, and home screen widgets
+- Built-in storage inspector and backup console
+- Optional silent Termux and Shizuku CLI integration
+- Android TV Leanback launcher support
+
+Note: This F-Droid build is compiled strictly from source without the optional prebuilt TorrServer binary. If you need embedded TorrServer torrent streaming, see the project README on GitHub for the full release builds.
+
+Security note: MiniApp Runner exposes powerful native bridges. Only run MiniApps you created yourself or thoroughly reviewed.

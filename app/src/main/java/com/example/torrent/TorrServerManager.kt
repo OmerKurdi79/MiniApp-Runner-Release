@@ -220,7 +220,7 @@ object TorrServerManager {
                     ok = false,
                     port = port,
                     cacheDir = cacheDir,
-                    error = "Embedded TorrServer binary (libtorrserver.so) not bundled in this build. Use a Release arm64-v8a build."
+                    error = "Embedded TorrServer binary (libtorrserver.so) is not bundled in this build. Use the full GitHub Release build for embedded torrent streaming."
                 )
             }
 
