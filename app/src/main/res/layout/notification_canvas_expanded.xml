@@ -13,6 +13,6 @@
         android:maxHeight="256dp"
         android:adjustViewBounds="true"
         android:contentDescription="MiniApp expanded notification card"
-        android:scaleType="fitCenter" />
+        android:scaleType="centerCrop" />
 
 </FrameLayout>

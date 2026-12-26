@@ -222,7 +222,7 @@ fun MainScreen(
     var appPendingRename by remember { mutableStateOf<MiniAppItem?>(null) }
     var appPendingShortcutPin by remember { mutableStateOf<MiniAppItem?>(null) }
     var pendingSingleBackup by remember { mutableStateOf<Pair<MiniAppItem, Boolean>?>(null) }
-    var pendingAllBackupIncludeFiles by remember { mutableStateOf<Boolean?>(null) }
+    var pendingAllBackupRequest by remember { mutableStateOf<PendingAllBackupRequest?>(null) }
     var pendingRestoreTargetApp by remember { mutableStateOf<MiniAppItem?>(null) }
 
     // Drag-to-reorder live state
@@ -292,14 +292,20 @@ fun MainScreen(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         val singleReq = pendingSingleBackup
-        val allReq = pendingAllBackupIncludeFiles
+        val allReq = pendingAllBackupRequest
         pendingSingleBackup = null
-        pendingAllBackupIncludeFiles = null
+        pendingAllBackupRequest = null
 
         if (uri != null) {
             when {
                 singleReq != null -> viewModel.exportSingleAppBackupToUri(singleReq.first, singleReq.second, uri)
-                allReq != null -> viewModel.exportAllAppsBackupToUri(allReq, uri)
+                allReq != null -> viewModel.exportAllAppsBackupToUri(
+                    includeAppFiles = allReq.includeAppFiles,
+                    destUri = uri,
+                    selectedIds = allReq.selectedIds,
+                    includeState = allReq.includeState,
+                    includeHeavyData = allReq.includeHeavyData
+                )
             }
         }
     }
@@ -710,12 +716,22 @@ fun MainScreen(
                                 onClearTorrServerCache = { stopDaemon ->
                                     viewModel.clearTorrServerCache(stopDaemon)
                                 },
-                                onRequestBackupAll = { includeAppFiles ->
+                                onRequestBackupAll = { includeAppFiles, selectedIds, includeState, includeHeavyData ->
                                     pendingSingleBackup = null
-                                    pendingAllBackupIncludeFiles = includeAppFiles
-                                    exportBackupLauncher.launch(
-                                        MiniAppBackupManager.suggestAllAppsBackupFilename(includeAppFiles)
+                                    pendingAllBackupRequest = PendingAllBackupRequest(
+                                        includeAppFiles = includeAppFiles,
+                                        selectedIds = selectedIds,
+                                        includeState = includeState,
+                                        includeHeavyData = includeHeavyData
                                     )
+                                    runCatching {
+                                        exportBackupLauncher.launch(
+                                            MiniAppBackupManager.suggestAllAppsBackupFilename(includeAppFiles)
+                                        )
+                                    }.onFailure {
+                                        pendingAllBackupRequest = null
+                                        Toast.makeText(context, "No document picker available on this device", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                                 onRequestRestoreGlobal = {
                                     pendingRestoreTargetApp = null
@@ -747,7 +763,7 @@ fun MainScreen(
             onClearAppData = { viewModel.clearMiniAppData(freshApp) },
             onQuickBackup = { includeFiles -> viewModel.quickBackupSingleApp(freshApp, includeFiles) },
             onExportBackupPicker = { includeFiles ->
-                pendingAllBackupIncludeFiles = null
+                pendingAllBackupRequest = null
                 pendingSingleBackup = Pair(freshApp, includeFiles)
                 exportBackupLauncher.launch(
                     MiniAppBackupManager.suggestSingleAppBackupFilename(freshApp, includeFiles)
@@ -929,6 +945,13 @@ fun checkStoragePermission(context: Context): Boolean {
         ) == PackageManager.PERMISSION_GRANTED
     }
 }
+
+private data class PendingAllBackupRequest(
+    val includeAppFiles: Boolean,
+    val selectedIds: Set<String>,
+    val includeState: Boolean,
+    val includeHeavyData: Boolean
+)
 
 fun resolveDocTreePath(uri: Uri): String? {
     return try {

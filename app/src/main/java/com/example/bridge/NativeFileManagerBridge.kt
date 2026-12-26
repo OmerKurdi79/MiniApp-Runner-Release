@@ -186,7 +186,7 @@ object NativeFileManagerBridge {
             val totalCount = entries.size
             val sliced = when {
                 offset >= totalCount -> emptyList()
-                limit > 0 -> entries.subList(offset, minOf(offset + limit, totalCount))
+                limit > 0 -> entries.subList(offset, (offset.toLong() + limit.toLong()).coerceAtMost(totalCount.toLong()).toInt())
                 offset > 0 -> entries.subList(offset, totalCount)
                 else -> entries
             }
@@ -359,21 +359,24 @@ object NativeFileManagerBridge {
             return out.put("ok", false).put("error", "Refusing to move protected root path")
         }
 
-        val finalDest = if (dest.exists() && dest.isDirectory && !src.canonicalPath.equals(dest.canonicalPath, ignoreCase = false)) {
-            File(dest, src.name)
-        } else {
-            dest
-        }
-        out.put("destPath", finalDest.absolutePath)
-
-        if (src.canonicalPath == finalDest.canonicalPath) {
-            return out.put("ok", true)
-        }
-        if (src.isDirectory && finalDest.canonicalPath.startsWith(src.canonicalPath.trimEnd(File.separatorChar) + File.separator)) {
-            return out.put("ok", false).put("error", "Cannot move a directory into itself")
-        }
-
         return try {
+            val srcCanonical = src.canonicalPath
+            val destCanonical = dest.canonicalPath
+            val finalDest = if (dest.exists() && dest.isDirectory && srcCanonical != destCanonical) {
+                File(dest, src.name)
+            } else {
+                dest
+            }
+            out.put("destPath", finalDest.absolutePath)
+
+            val finalDestCanonical = finalDest.canonicalPath
+            if (srcCanonical == finalDestCanonical) {
+                return out.put("ok", true)
+            }
+            if (src.isDirectory && finalDestCanonical.startsWith(srcCanonical.trimEnd(File.separatorChar) + File.separator)) {
+                return out.put("ok", false).put("error", "Cannot move a directory into itself")
+            }
+
             val oldPaths = collectScannablePaths(src)
             finalDest.parentFile?.mkdirs()
 
@@ -395,7 +398,7 @@ object NativeFileManagerBridge {
             if (!moved) out.put("error", "Move/rename failed")
             out
         } catch (e: Exception) {
-            Log.e(TAG, "renameOrMoveFile error: ${src.path} -> ${finalDest.path}", e)
+            Log.e(TAG, "renameOrMoveFile error: ${src.path} -> ${dest.path}", e)
             out.put("ok", false).put("error", e.message ?: "Move/rename failed")
         }
     }
@@ -409,21 +412,23 @@ object NativeFileManagerBridge {
             return out.put("ok", false).put("bytesCopied", 0L).put("error", "Source does not exist")
         }
 
-        val finalDest = if (dest.exists() && dest.isDirectory && src.isFile) {
-            File(dest, src.name)
-        } else {
-            dest
-        }
-        out.put("destPath", finalDest.absolutePath)
-
-        if (src.canonicalPath == finalDest.canonicalPath) {
-            return out.put("ok", false).put("bytesCopied", 0L).put("error", "Source and destination are identical")
-        }
-        if (src.isDirectory && finalDest.canonicalPath.startsWith(src.canonicalPath.trimEnd(File.separatorChar) + File.separator)) {
-            return out.put("ok", false).put("bytesCopied", 0L).put("error", "Cannot copy a directory into itself")
-        }
-
         return try {
+            val srcCanonical = src.canonicalPath
+            val finalDest = if (dest.exists() && dest.isDirectory && src.isFile) {
+                File(dest, src.name)
+            } else {
+                dest
+            }
+            out.put("destPath", finalDest.absolutePath)
+
+            val finalDestCanonical = finalDest.canonicalPath
+            if (srcCanonical == finalDestCanonical) {
+                return out.put("ok", false).put("bytesCopied", 0L).put("error", "Source and destination are identical")
+            }
+            if (src.isDirectory && finalDestCanonical.startsWith(srcCanonical.trimEnd(File.separatorChar) + File.separator)) {
+                return out.put("ok", false).put("bytesCopied", 0L).put("error", "Cannot copy a directory into itself")
+            }
+
             val (ok, bytesCopied) = copyRecursiveInternal(src, finalDest)
             if (ok) {
                 val newPaths = collectScannablePaths(finalDest)
@@ -434,7 +439,7 @@ object NativeFileManagerBridge {
             if (!ok) out.put("error", "Copy failed")
             out
         } catch (e: Exception) {
-            Log.e(TAG, "copyFile error: ${src.path} -> ${finalDest.path}", e)
+            Log.e(TAG, "copyFile error: ${src.path} -> ${dest.path}", e)
             out.put("ok", false).put("bytesCopied", 0L).put("error", e.message ?: "Copy failed")
         }
     }
@@ -480,12 +485,12 @@ object NativeFileManagerBridge {
 
     private fun collectScannablePaths(target: File, maxEntries: Int = 500): List<String> {
         if (target.isFile) {
-            return if (isMediaFile(target)) listOf(target.absolutePath) else listOf(target.absolutePath)
+            return listOf(target.absolutePath)
         }
         val list = mutableListOf<String>()
         try {
-            target.walkTopDown().forEach { f ->
-                if (list.size >= maxEntries) return@forEach
+            for (f in target.walkTopDown()) {
+                if (list.size >= maxEntries) break
                 if (f.isFile && isMediaFile(f)) {
                     list.add(f.absolutePath)
                 }
@@ -570,15 +575,17 @@ object NativeFileManagerBridge {
         fileResolver: (String) -> File
     ): Intent? {
         val uris = ArrayList<Uri>()
+        val validPaths = ArrayList<String>()
         val detectedMimes = mutableSetOf<String>()
         for (p in paths) {
             val resolved = resolveContentUri(context, p, fileResolver) ?: continue
             uris.add(resolved.first)
+            validPaths.add(p)
             detectedMimes.add(resolved.second)
         }
         if (uris.isEmpty()) return null
         if (uris.size == 1) {
-            return buildShareFileIntent(context, paths.first(), mimeTypeOverride, chooserTitle, fileResolver)
+            return buildShareFileIntent(context, validPaths.first(), mimeTypeOverride, chooserTitle, fileResolver)
         }
 
         val mime = mimeTypeOverride?.trim()?.takeIf { it.isNotEmpty() }

@@ -24,12 +24,18 @@ private object MiniAppIconCache {
         }
     }
 
+    private fun buildCacheKey(iconPath: String): String {
+        val f = File(iconPath)
+        return if (f.exists()) "$iconPath|${f.lastModified()}|${f.length()}" else iconPath
+    }
+
     fun getIfCached(iconPath: String): ImageBitmap? {
-        return lru.get(iconPath)
+        return lru.get(buildCacheKey(iconPath))
     }
 
     fun decodeAndCache(iconPath: String): ImageBitmap? {
-        lru.get(iconPath)?.let { return it }
+        val cacheKey = buildCacheKey(iconPath)
+        lru.get(cacheKey)?.let { return it }
         return try {
             val file = File(iconPath)
             if (!file.exists() || !file.isFile || !file.canRead()) return null
@@ -40,7 +46,7 @@ private object MiniAppIconCache {
             var sampleSize = 1
             val halfW = bounds.outWidth / 2
             val halfH = bounds.outHeight / 2
-            while ((halfW / sampleSize) >= MAX_ICON_PX && (halfH / sampleSize) >= MAX_ICON_PX) {
+            while ((halfW / sampleSize) >= MAX_ICON_PX || (halfH / sampleSize) >= MAX_ICON_PX) {
                 sampleSize *= 2
             }
 
@@ -49,8 +55,10 @@ private object MiniAppIconCache {
             }
             val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
             val imageBitmap = bitmap.asImageBitmap()
-            lru.put(iconPath, imageBitmap)
+            lru.put(cacheKey, imageBitmap)
             imageBitmap
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -80,7 +88,7 @@ fun invalidateMiniAppIconCache() {
 @Composable
 fun rememberMiniAppIcon(iconPath: String?): ImageBitmap? {
     if (iconPath.isNullOrBlank()) return null
-    val initial = MiniAppIconCache.getIfCached(iconPath)
+    val initial = androidx.compose.runtime.remember(iconPath) { MiniAppIconCache.getIfCached(iconPath) }
     val icon by produceState(initialValue = initial, key1 = iconPath) {
         val cached = MiniAppIconCache.getIfCached(iconPath)
         value = cached ?: withContext(Dispatchers.IO) {

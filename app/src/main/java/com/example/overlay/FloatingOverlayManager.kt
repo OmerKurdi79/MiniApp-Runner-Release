@@ -60,9 +60,9 @@ object FloatingOverlayManager {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var active = false
-    private var activeAppPath: String = ""
-    private var activeAppTitle: String = ""
-    private var activeRestoreIntent: Intent? = null
+    @Volatile private var activeAppPath: String = ""
+    @Volatile private var activeAppTitle: String = ""
+    @Volatile private var activeRestoreIntent: Intent? = null
     private var currentConfig = OverlayConfig()
 
     private var appContextRef: Context? = null
@@ -219,9 +219,15 @@ object FloatingOverlayManager {
             setBackgroundColor(Color.TRANSPARENT)
         }
 
+        var originalParent: ViewGroup? = null
+        var originalIndex = -1
+        var originalLp: ViewGroup.LayoutParams? = null
         return try {
             // Detach from Activity container and swap MutableContextWrapper to ApplicationContext.
-            (webView.parent as? ViewGroup)?.removeView(webView)
+            originalParent = webView.parent as? ViewGroup
+            originalIndex = originalParent?.indexOfChild(webView) ?: -1
+            originalLp = webView.layoutParams
+            originalParent?.removeView(webView)
             contextWrapper?.baseContext = appCtx
             if (config.transparent) {
                 webView.setBackgroundColor(Color.TRANSPARENT)
@@ -253,6 +259,16 @@ object FloatingOverlayManager {
             runCatching { container.removeView(webView) }
             runCatching { wm.removeViewImmediate(container) }
             contextWrapper?.baseContext = activity
+            if (originalParent != null && webView.parent == null) {
+                runCatching {
+                    val idx = originalIndex.coerceIn(0, originalParent.childCount)
+                    if (originalLp != null) {
+                        originalParent.addView(webView, idx, originalLp)
+                    } else {
+                        originalParent.addView(webView, idx)
+                    }
+                }
+            }
             false
         }
     }

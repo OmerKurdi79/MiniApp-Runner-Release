@@ -237,6 +237,25 @@
                 android:resource="@xml/miniapp_widget_info" />
         </receiver>
 
+        <!-- Script-Driven Strip Full-Bleed Canvas Home Screen Widget (4x1 / Resizable) -->
+        <receiver
+            android:name=".widget.MiniAppStripWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_strip">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.omer.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.omerkurdi.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.example.miniapprunner.UPDATE_WIDGET" />
+                <action android:name="com.omer.miniapprunner.WIDGET_BUTTON_ACTION" />
+                <action android:name="com.omer.miniapprunner.WIDGET_HOTSPOT_ACTION" />
+                <action android:name="com.omer.miniapprunner.WIDGET_PINNED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/miniapp_widget_strip_info" />
+        </receiver>
+
         <!-- Script-Driven Compact Full-Bleed Canvas Home Screen Widget (1x1 / 2x2) -->
         <receiver
             android:name=".widget.MiniAppCompactWidgetProvider"

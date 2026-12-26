@@ -837,7 +837,7 @@ object MiniAppStorageManager {
                     com.example.torrent.TorrServerManager.clearCacheForOwner(context, item.storageId)
                 }
             }
-            if (item.folderName.isNotBlank()) {
+            if (item.isFolderApp && item.folderName.isNotBlank()) {
                 deleteOrphanedHeavyDataDir(rootDirPath, item.folderName)
             }
         } else if (item.storageId.isNotBlank()) {
@@ -1233,12 +1233,12 @@ object MiniAppStorageManager {
                 resolveIdentity(context, app.path, app.title, rootDirPath).storageId
             }
             knownStorageIds.add(storageId)
-            if (app.folderName.isNotBlank()) {
+            if (app.isFolderApp && app.folderName.isNotBlank()) {
                 knownFolderNames.add(app.folderName)
             }
 
             val baseUsage = getUsageForApp(context, app, storageId)
-            val heavyDir = if (app.folderName.isNotBlank()) File(heavyDataRoot, app.folderName) else null
+            val heavyDir = if (app.isFolderApp && app.folderName.isNotBlank()) File(heavyDataRoot, app.folderName) else null
             val heavyBytes = if (heavyDir != null && heavyDir.exists() && heavyDir.isDirectory) {
                 computeFolderStats(heavyDir, excludeTransient = false).first
             } else 0L

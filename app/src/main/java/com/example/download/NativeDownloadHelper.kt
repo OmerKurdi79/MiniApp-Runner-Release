@@ -184,14 +184,17 @@ object NativeDownloadHelper {
         }
     }
 
+    private val INVALID_FILENAME_CHARS_REGEX = Regex("[\\\\/:*?\"<>|\\r\\n]")
+
     private fun resolveFileName(url: String, rawFileName: String?): String {
         val candidate = rawFileName?.trim().orEmpty().ifBlank {
             URLUtil.guessFileName(url, null, null)
         }
         val sanitized = candidate
-            .replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_")
+            .replace(INVALID_FILENAME_CHARS_REGEX, "_")
             .trim()
             .trimStart('.')
+            .take(180)
         return sanitized.ifBlank { "download_${System.currentTimeMillis()}" }
     }
 

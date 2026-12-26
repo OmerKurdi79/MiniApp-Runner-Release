@@ -41,6 +41,8 @@ class MiniAppKeepAliveService : Service() {
         private val activeApps = ConcurrentHashMap<String, String>()
         private val activeOverlayApps = ConcurrentHashMap<String, String>()
         private val listeners = CopyOnWriteArraySet<(String, Boolean) -> Unit>()
+        @Volatile
+        private var hasPendingForegroundStart = false
 
         fun canonicalKey(appPath: String?): String {
             val raw = appPath.orEmpty().trim()
@@ -152,12 +154,14 @@ class MiniAppKeepAliveService : Service() {
                     val intent = Intent(appCtx, MiniAppKeepAliveService::class.java).apply {
                         action = ACTION_SYNC
                     }
+                    hasPendingForegroundStart = true
                     ContextCompat.startForegroundService(appCtx, intent)
-                } else {
+                } else if (!hasPendingForegroundStart) {
                     appCtx.stopService(Intent(appCtx, MiniAppKeepAliveService::class.java))
                     NotificationManagerCompat.from(appCtx).cancel(NOTIFICATION_ID)
                 }
             } catch (e: Exception) {
+                hasPendingForegroundStart = false
                 Log.w(TAG, "Unable to sync MiniAppKeepAliveService", e)
             }
         }
@@ -168,6 +172,14 @@ class MiniAppKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Always satisfy the Android O+ startForegroundService() contract first to prevent
+        // ForegroundServiceDidNotStartInTimeException when intents race with stopping.
+        var postedForegroundNotification = false
+        if (!isInForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundSafe(buildNotification())
+            postedForegroundNotification = true
+        }
+
         if (intent?.action == ACTION_STOP_ALL) {
             // Detach any active floating overlay window first so nothing leaks on screen.
             FloatingOverlayManager.hideFromKeepAliveStopAll()
@@ -179,25 +191,20 @@ class MiniAppKeepAliveService : Service() {
             persisted.removeAll(keys.toSet())
             prefs.edit().putStringSet(PREF_KEEP_ALIVE_KEYS, persisted).apply()
             keys.forEach { notifyListeners(it, false) }
-            if (!isInForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundSafe(buildNotification())
-            }
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (activeApps.isEmpty() && activeOverlayApps.isEmpty()) {
-            // If launched via startForegroundService right as the last app exited, satisfy FGS contract before stopping
-            if (!isInForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent?.action == ACTION_SYNC) {
-                startForegroundSafe(buildNotification())
-            }
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        startForegroundSafe(buildNotification())
+        if (!postedForegroundNotification) {
+            startForegroundSafe(buildNotification())
+        }
         return START_NOT_STICKY
     }
 
@@ -221,6 +228,8 @@ class MiniAppKeepAliveService : Service() {
             isInForeground = true
         } catch (e: Exception) {
             Log.w(TAG, "startForeground failed", e)
+        } finally {
+            hasPendingForegroundStart = false
         }
     }
 

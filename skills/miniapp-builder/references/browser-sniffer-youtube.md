@@ -14,7 +14,7 @@ Reference for embedded browsing, stream capture, CORS-free HTTP requests, and Er
 Always pick the lightest transport that succeeds for the target endpoint:
 
 1. **Standard `fetch()` (Default First)**: Runs inside Chromium's C++ network stack with zero JS<->Java serialization overhead. Use for CORS-enabled HTTPS JSON APIs and Stremio/addon calls where CORS passes.
-2. **`bridge.fetchAsync(url, options)` (OkHttp CORS / Header Bypass)**: Runs native OkHttp inside the Runner process—bypassing CORS blocks, clear-text `http://` restrictions (e.g., local TorrServer or HTTP streams), custom `User-Agent`/`Referer`/`Cookie` needs, and WebView origins. Resolves `{ ok, status, statusText, url, headers, text, truncated?, error? }` (16 MB body cap; wrap with `Promise.race` timeout + `typeof === "string"` guard on older bridges).
+2. **`bridge.fetchAsync(url, options)` (OkHttp CORS / Header Bypass)**: Runs native OkHttp inside the Runner process—bypassing CORS blocks, clear-text `http://` restrictions (e.g., local TorrServer or HTTP streams), custom `User-Agent`/`Referer`/`Cookie` needs, and WebView origins. Resolves `{ ok, status, statusText, url, headers, text, truncated?, error? }` (16 MB body cap; `timeoutMs` clamped `500–120000 ms`; wrap with `Promise.race` timeout + `typeof === "string"` guard on older bridges).
    ```javascript
    const res = await bridge.fetchAsync("https://api.example.com/data", {
      method: "POST",

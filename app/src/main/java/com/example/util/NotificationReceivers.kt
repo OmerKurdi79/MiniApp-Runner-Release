@@ -236,7 +236,19 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_FIRE_SCHEDULED_NOTIFICATION) return
         val scheduleId = intent.getIntExtra(EXTRA_SCHEDULE_ID, -1)
         if (scheduleId == -1) return
-        NotificationEngine.handleScheduledAlarmFired(context, scheduleId)
+        val pendingResult = goAsync()
+        var isAsync = false
+        try {
+            isAsync = NotificationEngine.handleScheduledAlarmFired(context, scheduleId) {
+                try { pendingResult.finish() } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("ScheduledNotifRcv", "Scheduled alarm failed id=$scheduleId", e)
+        } finally {
+            if (!isAsync) {
+                try { pendingResult.finish() } catch (_: Exception) {}
+            }
+        }
     }
 }
 
@@ -254,6 +266,9 @@ class BootRestoreReceiver : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED -> {
                 NotificationEngine.rescheduleAll(context)
+                try {
+                    com.example.widget.MiniAppWidgetProvider.rescheduleAllAutoRefreshes(context)
+                } catch (_: Exception) {}
                 try {
                     com.example.storage.AutoBackupScheduler.schedule(context)
                 } catch (_: Exception) {}

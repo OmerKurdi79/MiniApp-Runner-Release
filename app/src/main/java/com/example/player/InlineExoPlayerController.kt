@@ -53,6 +53,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Isolated controller for the inline/underlay Media3 ExoPlayer hosted directly behind
@@ -83,8 +84,9 @@ class InlineExoPlayerController(
     private val cacheStatsExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "InlineExoCacheStats").apply { isDaemon = true }
     }
-    private val activePrebufferCancel = AtomicBoolean(false)
+    private val activePrebufferCancelRef = AtomicReference<AtomicBoolean?>(null)
     private val commandSeq = AtomicLong(0L)
+    @Volatile private var isDestroyedFlag: Boolean = false
     private val audioDspProcessor = InlineAudioDspProcessor()
 
     private var player: ExoPlayer? = null
@@ -353,8 +355,9 @@ class InlineExoPlayerController(
         val totalBytesHint = opts?.optLong("totalBytes", 0L) ?: 0L
         val title = opts?.optString("title", "")?.trim()?.ifBlank { currentTitle } ?: currentTitle
 
-        // Cancel any previous running pre-buffer job cleanly
-        activePrebufferCancel.set(true)
+        // Cancel any previous running pre-buffer job cleanly using a per-job flag (no shared reset race)
+        val jobCancel = AtomicBoolean(false)
+        activePrebufferCancelRef.getAndSet(jobCancel)?.set(true)
 
         val req = VideoOfflineCacheManager.PrebufferRequest(
             url = url,
@@ -370,30 +373,41 @@ class InlineExoPlayerController(
             ownerTitle = ownerTitleProvider()
         )
 
-        prebufferExecutor.execute {
-            activePrebufferCancel.set(false)
-            val result = VideoOfflineCacheManager.prebufferRange(
-                context = activity,
-                req = req,
-                cancelFlag = activePrebufferCancel,
-                onProgress = { progressObj ->
-                    val tot = progressObj.optLong("totalCachedBytes", -1L)
-                    if (tot >= 0L && req.cacheKey == currentCacheKey) {
-                        lastCachedBytes = tot
-                        lastCacheBytesRefreshMs = System.currentTimeMillis()
+        val appCtx = activity.applicationContext
+        val scheduled = runCatching {
+            prebufferExecutor.execute {
+                if (jobCancel.get() || isDestroyedFlag) return@execute
+                val result = VideoOfflineCacheManager.prebufferRange(
+                    context = appCtx,
+                    req = req,
+                    cancelFlag = jobCancel,
+                    onProgress = { progressObj ->
+                        val tot = progressObj.optLong("totalCachedBytes", -1L)
+                        if (tot >= 0L && req.cacheKey == currentCacheKey) {
+                            lastCachedBytes = tot
+                            lastCacheBytesRefreshMs = System.currentTimeMillis()
+                        }
+                        emitEvent(
+                            type = "prebuffer",
+                            extra = { put("prebuffer", progressObj) }
+                        )
                     }
-                    emitEvent(
-                        type = "prebuffer",
-                        extra = { put("prebuffer", progressObj) }
-                    )
+                )
+                if (!isDestroyedFlag) {
+                    onComplete(result.toString())
                 }
-            )
-            onComplete(result.toString())
+            }
+        }
+        if (scheduled.isFailure) {
+            onComplete(JSONObject().apply {
+                put("ok", false)
+                put("error", "Player controller destroyed")
+            }.toString())
         }
     }
 
     fun cancelBuffer(): Boolean {
-        activePrebufferCancel.set(true)
+        activePrebufferCancelRef.getAndSet(null)?.set(true)
         return true
     }
 
@@ -617,7 +631,7 @@ class InlineExoPlayerController(
     }
 
     fun stop(): Boolean {
-        activePrebufferCancel.set(true)
+        activePrebufferCancelRef.getAndSet(null)?.set(true)
         val seq = commandSeq.incrementAndGet()
         mainHandler.post {
             // If start() (or another stop()) was already called after this stop(),
@@ -658,12 +672,15 @@ class InlineExoPlayerController(
         setHostVisible(false)
         if (!isActiveFlag) return
         if (!keepPlaying) {
+            cancelPendingRecovery()
             player?.pause()
         }
     }
 
     fun destroy() {
-        activePrebufferCancel.set(true)
+        isDestroyedFlag = true
+        commandSeq.incrementAndGet()
+        activePrebufferCancelRef.getAndSet(null)?.set(true)
         mainHandler.removeCallbacks(timeUpdateRunnable)
         releasePlayerInternal(resetUi = true)
         runCatching { prebufferExecutor.shutdownNow() }
@@ -1192,24 +1209,15 @@ class InlineExoPlayerController(
         sessionIdOverride: Long? = null,
         extra: (JSONObject.() -> Unit)? = null
     ) {
+        if (isDestroyedFlag || activity.isFinishing || activity.isDestroyed) return
         val payload = buildStateJsonObject(type, sessionIdOverride).apply {
             extra?.invoke(this)
         }.toString()
-        val wv = hostWebViewProvider() ?: return
         val escaped = JSONObject.quote(payload)
-        val script = """
-            (function() {
-                try {
-                    var detail = JSON.parse($escaped);
-                    window.INLINE_PLAYER_STATE = detail;
-                    if (typeof window.onInlinePlayerEvent === 'function') {
-                        try { window.onInlinePlayerEvent(detail); } catch(cbErr) {}
-                    }
-                    window.dispatchEvent(new CustomEvent('miniapp_inline_player', { detail: detail }));
-                } catch(e) {}
-            })();
-        """.trimIndent()
+        val script = INLINE_EVENT_PREFIX + escaped + INLINE_EVENT_SUFFIX
         mainHandler.post {
+            if (isDestroyedFlag || activity.isFinishing || activity.isDestroyed) return@post
+            val wv = hostWebViewProvider() ?: return@post
             try {
                 wv.evaluateJavascript(script, null)
             } catch (_: Exception) {
@@ -1332,5 +1340,7 @@ class InlineExoPlayerController(
         private const val TIME_UPDATE_INTERVAL_MS = 300L
         private const val CACHE_STATS_REFRESH_MS = 2500L
         private const val MAX_RECOVERY_ATTEMPTS = 3
+        private const val INLINE_EVENT_PREFIX = "(function(){try{var detail=JSON.parse("
+        private const val INLINE_EVENT_SUFFIX = ");window.INLINE_PLAYER_STATE=detail;if(typeof window.onInlinePlayerEvent==='function'){try{window.onInlinePlayerEvent(detail);}catch(cbErr){}}window.dispatchEvent(new CustomEvent('miniapp_inline_player',{detail:detail}));}catch(e){}})();"
     }
 }

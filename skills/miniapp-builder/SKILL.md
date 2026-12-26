@@ -7,8 +7,8 @@ description: Build and maintain standalone mobile-first MiniApps for MiniApp Run
 
 Workflow and architecture standards to design, build, and maintain fast HTML/JS/CSS MiniApps running inside **MiniApp Runner** on Android.
 
-- **Source of Truth**: Check [`docs/BRIDGE_API.md`](../../docs/BRIDGE_API.md) in this repository whenever the Runner APK updates, and reconcile new/renamed bridge APIs in this skill.
-- **Tech Stack**: Kotlin + Jetpack Compose Material 3 (AMOLED), Media3 `1.8.0` + NextLib Media3 FFmpeg extensions (`1.8.0-0.9.0` for EAC3/AC3/DTS/TrueHD), embedded `YouROK/TorrServer` (`arm64-v8a` `libtorrserver.so`), Shizuku `13.1.5`, AndroidX Media `1.7.0`.
+- **Source of Truth**: Check `docs/BRIDGE_API.md` in this repository whenever the Runner APK updates, and reconcile new/renamed bridge APIs in this skill.
+- **Tech Stack**: Kotlin + Jetpack Compose Material 3 (AMOLED), Media3 `1.8.0` + NextLib Media3 FFmpeg extensions (`1.8.0-0.9.0` for EAC3/AC3/DTS/TrueHD), embedded `YouROK/TorrServer` (`arm64-v8a` and optional `armeabi-v7a` `libtorrserver.so`), Shizuku `13.1.5`, AndroidX Media `1.7.0`.
 
 ---
 
@@ -22,18 +22,18 @@ Keep context fast: load only the specific reference file(s) required for the fea
 | **Torrents / Embedded TorrServer** (`"torrServer": true`, `/torrents` API, `preloadCache` timeout cap, `✓ Cached` vs `stalled` detection, Sleep/Wake, online Direct fallback) | `references/torrent-torrserver.md` |
 | **Files, MediaStore & Downloads** (`readFile`, `listDirectoryAsync`, `queryMediaAsync`, 4-arg `getThumbnailUrl`, `getMediaStreamUrl`, `downloadFileEx`) | `references/files-mediastore-downloads.md` |
 | **Browser Slot, Sniffer, Fetch & YouTube** (`fetch()` vs `fetchAsync()`, multi-tab sniffer + cookies, `getYouTubeEmbedUrlEx` to avoid Error 153) | `references/browser-sniffer-youtube.md` |
-| **Notifications, Magic Capsule & Widgets** (`showRichNotification`, `scheduleNotification`, `navigator.mediaSession`, volume/brightness gestures, share sheet, headless actions, opt-in widgets) | `references/notifications-media-session-widgets.md` |
+| **Notifications, Media-Pill Controls, Overlays, Metrics & Widgets** (`showRichNotification`, `scheduleNotification`, `navigator.mediaSession`, `showOverlay`, `getMemoryInfo`/`getBatteryInfo`, volume/brightness gestures, share sheet, headless actions, opt-in widgets) | `references/notifications-media-session-widgets.md` |
 | **Termux, Shizuku, Local AI & Storage** (`runTermuxAsync`, `runShizukuAsync`, local `agy` worker, `localStorage` vs `IndexedDB` vs `Data/` sizing & backups) | `references/termux-shizuku-ai-storage.md` |
 
 ---
 
-## 1. UI & Visual Craft (Mandatory — Always Pair With `ui-craft`)
+## 1. UI & Visual Craft
 
-Before writing or refactoring any MiniApp UI, follow these mobile-first craft defaults:
+Design crisp, mobile-first dark UIs tailored to each MiniApp:
 - **Icons-Only Liquid Glass Floating Capsule**: Default multi-view bottom docks to a centered `width: fit-content` translucent capsule (`border-radius: 999px`, icons only—zero labels) pinned near bottom (`bottom: 10px–12px`) with **no `viewport-fit=cover` or `env(safe-area-inset-bottom)`** (MiniApp Runner already frames the WebView cleanly).
 - **Smart Scroll-Reveal Chrome**: Hide top bar and floating bottom dock together on downward scroll (`>= 18px`), revealing smoothly on upward scroll or near top (`<= 16px`).
 - **Blink-Free Motion**: Never put `opacity: 0` or `fadeIn` animations on tab switches or `innerHTML` re-renders, and never animate opacity/backdrop-filter across an active `#videoSlot`.
-- **Android WebView & Narrow Phone Safety**: Put `overflow-x: clip` on `.app-shell` only (never `overflow-x: hidden` on both `html` and `body`); add `touch-action: pan-x pan-y` on horizontal rails; wrap or split action rows cleanly (`flex-wrap: wrap`) so buttons never clip on `360px` viewports.
+- **Android WebView, Narrow Phone & TV Safety**: Put `overflow-x: clip` on `.app-shell` only (never `overflow-x: hidden` on both `html` and `body`); add `touch-action: pan-x pan-y` on horizontal rails; wrap or split action rows cleanly (`flex-wrap: wrap`) so buttons never clip on `360px` viewports. If targeting Android TV, also provide clear `:focus-visible` outlines and avoid hover-only/auto-hiding critical controls.
 
 ---
 
@@ -44,6 +44,7 @@ Before writing or refactoring any MiniApp UI, follow these mobile-first craft de
 - **No Hardcoded Paths**: Always use `bridge.getAppDir()` and `bridge.getDataDir()`. External backups live outside `MiniApps/` in `/sdcard/Download/MiniApps-Backups/`.
 - **Mandatory App Icon (`icon.png`)**: Every new MiniApp needs a tailored `icon.png` in its app folder (generated via `image-generator` matching its dark theme—never skip for new apps).
 - **Zero-Block Instant Startup & Local Assets**: Never block `<head>` with external CDN `<script src="https://...">`, `<link>`, or `@import url("https://...")`. Cache static libraries/fonts locally via relative paths, defer optional external scripts, render cached `localStorage` / `Data/` UI immediately on boot, and sync network fetches asynchronously in the background.
+- **Classic 3-File Structure by Default (`index.html` + `style.css` + `app.js`)**: Always split MiniApps into separate `index.html`, `style.css`, and `app.js` files using classic `<link rel="stylesheet" href="style.css">` and `<script src="app.js"></script>` (never `<script type="module">` unless `virtualOrigin: true` is needed). Keeping markup, styles, and logic separated prevents cross-block editing errors (e.g., stray CSS braces), speeds up targeted reads/edits, and saves tokens while preserving full `file://` compatibility.
 - **Optional App Manifest (`miniapp.json`)**:
   ```json
   {
@@ -52,11 +53,14 @@ Before writing or refactoring any MiniApp UI, follow these mobile-first craft de
     "landscape": false,
     "autoPip": false,
     "virtualOrigin": false,
+    "disableToolbar": false,
     "torrServer": false
   }
   ```
+  - Set `"disableToolbar": true` to completely suppress the Runner toolbar popup and exit directly on Back at the root screen (including on fullscreen exit, resume, and TV Menu key).
   - Set `"torrServer": true` (or options object) to pre-warm TorrServer in parallel on app launch.
-  - Apps using `<script type="module">` (or `"virtualOrigin": true`) automatically serve over `https://miniapp.local/<folder>/`; classic single-file apps stay on `file://` for direct `file:///sdcard/...` asset compatibility.
+  - Apps using `<script type="module">` (or `"virtualOrigin": true`) automatically serve over `https://miniapp.local/<folder>/`; classic apps stay on `file://` for direct `file:///sdcard/...` asset compatibility.
+- **Back Navigation (`history.pushState`)**: Runner handles `webView.goBack()` before revealing a hidden toolbar or exiting the app. For multi-view/folder/lightbox MiniApps, push state with `history.pushState(...)` and handle `popstate` so Android Back steps up cleanly instead of closing the app.
 
 ---
 
@@ -71,7 +75,7 @@ Prefer built-in `*Async` Promise wrappers over string callbacks (and keep a `typ
 - **Pure Native Mode by Default (`allowShellFallback: false`)**:
   - **Files**: Use `listDirectoryAsync`, `mkdirAsync`, `renameFileAsync`, `moveFileAsync`, `copyFileAsync`, `deleteFileAsync`, `openFile`, `shareFile`—never Termux/Shizuku shell file ops.
   - **Media & Thumbs**: Use `queryMediaAsync`, `getMediaFoldersAsync`, `getMediaStoreVersionAsync`, and 4-arg `getThumbnailUrl`—never `find /sdcard/`.
-  - **Playback**: Always use `inlinePlayerStartEx()` / `playVideoOptions()`—never HTML5 `<video>`. Always pair `navigator.mediaSession` for lockscreen/media-pill controls (e.g. Bluetooth/Honor Magic Capsule) and keep `"autoPip": false` unless explicitly asked.
+  - **Playback**: Always use `inlinePlayerStartEx()` / `playVideoOptions()`—never HTML5 `<video>`. Always pair `navigator.mediaSession` for lockscreen/media-pill controls and keep `"autoPip": false` unless explicitly asked.
   - **Downloads**: Use `downloadFileEx()` (DownloadManager)—never Termux `curl`.
   - **Sniffing/Scraping**: Use `browserCreateTab` + `browserSetSnifferEnabled(true)` + `getCookies()` before hand-rolling scrapers.
   - **Network Fetch**: Prefer `fetch()` first -> `bridge.fetchAsync()` (OkHttp CORS/HTTP bypass) -> Termux `curl` last.
@@ -83,3 +87,11 @@ Prefer built-in `*Async` Promise wrappers over string callbacks (and keep a `typ
 
 - **Keep `localStorage` Small (<1–2 MB)**: MiniApp Runner persists `localStorage` to `local_storage.json` and rewrites it on every `setItem()`. Store only slim metadata/preferences there (e.g., trim long descriptions, cap list lengths, omit heavy episode lists if unnecessary), use **IndexedDB** for medium data (<10–20 MB), and write large caches/media to `bridge.getDataDir()`.
 - **Widgets Are Strictly Opt-In**: NEVER add home screen widgets (`widget.json`, `data-widget="true"`, `pinWidget`) unless the user explicitly asks for one.
+
+---
+
+## 5. Proactive MiniApp Runner Update Alerts (Mandatory)
+
+Whenever building, debugging, or editing a MiniApp, if you hit a limitation in the current **MiniApp Runner** bridge/WebView where a small native Kotlin update would be noticeably faster, cleaner, or eliminate a Termux/Shizuku workaround (for example, adding a missing `@JavascriptInterface` like `writeBase64File` for fast binary saves, improving a MediaStore/ExoPlayer API, etc.):
+- **Always tell the user explicitly** in your reply before finishing: briefly state **what's missing**, **why a native Runner update would help** (speed/reliability/no Shizuku-Termux dependency), and **ask for their final decision** on whether to keep the MiniApp workaround or upgrade `MiniApp-Runner` as well.
+- Never silently pile up fragile shell/JS workarounds without flagging the native upgrade opportunity.

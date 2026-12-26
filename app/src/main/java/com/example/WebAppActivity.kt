@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
@@ -16,38 +15,24 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.TextUtils
 import android.util.Log
-import android.util.Rational
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
-import android.webkit.ConsoleMessage
-import android.webkit.GeolocationPermissions
-import android.webkit.JsPromptResult
-import android.webkit.JsResult
-import android.webkit.MimeTypeMap
-import android.webkit.PermissionRequest
-import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -61,9 +46,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.bridge.LiveMiniAppHostRegistry
 import com.example.bridge.MiniAppWebScripts
@@ -71,24 +54,29 @@ import com.example.bridge.NativeJsBridge
 import com.example.bridge.NativeMediaStoreBridge
 import com.example.bridge.ShizukuBridge
 import com.example.keepalive.MiniAppKeepAliveService
+import com.example.manifest.MiniAppManifestConfig
+import com.example.manifest.MiniAppManifestLoader
 import com.example.media.MiniAppMediaService
 import com.example.overlay.FloatingOverlayManager
 import com.example.player.InlineExoPlayerController
+import com.example.runner.LocalWebResponseBuilder
+import com.example.runner.RunnerChromeHelper
+import com.example.runner.RunnerChromeHelper.ChromeApplyState
+import com.example.runner.RunnerLaunchHelper
+import com.example.runner.RunnerUiHelpers
+import com.example.runner.RunnerWebClients
+import com.example.runner.VirtualOriginHelper
+import com.example.runner.VirtualOriginHelper.VirtualOriginMapping
 import com.example.sniffer.SnifferBrowserController
 import com.example.storage.MiniAppStorageManager
 import com.example.util.LaunchDisplayConfig
-import com.example.util.NotificationEngine
 import com.example.util.ShortcutHelper
 import com.example.util.isAndroidTv
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.InputStream
-import java.io.RandomAccessFile
 import java.util.Locale
 
 class WebAppActivity : ComponentActivity() {
@@ -142,289 +130,43 @@ class WebAppActivity : ComponentActivity() {
             }
         }
 
-        const val VIRTUAL_HOST = "miniapp.local"
-        const val VIRTUAL_ORIGIN = "https://$VIRTUAL_HOST"
-        const val YOUTUBE_EMBED_HOST = "appassets.androidplatform.net"
-        const val YOUTUBE_EMBED_ORIGIN = "https://$YOUTUBE_EMBED_HOST"
-        const val YOUTUBE_EMBED_PATH = "/__embed__/youtube"
-        private val YOUTUBE_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+        const val VIRTUAL_HOST = VirtualOriginHelper.VIRTUAL_HOST
+        const val VIRTUAL_ORIGIN = VirtualOriginHelper.VIRTUAL_ORIGIN
+        const val YOUTUBE_EMBED_HOST = VirtualOriginHelper.YOUTUBE_EMBED_HOST
+        const val YOUTUBE_EMBED_ORIGIN = VirtualOriginHelper.YOUTUBE_EMBED_ORIGIN
+        const val YOUTUBE_EMBED_PATH = VirtualOriginHelper.YOUTUBE_EMBED_PATH
 
-        private val ES_MODULE_SCRIPT_PATTERN = Regex(
-            "<script\\b[^>]*\\btype\\s*=\\s*[\"']?module[\"']?",
-            setOf(RegexOption.IGNORE_CASE)
-        )
+        internal fun resolveMimeTypeForFile(fileName: String): String =
+            VirtualOriginHelper.resolveMimeTypeForFile(fileName)
 
-        data class MiniAppManifestConfig(
-            val keepAlive: Boolean? = null,
-            val fullscreen: Boolean? = null,
-            val landscape: Boolean? = null,
-            val autoPip: Boolean? = null,
-            val virtualOrigin: Boolean? = null,
-            val torrServer: Boolean? = null,
-            val torrServerOptionsJson: String? = null
-        )
-
-        data class VirtualOriginMapping(
-            val rootDir: File,
-            val folderName: String,
-            val virtualUrl: String
-        )
-
-        internal fun resolveMimeTypeForFile(fileName: String): String {
-            val dotIdx = fileName.lastIndexOf('.')
-            if (dotIdx < 0 || dotIdx == fileName.length - 1) return "application/octet-stream"
-            return when (val ext = fileName.substring(dotIdx + 1).lowercase(Locale.US)) {
-                "html", "htm" -> "text/html"
-                "js", "mjs", "cjs" -> "application/javascript"
-                "css" -> "text/css"
-                "json", "map", "webmanifest" -> "application/json"
-                "wasm" -> "application/wasm"
-                "svg" -> "image/svg+xml"
-                "png" -> "image/png"
-                "jpg", "jpeg" -> "image/jpeg"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                "ico" -> "image/x-icon"
-                "woff" -> "font/woff"
-                "woff2" -> "font/woff2"
-                "ttf" -> "font/ttf"
-                "otf" -> "font/otf"
-                "mp3" -> "audio/mpeg"
-                "wav" -> "audio/wav"
-                "ogg" -> "audio/ogg"
-                "m4a" -> "audio/mp4"
-                "mp4" -> "video/mp4"
-                "webm" -> "video/webm"
-                "txt", "md" -> "text/plain"
-                "xml" -> "application/xml"
-                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-            }
-        }
-
-        internal fun resolveCharsetForMime(mimeType: String): String? {
-            return when {
-                mimeType.startsWith("text/") -> "UTF-8"
-                mimeType == "application/javascript" -> "UTF-8"
-                mimeType == "application/json" -> "UTF-8"
-                mimeType == "application/xml" -> "UTF-8"
-                mimeType == "image/svg+xml" -> "UTF-8"
-                else -> null
-            }
-        }
+        internal fun resolveCharsetForMime(mimeType: String): String? =
+            VirtualOriginHelper.resolveCharsetForMime(mimeType)
 
         internal fun buildVirtualOriginMapping(
             context: Context,
             realAppUrl: String,
             displayTitle: String? = null
-        ): VirtualOriginMapping? {
-            val trimmed = realAppUrl.trim()
-            if (!trimmed.startsWith("file://", ignoreCase = true)) return null
-
-            val beforeHash = trimmed.substringBefore("#")
-            val fragment = if (trimmed.contains("#")) "#" + trimmed.substringAfter("#") else ""
-            val beforeQuery = beforeHash.substringBefore("?")
-            val query = if (beforeHash.contains("?")) "?" + beforeHash.substringAfter("?") else ""
-
-            val decodedPath = Uri.decode(beforeQuery.removePrefix("file://")).trim()
-            if (decodedPath.isBlank()) return null
-
-            val entryFile = try {
-                File(decodedPath).canonicalFile
-            } catch (_: Exception) {
-                File(decodedPath).absoluteFile
-            }
-            if (!entryFile.exists() || !entryFile.isFile || !entryFile.canRead()) return null
-
-            val identity = MiniAppStorageManager.resolveIdentity(context, trimmed, displayTitle)
-            val candidateRoot = if (identity.isFolderApp && identity.appRootPath.isNotBlank()) {
-                try {
-                    File(identity.appRootPath).canonicalFile
-                } catch (_: Exception) {
-                    File(identity.appRootPath).absoluteFile
-                }
-            } else {
-                entryFile.parentFile ?: return null
-            }
-
-            val rootDir = if (candidateRoot.exists() && candidateRoot.isDirectory) {
-                candidateRoot
-            } else {
-                entryFile.parentFile ?: return null
-            }
-
-            val rootPrefix = rootDir.path.trimEnd(File.separatorChar) + File.separator
-            val relPath = if (entryFile.path.startsWith(rootPrefix)) {
-                entryFile.path.removePrefix(rootPrefix).replace(File.separatorChar, '/')
-            } else {
-                entryFile.name
-            }
-
-            val folderName = rootDir.name.ifBlank { "app" }
-            val encodedSegments = (listOf(folderName) + relPath.split('/').filter { it.isNotEmpty() })
-                .joinToString("/") { Uri.encode(it) }
-            val virtualUrl = "$VIRTUAL_ORIGIN/$encodedSegments$query$fragment"
-            return VirtualOriginMapping(rootDir = rootDir, folderName = folderName, virtualUrl = virtualUrl)
-        }
+        ): VirtualOriginMapping? =
+            VirtualOriginHelper.buildVirtualOriginMapping(context, realAppUrl, displayTitle)
 
         internal fun resolveVirtualUriToLocalFile(
             uri: Uri,
             rootDir: File?,
             folderName: String
-        ): File? {
-            if (rootDir == null) return null
-            if (!uri.scheme.equals("https", ignoreCase = true)) return null
-            if (!uri.host.equals(VIRTUAL_HOST, ignoreCase = true)) return null
-
-            val encodedPath = uri.encodedPath ?: return null
-            val rawSegments = encodedPath.split('/').filter { it.isNotEmpty() }
-            if (rawSegments.isEmpty()) return null
-
-            val decodedSegments = rawSegments.map { Uri.decode(it) }
-            if (decodedSegments.any { it == ".." || it.contains('\u0000') || it.contains('/') || it.contains('\\') }) {
-                return null
-            }
-
-            val rootCanonical = try {
-                rootDir.canonicalFile
-            } catch (_: Exception) {
-                rootDir.absoluteFile
-            }
-            val rootPrefix = rootCanonical.path.trimEnd(File.separatorChar) + File.separator
-
-            fun resolveInsideRoot(segments: List<String>): File? {
-                if (segments.isEmpty()) return null
-                val rel = segments.joinToString(File.separator)
-                val candidate = try {
-                    File(rootCanonical, rel).canonicalFile
-                } catch (_: Exception) {
-                    return null
-                }
-                if (candidate.path != rootCanonical.path && !candidate.path.startsWith(rootPrefix)) {
-                    return null
-                }
-                if (candidate.isDirectory) {
-                    val indexCandidate = File(candidate, "index.html")
-                    if (indexCandidate.exists() && indexCandidate.isFile) return indexCandidate
-                }
-                return candidate
-            }
-
-            // Primary mapping: https://miniapp.local/<folderName>/<relativePath>
-            if (decodedSegments.first() == folderName) {
-                val relSegments = decodedSegments.drop(1)
-                if (relSegments.isEmpty()) {
-                    val indexFile = File(rootCanonical, "index.html")
-                    if (indexFile.exists() && indexFile.isFile) return indexFile
-                } else {
-                    val primary = resolveInsideRoot(relSegments)
-                    if (primary != null && primary.exists() && primary.isFile) {
-                        return primary
-                    }
-                }
-            }
-
-            // Secondary mapping for root-relative module imports (e.g. "/assets/main.js") inside the MiniApp folder
-            val direct = resolveInsideRoot(decodedSegments)
-            if (direct != null && direct.exists() && direct.isFile) {
-                return direct
-            }
-            return null
-        }
+        ): File? =
+            VirtualOriginHelper.resolveVirtualUriToLocalFile(uri, rootDir, folderName)
 
         internal fun parseOptionalManifestForApp(
             context: Context,
             appPathOrUrl: String
-        ): MiniAppManifestConfig? {
-            val trimmed = appPathOrUrl.trim()
-            if (trimmed.isBlank() ||
-                trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)
-            ) {
-                return null
-            }
-            val identity = MiniAppStorageManager.resolveIdentity(context, trimmed)
-            if (!identity.isFolderApp || identity.appRootPath.isBlank()) return null
-
-            val appDir = try {
-                File(identity.appRootPath).canonicalFile
-            } catch (_: Exception) {
-                File(identity.appRootPath).absoluteFile
-            }
-            if (!appDir.exists() || !appDir.isDirectory) return null
-
-            val manifestFile = File(appDir, "miniapp.json")
-            if (!manifestFile.exists() || !manifestFile.isFile || !manifestFile.canRead()) return null
-            if (manifestFile.length() > 256L * 1024L) return null
-
-            return try {
-                val json = JSONObject(manifestFile.readText(Charsets.UTF_8))
-                val torrObj = json.optJSONObject("torrServer")
-                val torrEnabled = when {
-                    torrObj != null -> torrObj.optBoolean("enabled", true)
-                    json.has("torrServer") -> json.optBoolean("torrServer", false)
-                    else -> null
-                }
-                MiniAppManifestConfig(
-                    keepAlive = if (json.has("keepAlive")) json.optBoolean("keepAlive", false) else null,
-                    fullscreen = if (json.has("fullscreen")) json.optBoolean("fullscreen", false) else null,
-                    landscape = if (json.has("landscape")) json.optBoolean("landscape", false) else null,
-                    autoPip = when {
-                        json.has("autoPip") -> json.optBoolean("autoPip", false)
-                        json.has("autoPiP") -> json.optBoolean("autoPiP", false)
-                        else -> null
-                    },
-                    virtualOrigin = when {
-                        json.has("virtualOrigin") -> json.optBoolean("virtualOrigin", false)
-                        json.has("esModules") -> json.optBoolean("esModules", false)
-                        else -> null
-                    },
-                    torrServer = torrEnabled,
-                    torrServerOptionsJson = torrObj?.toString()
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "Ignoring invalid miniapp.json in ${appDir.path}", e)
-                null
-            }
-        }
+        ): MiniAppManifestConfig? = MiniAppManifestLoader.parseOptionalManifestForApp(context, appPathOrUrl)
 
         internal fun shouldUseVirtualOrigin(
             context: Context,
             realAppUrl: String,
             manifest: MiniAppManifestConfig?
-        ): Boolean {
-            if (manifest?.virtualOrigin != null) {
-                return manifest.virtualOrigin
-            }
-            val trimmed = realAppUrl.trim()
-            if (!trimmed.startsWith("file://", ignoreCase = true)) return false
-            val decodedPath = Uri.decode(
-                trimmed.removePrefix("file://").substringBefore("?").substringBefore("#")
-            ).trim()
-            if (decodedPath.isBlank()) return false
-            val entryFile = File(decodedPath)
-            if (!entryFile.exists() || !entryFile.isFile || !entryFile.canRead() || entryFile.length() > 15L * 1024L * 1024L) {
-                return false
-            }
-            return try {
-                // Stream-scan in 16 KB chunks with 256-char overlap to avoid allocating huge HTML strings on launch
-                entryFile.bufferedReader(Charsets.UTF_8).use { reader ->
-                    val chunk = CharArray(16 * 1024)
-                    var tail = ""
-                    while (true) {
-                        val n = reader.read(chunk)
-                        if (n <= 0) break
-                        val window = if (tail.isEmpty()) String(chunk, 0, n) else tail + String(chunk, 0, n)
-                        if (ES_MODULE_SCRIPT_PATTERN.containsMatchIn(window)) {
-                            return true
-                        }
-                        tail = if (window.length > 256) window.substring(window.length - 256) else window
-                    }
-                    false
-                }
-            } catch (_: Exception) {
-                false
-            }
-        }
+        ): Boolean =
+            VirtualOriginHelper.shouldUseVirtualOrigin(realAppUrl, manifest)
 
         fun launch(
             context: Context,
@@ -441,12 +183,13 @@ class WebAppActivity : ComponentActivity() {
     private var initialTitle: String = ""
     @Volatile private var currentUrlSnapshot: String = ""
     @Volatile private var currentTitleSnapshot: String = ""
-    @Volatile private var virtualAppRootDir: File? = null
-    @Volatile private var virtualFolderName: String = ""
-    private var sharedText: String = ""
-    private var sharedSubject: String = ""
+    @Volatile private var activeVirtualMapping: VirtualOriginMapping? = null
+    @Volatile private var sharedText: String = ""
+    @Volatile private var sharedSubject: String = ""
     @Volatile private var pendingActionJson: String = ""
-    private var hasUndeliveredAction: Boolean = false
+    @Volatile private var hasUndeliveredAction: Boolean = false
+    private val isTvDevice: Boolean by lazy { isAndroidTv(this) }
+    private val activeDialogs = mutableSetOf<AlertDialog>()
     private lateinit var nativeBridge: NativeJsBridge
     private lateinit var snifferBrowserController: SnifferBrowserController
     private lateinit var inlineExoPlayerController: InlineExoPlayerController
@@ -471,10 +214,10 @@ class WebAppActivity : ComponentActivity() {
     private var webViewContextWrapper: MutableContextWrapper? = null
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
-    private var isFullscreen = false
+    @Volatile private var isFullscreen = false
     private var isLandscapeLocked = false
     private var autoPipEnabled = false
-    private var inPipMode = false
+    @Volatile private var inPipMode = false
     private var keepAliveEnabled = false
     private var brightnessOverriddenDuringInlinePlayer = false
     private val torrClientKey: String by lazy { "webapp_${System.identityHashCode(this)}" }
@@ -483,13 +226,8 @@ class WebAppActivity : ComponentActivity() {
     private var isWebViewPaused = false
     private var lastRendererPriorityImportant: Boolean? = null
     private var lastTaskDescriptionKey: Pair<String, String>? = null
-    private data class ChromeApplyState(
-        val isImmersive: Boolean,
-        val hideStatus: Boolean,
-        val hideNav: Boolean
-    )
-
     private var launchDisplayConfig = LaunchDisplayConfig()
+    private var isToolbarDisabledByManifest = false
     private var isToolbarTemporarilyRevealed = false
     private var appliedChromeState: ChromeApplyState? = null
     private var lastConfigOrientation: Int = Configuration.ORIENTATION_UNDEFINED
@@ -865,15 +603,26 @@ class WebAppActivity : ComponentActivity() {
         ).show()
     }
 
+    private val manifestLock = Any()
     private var cachedManifestPath: String = ""
     private var cachedManifestConfig: MiniAppManifestConfig? = null
 
     private fun getOrLoadManifest(path: String): MiniAppManifestConfig? {
-        if (path != cachedManifestPath) {
-            cachedManifestPath = path
-            cachedManifestConfig = parseOptionalManifestForApp(this, path)
+        synchronized(manifestLock) {
+            if (path != cachedManifestPath) {
+                val loaded = parseOptionalManifestForApp(this, path)
+                cachedManifestConfig = loaded
+                cachedManifestPath = path
+            }
+            return cachedManifestConfig
         }
-        return cachedManifestConfig
+    }
+
+    private fun trackAndShowDialog(dialog: AlertDialog): AlertDialog {
+        activeDialogs.add(dialog)
+        dialog.setOnDismissListener { activeDialogs.remove(dialog) }
+        dialog.show()
+        return dialog
     }
 
     private fun applyLaunchFullscreenPref() {
@@ -894,6 +643,7 @@ class WebAppActivity : ComponentActivity() {
         }
         val latestConfig = LaunchDisplayConfig.load(this)
         launchDisplayConfig = latestConfig
+        isToolbarDisabledByManifest = manifest?.disableToolbar == true
         isToolbarTemporarilyRevealed = false
         if (!inPipMode && !isFullscreen && customView == null) {
             applyCurrentChromeState(force = true)
@@ -903,24 +653,8 @@ class WebAppActivity : ComponentActivity() {
         }
     }
 
-    private fun toRealAppUrl(url: String?): String {
-        if (url.isNullOrBlank()) return appPath
-        val uri = try {
-            Uri.parse(url)
-        } catch (_: Exception) {
-            return url
-        }
-        if (uri.scheme.equals("https", ignoreCase = true) && uri.host.equals(VIRTUAL_HOST, ignoreCase = true)) {
-            val localFile = resolveVirtualUriToLocalFile(uri, virtualAppRootDir, virtualFolderName)
-            if (localFile != null) {
-                val query = uri.encodedQuery?.let { "?$it" }.orEmpty()
-                val fragment = uri.encodedFragment?.let { "#$it" }.orEmpty()
-                return "file://${localFile.absolutePath}$query$fragment"
-            }
-            return appPath
-        }
-        return url
-    }
+    private fun toRealAppUrl(url: String?): String =
+        VirtualOriginHelper.toRealAppUrl(url, appPath, activeVirtualMapping)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -969,8 +703,17 @@ class WebAppActivity : ComponentActivity() {
                 applyLaunchFullscreenPref()
             }
         } else {
-            loadApp()
+            // Reset per-app transient state when switching to a different MiniApp in the same Activity.
+            sharedText = incomingSharedText
+            sharedSubject = incomingSharedSubject
+            if (intent.getStringExtra(EXTRA_PENDING_ACTION_JSON).isNullOrBlank()) {
+                pendingActionJson = ""
+                hasUndeliveredAction = false
+            }
+            autoPipEnabled = false
+            isFullscreen = false
             applyLaunchFullscreenPref()
+            loadApp()
         }
     }
 
@@ -1146,7 +889,13 @@ class WebAppActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (autoPipEnabled && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (autoPipEnabled &&
+            !inPipMode &&
+            !isFinishing &&
+            !isDestroyed &&
+            !FloatingOverlayManager.isOwnedBy(this) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        ) {
             enterPictureInPictureCompat(16, 9)
         }
     }
@@ -1169,19 +918,8 @@ class WebAppActivity : ComponentActivity() {
     }
 
     private fun enterPictureInPictureCompat(aspectW: Int = 16, aspectH: Int = 9): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val params = RunnerLaunchHelper.buildPipParams(aspectW, aspectH) ?: return false
         return try {
-            val safeW = if (aspectW > 0) aspectW else 16
-            val safeH = if (aspectH > 0) aspectH else 9
-            val ratioVal = safeW.toFloat() / safeH.toFloat()
-            val clampedRatio = when {
-                ratioVal < 0.42f -> Rational(42, 100)
-                ratioVal > 2.38f -> Rational(238, 100)
-                else -> Rational(safeW, safeH)
-            }
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(clampedRatio)
-                .build()
             enterPictureInPictureMode(params)
         } catch (e: Exception) {
             Log.w(TAG, "enterPictureInPictureMode failed", e)
@@ -1190,67 +928,22 @@ class WebAppActivity : ComponentActivity() {
     }
 
     private fun extractIntentTarget(intent: Intent?) {
-        val rawPath = intent?.getStringExtra(EXTRA_APP_PATH)
-            ?: intent?.dataString
-            ?: ""
-
-        if (intent?.getBooleanExtra(EXTRA_DISMISS_NOTIFICATION_ON_LAUNCH, false) == true) {
-            val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
-            val notifTag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG).orEmpty()
-            if (notifId >= 0) {
-                NotificationEngine.dismissNotification(this, notifTag, notifId)
-            }
-        }
-
-        val incomingActionJson = intent?.getStringExtra(EXTRA_PENDING_ACTION_JSON).orEmpty()
-        if (incomingActionJson.isNotBlank()) {
-            pendingActionJson = incomingActionJson
-            hasUndeliveredAction = true
-        }
-
-        val incomingSharedText = intent?.getStringExtra(EXTRA_SHARED_TEXT)
-            ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
-            ?: ""
-        val incomingSharedSubject = intent?.getStringExtra(EXTRA_SHARED_SUBJECT)
-            ?: intent?.getStringExtra(Intent.EXTRA_SUBJECT)
-            ?: ""
-
-        if (incomingSharedText.isNotEmpty()) {
-            sharedText = incomingSharedText
-        }
-        if (incomingSharedSubject.isNotEmpty()) {
-            sharedSubject = incomingSharedSubject
-        }
-
-        if (sharedText.isEmpty() && rawPath.contains("sharedText=")) {
-            try {
-                val parsedUri = Uri.parse(rawPath)
-                parsedUri.getQueryParameter("sharedText")?.let {
-                    if (it.isNotEmpty()) sharedText = it
-                }
-                parsedUri.getQueryParameter("sharedSubject")?.let {
-                    if (it.isNotEmpty()) sharedSubject = it
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Error parsing sharedText from URI", e)
-            }
-        }
-
-        var resolved = ShortcutHelper.resolveLaunchUrl(this, rawPath)
-        if (sharedText.isNotEmpty() && !resolved.contains("sharedText=")) {
-            resolved = ShortcutHelper.appendQueryParam(resolved, "sharedText", sharedText)
-            if (sharedSubject.isNotEmpty() && !resolved.contains("sharedSubject=")) {
-                resolved = ShortcutHelper.appendQueryParam(resolved, "sharedSubject", sharedSubject)
-            }
-        }
-
-        appPath = resolved
-        currentUrlSnapshot = resolved
-        val cleanFilePath = appPath.removePrefix("file://").substringBefore("?").substringBefore("#")
-        initialTitle = intent?.getStringExtra(EXTRA_APP_TITLE)
-            ?: File(cleanFilePath).parentFile?.name
-            ?: "MiniApp"
-        currentTitleSnapshot = initialTitle
+        val target = RunnerLaunchHelper.extractLaunchTarget(
+            context = this,
+            intent = intent,
+            existingSharedText = sharedText,
+            existingSharedSubject = sharedSubject,
+            existingPendingActionJson = pendingActionJson,
+            existingHasPendingAction = hasUndeliveredAction
+        )
+        sharedText = target.sharedText
+        sharedSubject = target.sharedSubject
+        pendingActionJson = target.pendingActionJson
+        hasUndeliveredAction = target.hasPendingAction
+        appPath = target.appPath
+        currentUrlSnapshot = target.appPath
+        initialTitle = target.title
+        currentTitleSnapshot = target.title
     }
 
     private fun setupViews() {
@@ -1425,225 +1118,59 @@ class WebAppActivity : ComponentActivity() {
     }
 
     private fun createTopBar(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val heightPx = dpToPx(48)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                heightPx
-            ).apply {
-                leftMargin = dpToPx(8)
-                rightMargin = dpToPx(8)
-                topMargin = dpToPx(2)
-                bottomMargin = dpToPx(4)
-            }
-            setPadding(dpToPx(6), 0, dpToPx(6), 0)
-
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#10131C"), Color.parseColor("#04050A"))
-            ).apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpToPx(16).toFloat()
-                setStroke(dpToPx(1), Color.parseColor("#30FFFFFF"))
-            }
-            elevation = 0f
-
-            // Back button
-            backButton = createNavButton(R.drawable.ic_nav_back, "Back") {
+        val views = RunnerUiHelpers.buildTopBar(
+            context = this,
+            initialTitle = initialTitle,
+            isTvDevice = isTvDevice,
+            onBack = {
+                if (::snifferBrowserController.isInitialized && snifferBrowserController.handleBackPress()) {
+                    return@buildTopBar
+                }
                 if (webView?.canGoBack() == true) {
                     webView?.goBack()
                 } else {
                     finish()
                 }
-            }
-            addView(backButton)
-
-            // Forward button
-            forwardButton = createNavButton(R.drawable.ic_nav_forward, "Forward") {
-                webView?.goForward()
-            }
-            addView(forwardButton)
-
-            // Reload button
-            val refreshButton = createNavButton(R.drawable.ic_nav_refresh, "Reload") {
-                webView?.reload()
-            }
-            addView(refreshButton)
-
-            // Title and Subtitle Container (tap to toggle Keep Alive)
-            val textLayout = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    leftMargin = dpToPx(6)
-                    rightMargin = dpToPx(6)
-                }
-                setOnClickListener { toggleKeepAlive() }
-            }
-
-            titleTextView = TextView(context).apply {
-                text = initialTitle
-                setTextColor(Color.parseColor("#F5F7FA"))
-                textSize = 13.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            }
-            textLayout.addView(titleTextView)
-
-            subtitleTextView = TextView(context).apply {
-                textSize = 10.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            }
-            updateKeepAliveSubtitle()
-            textLayout.addView(subtitleTextView)
-            addView(textLayout)
-
-            // Add to Home Screen / Quick Settings Tile button
-            val pinHomeButton = createNavButton(R.drawable.ic_add_to_home, "Add to Home screen or Quick Settings") {
-                showRenameAndPinDialog()
-            }.apply {
-                imageTintList = ColorStateList.valueOf(Color.parseColor("#6FCF97"))
-            }
-            addView(pinHomeButton)
-
-            // Landscape / Portrait orientation toggle button
-            orientationButton = createNavButton(R.drawable.ic_nav_landscape, getString(R.string.switch_to_landscape)) {
-                toggleLandscapeOrientation()
-            }
-            updateOrientationButton()
-            addView(orientationButton)
-
-            // Fullscreen toggle button
-            val fullscreenButton = createNavButton(R.drawable.ic_nav_fullscreen, "Fullscreen") {
-                toggleFullscreen(true)
-            }
-            addView(fullscreenButton)
-
-            // Close button
-            val closeButton = createNavButton(R.drawable.ic_nav_close, "Close") {
-                finish()
-            }
-            addView(closeButton)
-        }
+            },
+            onForward = { webView?.goForward() },
+            onReload = { webView?.reload() },
+            onToggleKeepAlive = { toggleKeepAlive() },
+            onPin = { showRenameAndPinDialog() },
+            onToggleOrientation = { toggleLandscapeOrientation() },
+            onFullscreen = { toggleFullscreen(true) },
+            onClose = { finish() }
+        )
+        backButton = views.backButton
+        forwardButton = views.forwardButton
+        orientationButton = views.orientationButton
+        titleTextView = views.titleTextView
+        subtitleTextView = views.subtitleTextView
+        updateKeepAliveSubtitle()
+        updateOrientationButton()
+        return views.card
     }
 
-    /**
-     * Shows a dialog allowing the user to customize/rename the shortcut label before pinning to the Home screen,
-     * OR add/bind this MiniApp directly to the Android Quick Settings Tile!
-     */
     private fun showRenameAndPinDialog() {
         val currentTitle = titleTextView.text?.toString()?.takeIf { it.isNotBlank() } ?: initialTitle
         val currentUrl = toRealAppUrl(webView?.url?.takeIf { it.isNotBlank() } ?: appPath)
             .substringBefore("?sharedText=")
             .substringBefore("&sharedText=")
-        val defaultIconFile = ShortcutHelper.findDefaultIconFile(currentUrl)
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(20), dpToPx(12), dpToPx(20), dpToPx(4))
-        }
-
-        val nameInput = EditText(this).apply {
-            setText(currentTitle)
-            setSelection(text.length)
-            hint = "Shortcut / Tile Name"
-            setSingleLine(true)
-        }
-        container.addView(nameInput)
-
-        val iconNote = TextView(this).apply {
-            text = if (defaultIconFile != null) {
-                "Custom icon detected: ${defaultIconFile.name}"
-            } else {
-                "Auto-generated icon (or place icon.png in folder)"
-            }
-            textSize = 12f
-            setTextColor(Color.parseColor("#64748B"))
-            setPadding(dpToPx(4), dpToPx(6), 0, 0)
-        }
-        container.addView(iconNote)
-
-        AlertDialog.Builder(this)
-            .setTitle("Pin MiniApp")
-            .setMessage("Choose how to add this MiniApp to your Home screen:")
-            .setView(container)
-            .setPositiveButton("Home Shortcut") { _, _ ->
-                val customName = nameInput.text?.toString()?.trim().orEmpty().ifBlank { currentTitle }
-                val success = ShortcutHelper.pinShortcut(
-                    context = this,
-                    name = customName,
-                    appPath = currentUrl,
-                    iconPath = defaultIconFile?.absolutePath,
-                    currentAppUrl = currentUrl
-                )
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        "Added '$customName' to Home screen",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.shortcut_unsupported),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-            .setNeutralButton("Live Widget") { _, _ ->
-                val pinned = com.example.widget.MiniAppWidgetProvider.pinAppWidget(this, currentUrl)
-                if (pinned) {
-                    Toast.makeText(this, "Live Widget pin requested!", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Widget pinning not supported by your launcher", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        RunnerUiHelpers.showRenameAndPinDialog(
+            context = this,
+            currentTitle = currentTitle,
+            currentUrl = currentUrl,
+            trackAndShowDialog = ::trackAndShowDialog
+        )
     }
 
-    private fun createNavButton(drawableRes: Int, desc: String, onClick: () -> Unit): ImageButton {
-        val widthPx = dpToPx(32)
-        val heightPx = dpToPx(44)
-        return ImageButton(this).apply {
-            layoutParams = LinearLayout.LayoutParams(widthPx, heightPx).apply {
-                setMargins(dpToPx(1), 0, dpToPx(1), 0)
-            }
-            setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4))
-            setImageResource(drawableRes)
-            imageTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
-            val rippleMask = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
-            }
-            val rippleBg = android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(Color.argb(48, 255, 255, 255)),
-                null,
-                rippleMask
-            )
-            background = if (isAndroidTv(this@WebAppActivity)) {
-                val focusedRing = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dpToPx(10).toFloat()
-                    setColor(Color.argb(42, 111, 207, 151))
-                    setStroke(dpToPx(2), Color.parseColor("#6FCF97"))
-                }
-                StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), focusedRing)
-                    addState(intArrayOf(), rippleBg)
-                }
-            } else {
-                rippleBg
-            }
-            isFocusable = true
-            contentDescription = desc
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setOnClickListener { onClick() }
-        }
-    }
+    private fun createNavButton(drawableRes: Int, desc: String, onClick: () -> Unit): ImageButton =
+        RunnerUiHelpers.createNavButton(
+            context = this,
+            drawableRes = drawableRes,
+            desc = desc,
+            isTvDevice = isTvDevice,
+            onClick = onClick
+        )
 
     private fun focusFirstToolbarButton(): Boolean {
         if (!::topBarCard.isInitialized || topBarCard.visibility != View.VISIBLE) return false
@@ -1658,7 +1185,7 @@ class WebAppActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN &&
-            isAndroidTv(this) &&
+            isTvDevice &&
             !isFinishing &&
             !isDestroyed &&
             !FloatingOverlayManager.isOwnedBy(this) &&
@@ -1670,9 +1197,10 @@ class WebAppActivity : ComponentActivity() {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU -> {
                     if (topBarCard.visibility != View.VISIBLE) {
+                        if (isToolbarDisabledByManifest) return super.dispatchKeyEvent(event)
                         isToolbarTemporarilyRevealed = true
                         applyCurrentChromeState(force = false)
-                        topBarCard.post { focusFirstToolbarButton() }
+                        topBarCard.post { if (!isFinishing && !isDestroyed) focusFirstToolbarButton() }
                         return true
                     }
                     if (focusFirstToolbarButton()) return true
@@ -1684,7 +1212,6 @@ class WebAppActivity : ComponentActivity() {
                         (focused === activeWeb || (focused != null && isDescendantOf(focused, activeWeb)))
                     if (topBarCard.visibility == View.VISIBLE &&
                         focusInsideWeb &&
-                        activeWeb != null &&
                         !activeWeb.canScrollVertically(-1)
                     ) {
                         if (focusFirstToolbarButton()) return true
@@ -1754,7 +1281,9 @@ class WebAppActivity : ComponentActivity() {
     private fun isTrueImmersiveMode(): Boolean = isFullscreen || inPipMode || customView != null
 
     private fun effectiveHideToolbar(): Boolean =
-        isTrueImmersiveMode() || (launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed)
+        isTrueImmersiveMode() ||
+            isToolbarDisabledByManifest ||
+            (launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed)
 
     private fun effectiveHideStatusBar(): Boolean = isTrueImmersiveMode() || launchDisplayConfig.hideStatusBar
 
@@ -1778,52 +1307,12 @@ class WebAppActivity : ComponentActivity() {
     }
 
     private fun applyWindowChromeState(state: ChromeApplyState, previousState: ChromeApplyState?) {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val targetCutoutMode = if (state.isImmersive) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                } else {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            } else {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-            }
-            val attrs = window.attributes
-            if (attrs.layoutInDisplayCutoutMode != targetCutoutMode) {
-                attrs.layoutInDisplayCutoutMode = targetCutoutMode
-                window.attributes = attrs
-            }
-        }
-
         val anchorView = if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
             rootContainer
         } else {
             window.decorView
         }
-        val insetsController = WindowCompat.getInsetsController(window, anchorView)
-        val hideMask = (if (state.hideStatus) WindowInsetsCompat.Type.statusBars() else 0) or
-            (if (state.hideNav) WindowInsetsCompat.Type.navigationBars() else 0)
-        // Only explicitly show bars that were previously hidden (or when showing everything).
-        // Always invoke show() BEFORE hide() so OEM InsetsControllers / pre-R compat flags
-        // do not cancel hide(navigationBars()) when statusBars remains visible.
-        val showMask = when {
-            hideMask == 0 -> WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
-            else -> (if (!state.hideStatus && previousState?.hideStatus == true) WindowInsetsCompat.Type.statusBars() else 0) or
-                (if (!state.hideNav && previousState?.hideNav == true) WindowInsetsCompat.Type.navigationBars() else 0)
-        }
-
-        if (showMask != 0) {
-            insetsController.show(showMask)
-        }
-        if (hideMask != 0) {
-            insetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController.hide(hideMask)
-        } else {
-            insetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-        }
+        RunnerChromeHelper.applyWindowChromeState(window, anchorView, state, previousState)
     }
 
     private fun applyCurrentChromeState(force: Boolean) {
@@ -1872,9 +1361,13 @@ class WebAppActivity : ComponentActivity() {
                 hideNav = inPipMode || customView != null || launchDisplayConfig.hideNavigationBar
             )
         }
-        val nextRevealed = if (enabled) false else isToolbarTemporarilyRevealed
+        val nextRevealed = if (enabled || isToolbarDisabledByManifest) false else isToolbarTemporarilyRevealed
         val targetTopBarVis = if (
-            enabled || inPipMode || customView != null || (launchDisplayConfig.hideRunnerToolbar && !nextRevealed)
+            enabled ||
+                inPipMode ||
+                customView != null ||
+                isToolbarDisabledByManifest ||
+                (launchDisplayConfig.hideRunnerToolbar && !nextRevealed)
         ) {
             View.GONE
         } else {
@@ -1957,7 +1450,7 @@ class WebAppActivity : ComponentActivity() {
         updateOrientationButton()
     }
 
-    private fun exitCustomViewFullscreen() {
+    private fun exitCustomViewFullscreen(forDestroy: Boolean = false) {
         val activeCustomView = customView
         val activeCallback = customViewCallback
         if (activeCustomView == null && activeCallback == null) return
@@ -1982,11 +1475,18 @@ class WebAppActivity : ComponentActivity() {
             Log.w(TAG, "Error invoking CustomViewCallback.onCustomViewHidden", e)
         }
 
-        isLandscapeLocked = false
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        updateOrientationButton()
-
-        applyCurrentChromeState(force = true)
+        if (!forDestroy && !isFinishing && !isDestroyed) {
+            val manifestLandscape = getOrLoadManifest(appPath)?.landscape == true
+            if (!manifestLandscape) {
+                isLandscapeLocked = false
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                isLandscapeLocked = true
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            updateOrientationButton()
+            applyCurrentChromeState(force = true)
+        }
     }
 
     private var useSoftwareFallback = false
@@ -2082,65 +1582,33 @@ class WebAppActivity : ComponentActivity() {
             addJavascriptInterface(nativeBridge, "Android")
             addJavascriptInterface(nativeBridge, "MiniApp")
 
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    super.onProgressChanged(view, newProgress)
-                    progressBar.progress = newProgress
-                    progressBar.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
+            webChromeClient = RunnerWebClients.createChromeClient(object : RunnerWebClients.ChromeClientHost {
+                override val activity = this@WebAppActivity
+                override fun isInPipMode(): Boolean = inPipMode
+                override fun onProgressUpdate(progress: Int, visible: Boolean) {
+                    progressBar.progress = progress
+                    progressBar.visibility = if (visible) View.VISIBLE else View.GONE
                 }
-
-                override fun onReceivedTitle(view: WebView?, title: String?) {
-                    super.onReceivedTitle(view, title)
-                    if (!title.isNullOrBlank()) {
-                        titleTextView.text = title
-                        currentTitleSnapshot = title
-                        view?.let {
-                            LiveMiniAppHostRegistry.updateMetadata(
-                                it,
-                                currentUrlSnapshot.ifBlank { appPath },
-                                title
-                            )
-                        }
+                override fun onTitleUpdated(view: WebView?, title: String) {
+                    titleTextView.text = title
+                    currentTitleSnapshot = title
+                    view?.let {
+                        LiveMiniAppHostRegistry.updateMetadata(it, currentUrlSnapshot.ifBlank { appPath }, title)
                     }
                 }
-
-                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    if (view == null) {
-                        callback?.onCustomViewHidden()
-                        return
-                    }
+                override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback?) {
                     enterCustomViewFullscreen(view, callback)
                 }
-
                 override fun onHideCustomView() {
                     exitCustomViewFullscreen()
                 }
-
-                override fun onPermissionRequest(request: PermissionRequest?) {
-                    request?.let {
-                        try {
-                            it.grant(it.resources)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed granting WebView PermissionRequest", e)
-                        }
-                    }
-                }
-
-                override fun onGeolocationPermissionsShowPrompt(
-                    origin: String?,
-                    callback: GeolocationPermissions.Callback?
-                ) {
-                    callback?.invoke(origin, true, false)
-                }
-
                 override fun onShowFileChooser(
-                    webView: WebView?,
                     filePathCallback: ValueCallback<Array<Uri>>?,
-                    fileChooserParams: FileChooserParams?
+                    fileChooserParams: WebChromeClient.FileChooserParams?
                 ): Boolean {
                     if (FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
                         filePathCallback?.onReceiveValue(null)
-                        return false
+                        return true
                     }
                     this@WebAppActivity.filePathCallback?.onReceiveValue(null)
                     this@WebAppActivity.filePathCallback = filePathCallback
@@ -2151,330 +1619,89 @@ class WebAppActivity : ComponentActivity() {
                         }
                         fileChooserLauncher.launch(intent)
                         true
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         this@WebAppActivity.filePathCallback = null
                         false
                     }
                 }
+                override fun trackAndShowDialog(dialog: AlertDialog): AlertDialog =
+                    this@WebAppActivity.trackAndShowDialog(dialog)
+            })
 
-                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                    Log.d("MiniAppConsole", "[${consoleMessage?.messageLevel()}] ${consoleMessage?.message()} (${consoleMessage?.lineNumber()})")
-                    return true
-                }
-
-                override fun onCloseWindow(window: WebView?) {
-                    if (!isFinishing && !isDestroyed) {
-                        finishAndRemoveTask()
+            webViewClient = RunnerWebClients.createViewClient(object : RunnerWebClients.ViewClientHost {
+                override val activity = this@WebAppActivity
+                override fun isInPipMode(): Boolean = inPipMode
+                override fun isActivityResumed(): Boolean = isActivityResumed
+                override fun getActiveVirtualMapping(): VirtualOriginMapping? = activeVirtualMapping
+                override fun toRealAppUrl(url: String?): String = this@WebAppActivity.toRealAppUrl(url)
+                override fun updateMetadata(view: WebView?, realUrl: String) {
+                    currentUrlSnapshot = realUrl
+                    view?.let {
+                        LiveMiniAppHostRegistry.updateMetadata(it, realUrl, currentTitleSnapshot.ifBlank { initialTitle })
                     }
                 }
-
-                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                    if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
-                        result?.cancel()
-                        return true
-                    }
-                    AlertDialog.Builder(this@WebAppActivity)
-                        .setTitle("MiniApp")
-                        .setMessage(message)
-                        .setPositiveButton("OK") { _, _ -> result?.confirm() }
-                        .setOnCancelListener { result?.cancel() }
-                        .show()
-                    return true
+                override fun setLoadingVisible(visible: Boolean) {
+                    progressBar.visibility = if (visible) View.VISIBLE else View.GONE
                 }
-
-                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                    if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
-                        result?.cancel()
-                        return true
-                    }
-                    AlertDialog.Builder(this@WebAppActivity)
-                        .setTitle("MiniApp Confirm")
-                        .setMessage(message)
-                        .setPositiveButton("OK") { _, _ -> result?.confirm() }
-                        .setNegativeButton("Cancel") { _, _ -> result?.cancel() }
-                        .setOnCancelListener { result?.cancel() }
-                        .show()
-                    return true
+                override fun updateNavButtons() {
+                    this@WebAppActivity.updateNavButtons()
                 }
-
-                override fun onJsPrompt(view: WebView?, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?): Boolean {
-                    if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
-                        result?.cancel()
-                        return true
-                    }
-                    val input = EditText(this@WebAppActivity).apply { setText(defaultValue) }
-                    AlertDialog.Builder(this@WebAppActivity)
-                        .setTitle("MiniApp Prompt")
-                        .setMessage(message)
-                        .setView(input)
-                        .setPositiveButton("OK") { _, _ -> result?.confirm(input.text.toString()) }
-                        .setNegativeButton("Cancel") { _, _ -> result?.cancel() }
-                        .setOnCancelListener { result?.cancel() }
-                        .show()
-                    return true
-                }
-            }
-
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): WebResourceResponse? {
-                    val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
-                    val urlStr = uri.toString()
-
-                    // Built-in YouTube IFrame embed wrapper on AndroidX's recognized HTTPS domain
-                    // Eliminates Error 153 / null-origin blocks for file:// MiniApps with zero IndexedDB migration!
-                    if (uri.scheme.equals("https", ignoreCase = true) &&
-                        uri.host.equals(YOUTUBE_EMBED_HOST, ignoreCase = true) &&
-                        uri.path == YOUTUBE_EMBED_PATH
-                    ) {
-                        return buildYouTubeEmbedResponse(uri)
-                    }
-
-                    // Virtual HTTPS origin for local MiniApps & instant native thumbnails (works on both file:// and https://miniapp.local/)
-                    if (uri.scheme.equals("https", ignoreCase = true) && uri.host.equals(VIRTUAL_HOST, ignoreCase = true)) {
-                        if (request.method.equals("OPTIONS", ignoreCase = true)) {
-                            return WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                204,
-                                "No Content",
-                                mapOf(
-                                    "Access-Control-Allow-Origin" to "*",
-                                    "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
-                                    "Access-Control-Allow-Headers" to "*",
-                                    "Cache-Control" to "no-store"
-                                ),
-                                ByteArrayInputStream(ByteArray(0))
-                            )
-                        }
-
-                        if (uri.path == NativeMediaStoreBridge.THUMBNAIL_PATH) {
-                            return NativeMediaStoreBridge.handleThumbnailRequest(this@WebAppActivity, uri)
-                        }
-
-                        if (uri.path == "/__media__") {
-                            val rawMediaPath = uri.getQueryParameter("path").orEmpty().trim()
-                            val rawMediaUri = uri.getQueryParameter("uri").orEmpty().trim()
-                            val rangeHeader = request.requestHeaders?.entries
-                                ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }
-                                ?.value
-                            if (rawMediaPath.isNotBlank()) {
-                                val mediaFile = File(Uri.decode(rawMediaPath.removePrefix("file://")))
-                                if (mediaFile.exists() && mediaFile.isFile && mediaFile.canRead()) {
-                                    return buildLocalFileResponse(
-                                        file = mediaFile,
-                                        realFileUrl = "file://${mediaFile.absolutePath}",
-                                        rangeHeader = rangeHeader
-                                    )
-                                }
-                            }
-                            if (rawMediaUri.startsWith("content://", ignoreCase = true)) {
-                                try {
-                                    val cUri = Uri.parse(rawMediaUri)
-                                    val mime = contentResolver.getType(cUri) ?: "application/octet-stream"
-                                    val stream = contentResolver.openInputStream(cUri)
-                                    if (stream != null) {
-                                        return WebResourceResponse(
-                                            mime,
-                                            null,
-                                            200,
-                                            "OK",
-                                            mapOf(
-                                                "Access-Control-Allow-Origin" to "*",
-                                                "Cache-Control" to "no-store"
-                                            ),
-                                            stream
-                                        )
-                                    }
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "Failed streaming content URI $rawMediaUri", e)
-                                }
-                            }
-                            return WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                404,
-                                "Not Found",
-                                mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store"),
-                                ByteArrayInputStream("Not Found".toByteArray(Charsets.UTF_8))
-                            )
-                        }
-
-                        val localFile = resolveVirtualUriToLocalFile(uri, virtualAppRootDir, virtualFolderName)
-                        if (localFile == null || !localFile.exists() || !localFile.isFile || !localFile.canRead()) {
-                            return WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                404,
-                                "Not Found",
-                                mapOf(
-                                    "Access-Control-Allow-Origin" to "*",
-                                    "Cache-Control" to "no-store"
-                                ),
-                                ByteArrayInputStream("Not Found".toByteArray(Charsets.UTF_8))
-                            )
-                        }
-
-                        val realFileUrl = toRealAppUrl(urlStr)
-                        return buildLocalFileResponse(
-                            file = localFile,
-                            realFileUrl = realFileUrl,
-                            rangeHeader = request.requestHeaders?.entries
-                                ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }
-                                ?.value
-                        )
-                    }
-
-                    if (urlStr.startsWith("file://", ignoreCase = true)) {
-                        val decodedPath = Uri.decode(
-                            urlStr.removePrefix("file://").substringBefore("?").substringBefore("#")
-                        )
-                        val lower = decodedPath.lowercase(Locale.US)
-                        if (lower.endsWith(".html") || lower.endsWith(".htm")) {
-                            val file = File(decodedPath)
-                            if (file.exists() && file.isFile && file.canRead() && file.length() <= 15L * 1024L * 1024L) {
-                                return buildLocalFileResponse(file = file, realFileUrl = urlStr, rangeHeader = null)
-                            }
-                        }
-                    }
-                    return super.shouldInterceptRequest(view, request)
-                }
-
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    if (!url.isNullOrBlank()) {
-                        val realUrl = toRealAppUrl(url)
-                        currentUrlSnapshot = realUrl
-                        view?.let {
-                            LiveMiniAppHostRegistry.updateMetadata(it, realUrl, currentTitleSnapshot.ifBlank { initialTitle })
-                        }
-                    }
-                    progressBar.visibility = View.VISIBLE
-                    updateNavButtons()
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    if (!url.isNullOrBlank()) {
-                        val realUrl = toRealAppUrl(url)
-                        currentUrlSnapshot = realUrl
-                        view?.let {
-                            LiveMiniAppHostRegistry.updateMetadata(it, realUrl, currentTitleSnapshot.ifBlank { initialTitle })
-                        }
-                    }
-                    progressBar.visibility = View.GONE
-                    updateNavButtons()
-
-                    val actionToDeliver = if (hasUndeliveredAction) {
+                override fun consumePendingActionJson(): String {
+                    return if (hasUndeliveredAction) {
                         hasUndeliveredAction = false
                         pendingActionJson
                     } else {
                         ""
                     }
-
-                    val helperScript = MiniAppWebScripts.buildInjectionScript(
-                        sharedText = sharedText,
-                        sharedSubject = sharedSubject,
-                        pendingActionJson = actionToDeliver,
-                        isHeadless = false
-                    )
-                    view?.evaluateJavascript(helperScript, null)
                 }
-
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val uri = request?.url ?: return false
-                    val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
-                    if (scheme in setOf("http", "https", "file", "about", "data", "blob", "javascript")) {
-                        return false
-                    }
-                    return try {
-                        val intent = if (scheme == "intent") {
-                            Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
-                                addCategory(Intent.CATEGORY_BROWSABLE)
-                                component = null
-                                selector = null
-                            }
-                        } else {
-                            Intent(Intent.ACTION_VIEW, uri)
-                        }
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(intent)
-                        true
-                    } catch (e: Exception) {
-                        Log.w(TAG, "No handler for external URI scheme: $scheme", e)
-                        Toast.makeText(this@WebAppActivity, "No app found to open $scheme link", Toast.LENGTH_SHORT).show()
-                        true
-                    }
+                override fun getSharedText(): String = sharedText
+                override fun getSharedSubject(): String = sharedSubject
+                override fun buildLocalFileResponse(
+                    file: File,
+                    realFileUrl: String,
+                    rangeHeader: String?
+                ): WebResourceResponse? = this@WebAppActivity.buildLocalFileResponse(file, realFileUrl, rangeHeader)
+                override fun buildYouTubeEmbedResponse(uri: Uri): WebResourceResponse =
+                    this@WebAppActivity.buildYouTubeEmbedResponse(uri)
+                override fun showCrashRecoveryUi(title: String, subtitle: String) {
+                    this@WebAppActivity.showCrashRecoveryUi(title, subtitle)
                 }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?
-                ) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) {
-                        val desc = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Could not load MiniApp."
-                        Log.w(TAG, "Main frame load error: $desc (${request.url})")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                showCrashRecoveryUi(
-                                    title = "Unable to Load",
-                                    subtitle = desc
-                                )
-                            }
-                        }
+                override fun onWebViewProcessGone(view: WebView?, didCrash: Boolean) {
+                    if (view === webView) {
+                        webView = null
+                        webViewContextWrapper?.baseContext = applicationContext
                     }
-                }
-
-                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        detail?.didCrash() == true
-                    } else {
-                        false
-                    }
-                    Log.w(TAG, "onRenderProcessGone detected (didCrash=$didCrash, resumed=$isActivityResumed).")
-                    LiveMiniAppHostRegistry.unregister(view)
-                    try {
-                        (view?.parent as? ViewGroup)?.removeView(view)
-                        view?.destroy()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error disposing crashed webview", e)
-                    }
-                    webView = null
-
-                    if (isFinishing || isDestroyed) return true
-
+                    if (isFinishing || isDestroyed) return
                     if (!isActivityResumed) {
-                        // Renderer was killed (e.g. another card swiped from Recents) while backgrounded:
-                        // defer recreation until the user actually switches back to this card.
                         if (didCrash) useSoftwareFallback = true
                         pendingReloadOnResume = true
-                        return true
+                        return
                     }
-
                     if (didCrash && !useSoftwareFallback) {
                         useSoftwareFallback = true
                         runOnUiThread {
-                            setupWebView()
-                            loadApp()
+                            if (!isFinishing && !isDestroyed) {
+                                setupWebView()
+                                loadApp()
+                            }
                         }
                     } else if (!didCrash && osKillRecoveryCount < 2) {
                         osKillRecoveryCount++
                         runOnUiThread {
-                            setupWebView()
-                            loadApp()
+                            if (!isFinishing && !isDestroyed) {
+                                setupWebView()
+                                loadApp()
+                            }
                         }
                     } else {
                         runOnUiThread {
-                            showCrashRecoveryUi()
+                            if (!isFinishing && !isDestroyed) {
+                                this@WebAppActivity.showCrashRecoveryUi()
+                            }
                         }
                     }
-                    return true
                 }
-            }
+            })
         }
 
         webView = wv
@@ -2501,60 +1728,19 @@ class WebAppActivity : ComponentActivity() {
         title: String = "MiniApp Suspended",
         subtitle: String = "Tap below to reload."
     ) {
+        // Properly tear down any previous WebView so timers/audio do not keep running behind the error screen
+        destroyWebView()
         webViewContainer.removeAllViews()
-        val errorLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dpToPx(24), dpToPx(24), dpToPx(24), dpToPx(24))
-            setBackgroundColor(Color.parseColor("#000000"))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        val iconView = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dpToPx(48), dpToPx(48))
-            setImageResource(R.drawable.ic_nav_refresh)
-            imageTintList = ColorStateList.valueOf(Color.parseColor("#6FCF97"))
-        }
-        errorLayout.addView(iconView)
-
-        val msg = TextView(this).apply {
-            text = title
-            setTextColor(Color.parseColor("#F5F7FA"))
-            textSize = 17f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, dpToPx(12), 0, dpToPx(4))
-        }
-        errorLayout.addView(msg)
-
-        val sub = TextView(this).apply {
-            text = subtitle
-            setTextColor(Color.parseColor("#BEC6D4"))
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dpToPx(16))
-        }
-        errorLayout.addView(sub)
-
-        val reloadBtn = android.widget.Button(this).apply {
-            text = "Reload"
-            setTextColor(Color.parseColor("#6FCF97"))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#214034"), Color.parseColor("#10211A"))
-            ).apply {
-                cornerRadius = dpToPx(12).toFloat()
-                setStroke(dpToPx(1), Color.parseColor("#7A6FCF97"))
-            }
-            setOnClickListener {
+        val errorLayout = RunnerUiHelpers.buildCrashRecoveryView(
+            context = this,
+            title = title,
+            subtitle = subtitle,
+            onReload = {
+                osKillRecoveryCount = 0
                 setupWebView()
                 loadApp()
             }
-        }
-        errorLayout.addView(reloadBtn)
+        )
         webViewContainer.addView(errorLayout)
     }
 
@@ -2562,124 +1748,14 @@ class WebAppActivity : ComponentActivity() {
         file: File,
         realFileUrl: String,
         rangeHeader: String?
-    ): WebResourceResponse? {
-        val mimeType = resolveMimeTypeForFile(file.name)
-        val charset = resolveCharsetForMime(mimeType)
-        val lowerName = file.name.lowercase(Locale.US)
-
-        if ((lowerName.endsWith(".html") || lowerName.endsWith(".htm")) && file.length() <= 15L * 1024L * 1024L) {
-            return try {
-                val html = file.readText(Charsets.UTF_8)
-                val identity = MiniAppStorageManager.resolveIdentity(
-                    context = this,
-                    appPathOrUrl = realFileUrl,
-                    displayTitle = initialTitle
-                )
-                val shimScript = MiniAppStorageManager.buildStorageShimScript(
-                    context = this,
-                    identity = identity
-                )
-                val combinedEarlyShim = shimScript + "\n" + MiniAppWebScripts.buildMediaSessionEarlyShimScript()
-                val injectedHtml = MiniAppStorageManager.injectStorageShimIntoHtml(html, combinedEarlyShim)
-                val bytes = injectedHtml.toByteArray(Charsets.UTF_8)
-                val headers = mapOf(
-                    "Access-Control-Allow-Origin" to "*",
-                    "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
-                    "Access-Control-Allow-Headers" to "*",
-                    "Referrer-Policy" to "strict-origin-when-cross-origin",
-                    "Cache-Control" to "no-store",
-                    "Content-Length" to bytes.size.toString()
-                )
-                WebResourceResponse(
-                    "text/html",
-                    "UTF-8",
-                    200,
-                    "OK",
-                    headers,
-                    ByteArrayInputStream(bytes)
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "Storage shim injection fallback for ${file.path}", e)
-                null
-            }
-        }
-
-        return try {
-            val totalLength = file.length()
-            if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=", ignoreCase = true) && totalLength > 0L) {
-                val spec = rangeHeader.substringAfter("=").substringBefore(",").trim()
-                val parts = spec.split("-")
-                val start = parts.getOrNull(0)?.toLongOrNull() ?: 0L
-                val end = parts.getOrNull(1)?.toLongOrNull()?.coerceAtMost(totalLength - 1L) ?: (totalLength - 1L)
-                if (start in 0L..end && end < totalLength) {
-                    val rangeLen = end - start + 1L
-                    val raf = RandomAccessFile(file, "r")
-                    try {
-                        raf.seek(start)
-                    } catch (seekErr: Exception) {
-                        try { raf.close() } catch (_: Exception) {}
-                        throw seekErr
-                    }
-                    val boundedStream = object : InputStream() {
-                        private var remaining = rangeLen
-                        override fun read(): Int {
-                            if (remaining <= 0L) return -1
-                            val b = raf.read()
-                            if (b != -1) remaining--
-                            return b
-                        }
-                        override fun read(b: ByteArray, off: Int, len: Int): Int {
-                            if (remaining <= 0L) return -1
-                            val toRead = minOf(len.toLong(), remaining).toInt()
-                            val n = raf.read(b, off, toRead)
-                            if (n > 0) remaining -= n
-                            return n
-                        }
-                        override fun close() {
-                            raf.close()
-                        }
-                    }
-                    val headers = mapOf(
-                        "Access-Control-Allow-Origin" to "*",
-                        "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
-                        "Access-Control-Allow-Headers" to "*",
-                        "Accept-Ranges" to "bytes",
-                        "Content-Range" to "bytes $start-$end/$totalLength",
-                        "Content-Length" to rangeLen.toString(),
-                        "Cache-Control" to "no-store"
-                    )
-                    return WebResourceResponse(
-                        mimeType,
-                        charset,
-                        206,
-                        "Partial Content",
-                        headers,
-                        boundedStream
-                    )
-                }
-            }
-
-            val headers = mapOf(
-                "Access-Control-Allow-Origin" to "*",
-                "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
-                "Access-Control-Allow-Headers" to "*",
-                "Accept-Ranges" to "bytes",
-                "Content-Length" to totalLength.toString(),
-                "Cache-Control" to "no-store"
-            )
-            WebResourceResponse(
-                mimeType,
-                charset,
-                200,
-                "OK",
-                headers,
-                java.io.BufferedInputStream(FileInputStream(file), 64 * 1024)
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed building local response for ${file.path}", e)
-            null
-        }
-    }
+    ): WebResourceResponse? =
+        LocalWebResponseBuilder.buildLocalFileResponse(
+            context = this,
+            file = file,
+            realFileUrl = realFileUrl,
+            displayTitle = initialTitle,
+            rangeHeader = rangeHeader
+        )
 
     private fun loadApp() {
         if (appPath.isNotBlank()) {
@@ -2691,12 +1767,10 @@ class WebAppActivity : ComponentActivity() {
                 null
             }
             if (virtualMapping != null) {
-                virtualAppRootDir = virtualMapping.rootDir
-                virtualFolderName = virtualMapping.folderName
+                activeVirtualMapping = virtualMapping
                 webView?.loadUrl(virtualMapping.virtualUrl)
             } else {
-                virtualAppRootDir = null
-                virtualFolderName = ""
+                activeVirtualMapping = null
                 webView?.loadUrl(appPath)
             }
         }
@@ -2732,7 +1806,11 @@ class WebAppActivity : ComponentActivity() {
                     toggleFullscreen(false)
                 } else if (webView?.canGoBack() == true) {
                     webView?.goBack()
-                } else if (!inPipMode && launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed) {
+                } else if (!inPipMode &&
+                    !isToolbarDisabledByManifest &&
+                    launchDisplayConfig.hideRunnerToolbar &&
+                    !isToolbarTemporarilyRevealed
+                ) {
                     isToolbarTemporarilyRevealed = true
                     applyCurrentChromeState(force = false)
                 } else {
@@ -2793,7 +1871,12 @@ class WebAppActivity : ComponentActivity() {
 
     override fun onDestroy() {
         releaseResumeVisualSync(forceInvalidate = false)
-        exitCustomViewFullscreen()
+        mainHandler.removeCallbacksAndMessages(null)
+        activeDialogs.toList().forEach { dlg ->
+            runCatching { if (dlg.isShowing) dlg.dismiss() }
+        }
+        activeDialogs.clear()
+        exitCustomViewFullscreen(forDestroy = true)
         keepAliveListener?.let { MiniAppKeepAliveService.removeStateListener(it) }
         keepAliveListener = null
         mediaPlaybackListener?.let { MiniAppMediaService.removePlaybackStateListener(it) }
@@ -2828,83 +1911,12 @@ class WebAppActivity : ComponentActivity() {
         if (!force && !brightnessOverriddenDuringInlinePlayer) return
         brightnessOverriddenDuringInlinePlayer = false
         if (!isFinishing && !isDestroyed) {
-            runCatching {
-                val lp = window.attributes
-                if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
-                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                    window.attributes = lp
-                }
-            }
+            RunnerChromeHelper.resetWindowBrightness(window)
         }
     }
 
-    private fun buildYouTubeEmbedResponse(uri: Uri): WebResourceResponse {
-        val vid = uri.getQueryParameter("v")?.trim().orEmpty()
-        if (!YOUTUBE_ID_REGEX.matches(vid)) {
-            val err = "Invalid YouTube video ID".toByteArray(Charsets.UTF_8)
-            return WebResourceResponse(
-                "text/plain",
-                "UTF-8",
-                400,
-                "Bad Request",
-                mapOf("Cache-Control" to "no-store"),
-                ByteArrayInputStream(err)
-            )
-        }
-        val autoplay = if (uri.getQueryParameter("autoplay") == "1") "1" else "0"
-        val mute = if (uri.getQueryParameter("mute") == "1") "1" else "0"
-        val controls = if (uri.getQueryParameter("controls") == "0") "0" else "1"
-        val rel = if (uri.getQueryParameter("rel") == "1") "1" else "0"
-        val startSec = uri.getQueryParameter("start")?.toIntOrNull()?.coerceAtLeast(0)
-        val useNoCookie = uri.getQueryParameter("nocookie") != "0"
-        val ytHost = if (useNoCookie) "www.youtube-nocookie.com" else "www.youtube.com"
-        val params = buildString {
-            append("autoplay=").append(autoplay)
-            append("&mute=").append(mute)
-            append("&controls=").append(controls)
-            append("&rel=").append(rel)
-            append("&playsinline=1&modestbranding=1&enablejsapi=1")
-            append("&origin=").append(Uri.encode(YOUTUBE_EMBED_ORIGIN))
-            if (startSec != null && startSec > 0) {
-                append("&start=").append(startSec)
-            }
-        }
-        val embedSrc = "https://$ytHost/embed/$vid?$params"
-        val html = """
-            <!doctype html>
-            <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-              <meta name="referrer" content="strict-origin-when-cross-origin">
-              <style>
-                html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}
-                iframe{position:fixed;inset:0;width:100%;height:100%;border:0;}
-              </style>
-            </head>
-            <body>
-              <iframe src="$embedSrc"
-                referrerpolicy="strict-origin-when-cross-origin"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-                allowfullscreen></iframe>
-            </body>
-            </html>
-        """.trimIndent()
-        val bytes = html.toByteArray(Charsets.UTF_8)
-        return WebResourceResponse(
-            "text/html",
-            "UTF-8",
-            200,
-            "OK",
-            mapOf(
-                "Access-Control-Allow-Origin" to "*",
-                "Referrer-Policy" to "strict-origin-when-cross-origin",
-                "Cache-Control" to "no-store",
-                "Content-Length" to bytes.size.toString()
-            ),
-            ByteArrayInputStream(bytes)
-        )
-    }
+    private fun buildYouTubeEmbedResponse(uri: Uri): WebResourceResponse =
+        LocalWebResponseBuilder.buildYouTubeEmbedResponse(uri)
 
     private fun applyInlinePlayerWebViewTransparency(active: Boolean) {
         if (!active) {
@@ -2924,11 +1936,5 @@ class WebAppActivity : ComponentActivity() {
         }
     }
 
-    private fun dpToPx(dp: Int): Int {
-        return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            dp.toFloat(),
-            resources.displayMetrics
-        ).toInt()
-    }
+    private fun dpToPx(dp: Int): Int = RunnerUiHelpers.dpToPx(this, dp)
 }

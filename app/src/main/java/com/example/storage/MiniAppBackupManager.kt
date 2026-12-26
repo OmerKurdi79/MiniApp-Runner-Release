@@ -336,6 +336,7 @@ object MiniAppBackupManager {
                 if (includeHeavyData) append("d")
             }
             val outFile = File(backupDir, "${filenamePrefix}_${tag}_${timestamp()}.zip")
+            try {
             val effectiveAppsRoot = DirectoryScanner.resolveEffectiveAppsDir(File(rootDirPath)).absolutePath
             val dataRoot = DirectoryScanner.resolveDataRootDir(File(rootDirPath))
 
@@ -379,7 +380,7 @@ object MiniAppBackupManager {
                         }
                     }
 
-                    if (includeHeavyData && folderName.isNotBlank()) {
+                    if (includeHeavyData && item.isFolderApp && folderName.isNotBlank()) {
                         val appDataDir = File(dataRoot, folderName)
                         if (appDataDir.exists() && appDataDir.isDirectory) {
                             addDirectoryToZip(zos, appDataDir, "heavy_data/$folderName", copyBuffer)
@@ -398,6 +399,10 @@ object MiniAppBackupManager {
                     put("apps", appsManifestArray)
                 }
                 writeStringEntry(zos, MANIFEST_ENTRY, manifest.toString(2))
+            }
+            } catch (zipErr: Exception) {
+                runCatching { outFile.delete() }
+                throw zipErr
             }
 
             prefs.edit()
@@ -605,13 +610,23 @@ object MiniAppBackupManager {
         apps: List<MiniAppItem>,
         rootDirPath: String,
         includeAppFiles: Boolean,
-        destUri: Uri
+        destUri: Uri,
+        includeState: Boolean = true,
+        includeHeavyData: Boolean = false
     ): BackupResult {
         return try {
             val os = context.contentResolver.openOutputStream(destUri)
                 ?: return BackupResult(false, "Could not open destination file for writing")
             os.use { stream ->
-                exportAllAppsBackup(context, apps, rootDirPath, includeAppFiles, stream)
+                exportAllAppsBackup(
+                    context = context,
+                    apps = apps,
+                    rootDirPath = rootDirPath,
+                    includeAppFiles = includeAppFiles,
+                    outputStream = stream,
+                    includeState = includeState,
+                    includeHeavyData = includeHeavyData
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "exportAllAppsBackupToUri failed", e)
@@ -624,11 +639,14 @@ object MiniAppBackupManager {
         apps: List<MiniAppItem>,
         rootDirPath: String,
         includeAppFiles: Boolean,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        includeState: Boolean = true,
+        includeHeavyData: Boolean = false
     ): BackupResult {
         return try {
             val appsManifestArray = JSONArray()
             val effectiveAppsRoot = DirectoryScanner.resolveEffectiveAppsDir(File(rootDirPath)).absolutePath
+            val dataRoot = DirectoryScanner.resolveDataRootDir(File(rootDirPath))
             val copyBuffer = ByteArray(STREAM_BUFFER_BYTES)
             ZipOutputStream(BufferedOutputStream(outputStream, STREAM_BUFFER_BYTES)).use { zos ->
                 for (item in apps) {
@@ -636,13 +654,13 @@ object MiniAppBackupManager {
                         MiniAppStorageManager.resolveIdentity(context, item.path, item.title, effectiveAppsRoot).storageId
                     }
                     val target = MiniAppStorageManager.resolveDeletableTarget(item, effectiveAppsRoot)
-                    val lsJson = MiniAppStorageManager.loadLocalStorageJson(context, storageId)
+                    val folderName = if (item.isFolderApp) (target?.name ?: item.folderName) else item.folderName
                     val usage = MiniAppStorageManager.getUsageForApp(context, item, storageId)
 
                     appsManifestArray.put(
                         JSONObject().apply {
                             put("appTitle", item.title)
-                            put("folderName", if (item.isFolderApp) (target?.name ?: item.folderName) else item.folderName)
+                            put("folderName", folderName)
                             put("entryFileName", File(item.id).name)
                             put("storageId", storageId)
                             put("isFolderApp", item.isFolderApp)
@@ -651,10 +669,13 @@ object MiniAppBackupManager {
                         }
                     )
 
-                    writeStringEntry(zos, "apps/$storageId/storage/local_storage.json", lsJson)
-                    val metaFile = MiniAppStorageManager.getMetaFile(context, storageId)
-                    if (metaFile.exists() && metaFile.canRead()) {
-                        writeBytesEntry(zos, "apps/$storageId/storage/meta.json", metaFile.readBytes())
+                    if (includeState) {
+                        val lsJson = MiniAppStorageManager.loadLocalStorageJson(context, storageId)
+                        writeStringEntry(zos, "apps/$storageId/storage/local_storage.json", lsJson)
+                        val metaFile = MiniAppStorageManager.getMetaFile(context, storageId)
+                        if (metaFile.exists() && metaFile.canRead()) {
+                            writeBytesEntry(zos, "apps/$storageId/storage/meta.json", metaFile.readBytes())
+                        }
                     }
 
                     if (includeAppFiles && target != null && target.exists()) {
@@ -664,20 +685,33 @@ object MiniAppBackupManager {
                             addFileToZip(zos, target, "apps/$storageId/app_files/${target.name}", copyBuffer)
                         }
                     }
+
+                    if (includeHeavyData && item.isFolderApp && folderName.isNotBlank()) {
+                        val appDataDir = File(dataRoot, folderName)
+                        if (appDataDir.exists() && appDataDir.isDirectory) {
+                            addDirectoryToZip(zos, appDataDir, "heavy_data/$folderName", copyBuffer)
+                        }
+                    }
                 }
 
                 val manifest = JSONObject().apply {
                     put("formatVersion", FORMAT_VERSION)
                     put("type", "all_apps")
                     put("createdAt", System.currentTimeMillis())
+                    put("includesState", includeState)
                     put("includesAppFiles", includeAppFiles)
+                    put("includesHeavyData", includeHeavyData)
                     put("appCount", apps.size)
                     put("apps", appsManifestArray)
                 }
                 writeStringEntry(zos, MANIFEST_ENTRY, manifest.toString(2))
             }
 
-            val label = if (includeAppFiles) "apps + data" else "saved data"
+            val label = buildString {
+                if (includeState) append("state")
+                if (includeAppFiles) { if (isNotEmpty()) append(" + "); append("apps") }
+                if (includeHeavyData) { if (isNotEmpty()) append(" + "); append("Data/") }
+            }.ifBlank { "backup" }
             BackupResult(
                 success = true,
                 message = "Backed up ${apps.size} mini-apps ($label)",

@@ -60,7 +60,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
     )
 
     private class CompiledChain(
-        val version: Long,
+        val config: DspConfig,
         val sampleRate: Int,
         val channelCount: Int,
         val enabled: Boolean,
@@ -68,6 +68,8 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val linearGain: Double,
         val compressorEnabled: Boolean,
         val compThresholdDb: Double,
+        val compThresholdLinear: Double,
+        val compNegSlope: Double,
         val compRatio: Double,
         val attackCoeff: Double,
         val releaseCoeff: Double
@@ -75,14 +77,13 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         // Direct Form II Transposed state arrays: [bandIndex][channelIndex]
         val z1 = Array(bands.size) { DoubleArray(channelCount) }
         val z2 = Array(bands.size) { DoubleArray(channelCount) }
+        // Reused per-frame scratch buffer to eliminate per-queueInput heap allocations on the audio thread
+        val frameSamples = DoubleArray(channelCount)
         var envLevel: Double = 0.0
     }
 
     @Volatile
     private var activeConfig: DspConfig = DspConfig(enabled = false)
-
-    @Volatile
-    private var configVersion: Long = 1L
 
     private var compiledChain: CompiledChain? = null
 
@@ -137,14 +138,12 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
             else -> DspConfig(enabled = false)
         }
         activeConfig = next
-        configVersion++
     }
 
     fun setCustomDspJson(rawJson: String?): Boolean {
         val text = rawJson?.trim().orEmpty()
         if (text.isEmpty()) {
             activeConfig = DspConfig(enabled = false)
-            configVersion++
             return true
         }
         return try {
@@ -152,7 +151,6 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
             val enabled = obj.optBoolean("enabled", true)
             if (!enabled) {
                 activeConfig = DspConfig(enabled = false)
-                configVersion++
                 return true
             }
 
@@ -163,13 +161,14 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
             if (freqBands != null) {
                 for (i in 0 until freqBands.length()) {
                     val b = freqBands.optJSONObject(i) ?: continue
-                    val freqHz = b.optDouble("freqHz", 1000.0).coerceIn(25.0, 18000.0)
-                    val gainDb = when {
+                    val freqHz = b.optDouble("freqHz", 1000.0).takeIf { it.isFinite() }?.coerceIn(25.0, 18000.0) ?: 1000.0
+                    val rawGainDb = when {
                         b.has("gainDb") -> b.optDouble("gainDb", 0.0)
                         b.has("gainMb") -> b.optDouble("gainMb", 0.0) / 100.0
                         else -> 0.0
-                    }.coerceIn(-15.0, 15.0)
-                    val q = b.optDouble("q", 1.0).coerceIn(0.3, 8.0)
+                    }
+                    val gainDb = rawGainDb.takeIf { it.isFinite() }?.coerceIn(-15.0, 15.0) ?: 0.0
+                    val q = b.optDouble("q", 1.0).takeIf { it.isFinite() }?.coerceIn(0.3, 8.0) ?: 1.0
                     val type = when (b.optString("type", "").trim().lowercase(Locale.US)) {
                         "lowshelf", "low_shelf", "bass" -> FilterType.LOW_SHELF
                         "highshelf", "high_shelf", "treble" -> FilterType.HIGH_SHELF
@@ -184,7 +183,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
                 val centers = doubleArrayOf(60.0, 230.0, 910.0, 3600.0, 14000.0)
                 val count = minOf(bandGainsMb.length(), centers.size)
                 for (i in 0 until count) {
-                    val gainDb = (bandGainsMb.optDouble(i, 0.0) / 100.0).coerceIn(-15.0, 15.0)
+                    val gainDb = (bandGainsMb.optDouble(i, 0.0) / 100.0).takeIf { it.isFinite() }?.coerceIn(-15.0, 15.0) ?: 0.0
                     if (abs(gainDb) >= 0.05) {
                         val type = when (i) {
                             0 -> FilterType.LOW_SHELF
@@ -196,16 +195,17 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
                 }
             }
 
-            val gainDb = when {
+            val rawLoudness = when {
                 obj.has("loudnessDb") -> obj.optDouble("loudnessDb", 0.0)
                 obj.has("loudnessMb") -> obj.optDouble("loudnessMb", 0.0) / 100.0
                 obj.has("gainDb") -> obj.optDouble("gainDb", 0.0)
                 else -> 0.0
-            }.coerceIn(-12.0, 12.0)
+            }
+            val gainDb = rawLoudness.takeIf { it.isFinite() }?.coerceIn(-12.0, 12.0) ?: 0.0
 
             val compressorEnabled = obj.optBoolean("compressor", false)
-            val compThresholdDb = obj.optDouble("compressorThresholdDb", -22.0).coerceIn(-40.0, -4.0)
-            val compRatio = obj.optDouble("compressorRatio", 3.2).coerceIn(1.2, 8.0)
+            val compThresholdDb = obj.optDouble("compressorThresholdDb", -22.0).takeIf { it.isFinite() }?.coerceIn(-40.0, -4.0) ?: -22.0
+            val compRatio = obj.optDouble("compressorRatio", 3.2).takeIf { it.isFinite() }?.coerceIn(1.2, 8.0) ?: 3.2
 
             activeConfig = DspConfig(
                 enabled = parsedBands.isNotEmpty() || abs(gainDb) >= 0.05 || compressorEnabled,
@@ -215,7 +215,6 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
                 compThresholdDb = compThresholdDb,
                 compRatio = compRatio
             )
-            configVersion++
             true
         } catch (_: Exception) {
             false
@@ -253,17 +252,17 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
 
         val fmt = inputAudioFormat
         val cfg = activeConfig
-        val ver = configVersion
 
         // Ultra-fast passthrough when DSP is off: zero math, zero latency
         if (!cfg.enabled) {
+            compiledChain = null
             val out = replaceOutputBuffer(remaining)
             out.put(inputBuffer)
             out.flip()
             return
         }
 
-        val chain = ensureCompiledChain(cfg, ver, fmt.sampleRate, fmt.channelCount)
+        val chain = ensureCompiledChain(cfg, fmt.sampleRate, fmt.channelCount)
         val out = replaceOutputBuffer(remaining)
 
         when (fmt.encoding) {
@@ -276,13 +275,12 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
 
     private fun ensureCompiledChain(
         cfg: DspConfig,
-        version: Long,
         sampleRate: Int,
         channelCount: Int
     ): CompiledChain {
         val existing = compiledChain
         if (existing != null &&
-            existing.version == version &&
+            existing.config === cfg &&
             existing.sampleRate == sampleRate &&
             existing.channelCount == channelCount
         ) {
@@ -297,12 +295,14 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         }.toTypedArray()
 
         val linearGain = 10.0.pow(cfg.gainDb / 20.0)
+        val compThresholdLinear = 10.0.pow(cfg.compThresholdDb / 20.0)
+        val compNegSlope = -(1.0 - 1.0 / cfg.compRatio)
         // Smooth 8ms attack, 140ms release for natural dialogue compression
         val attackCoeff = exp(-1.0 / (0.008 * sr))
         val releaseCoeff = exp(-1.0 / (0.140 * sr))
 
         val created = CompiledChain(
-            version = version,
+            config = cfg,
             sampleRate = sampleRate,
             channelCount = channelCount,
             enabled = cfg.enabled,
@@ -310,6 +310,8 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
             linearGain = linearGain,
             compressorEnabled = cfg.compressorEnabled,
             compThresholdDb = cfg.compThresholdDb,
+            compThresholdLinear = compThresholdLinear,
+            compNegSlope = compNegSlope,
             compRatio = cfg.compRatio,
             attackCoeff = attackCoeff,
             releaseCoeff = releaseCoeff
@@ -328,7 +330,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val z2 = chain.z2
         val gain = chain.linearGain
         val useComp = chain.compressorEnabled
-        val frameSamples = DoubleArray(chCount)
+        val frameSamples = chain.frameSamples
 
         for (f in 0 until totalFrames) {
             var peakOrEnergy = 0.0
@@ -336,9 +338,11 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
                 var x = input.short.toDouble() / 32768.0
                 for (b in 0 until bandCount) {
                     val c = bands[b]
-                    val y = c.b0 * x + z1[b][ch]
-                    z1[b][ch] = c.b1 * x - c.a1 * y + z2[b][ch]
-                    z2[b][ch] = c.b2 * x - c.a2 * y
+                    val z1b = z1[b]
+                    val z2b = z2[b]
+                    val y = c.b0 * x + z1b[ch]
+                    z1b[ch] = c.b1 * x - c.a1 * y + z2b[ch]
+                    z2b[ch] = c.b2 * x - c.a2 * y
                     x = y
                 }
                 frameSamples[ch] = x
@@ -371,7 +375,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val z2 = chain.z2
         val gain = chain.linearGain
         val useComp = chain.compressorEnabled
-        val frameSamples = DoubleArray(chCount)
+        val frameSamples = chain.frameSamples
 
         for (f in 0 until totalFrames) {
             var peakOrEnergy = 0.0
@@ -379,9 +383,11 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
                 var x = input.float.toDouble()
                 for (b in 0 until bandCount) {
                     val c = bands[b]
-                    val y = c.b0 * x + z1[b][ch]
-                    z1[b][ch] = c.b1 * x - c.a1 * y + z2[b][ch]
-                    z2[b][ch] = c.b2 * x - c.a2 * y
+                    val z1b = z1[b]
+                    val z2b = z2[b]
+                    val y = c.b0 * x + z1b[ch]
+                    z1b[ch] = c.b1 * x - c.a1 * y + z2b[ch]
+                    z2b[ch] = c.b2 * x - c.a2 * y
                     x = y
                 }
                 frameSamples[ch] = x
@@ -406,12 +412,8 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val coeff = if (peak > chain.envLevel) chain.attackCoeff else chain.releaseCoeff
         val env = coeff * chain.envLevel + (1.0 - coeff) * peak
         chain.envLevel = env
-        if (env <= 1e-6) return 1.0
-        val envDb = 20.0 * ln(env) / LN_10
-        if (envDb <= chain.compThresholdDb) return 1.0
-        val overDb = envDb - chain.compThresholdDb
-        val reducedDb = overDb * (1.0 - 1.0 / chain.compRatio)
-        return 10.0.pow(-reducedDb / 20.0)
+        if (env <= chain.compThresholdLinear) return 1.0
+        return (env / chain.compThresholdLinear).pow(chain.compNegSlope)
     }
 
     private fun softLimit(sample: Double): Double {

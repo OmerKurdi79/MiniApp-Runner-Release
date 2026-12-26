@@ -51,7 +51,7 @@ object MediaSnifferEngine {
         "js", "mjs", "cjs", "css", "html", "htm", "xhtml", "php", "asp", "aspx", "jsp",
         "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif",
         "woff", "woff2", "ttf", "otf", "eot",
-        "json", "map", "vtt", "srt", "ass", "txt", "css",
+        "json", "map", "vtt", "srt", "ass", "txt",
         // Segmented DASH/HLS fragment formats (parent .m3u8 / .mpd playlist is captured instead)
         "m4s", "cmfv", "cmfa", "cmft", "fmp4"
     )

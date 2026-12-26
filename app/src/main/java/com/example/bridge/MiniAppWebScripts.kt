@@ -102,6 +102,7 @@ object MiniAppWebScripts {
                             opts.imagePath ||
                             opts.image ||
                             opts.largeIcon ||
+                            opts.icon ||
                             opts.silent !== undefined ||
                             opts.ongoing !== undefined ||
                             opts.autoCancel !== undefined ||
@@ -410,6 +411,8 @@ object MiniAppWebScripts {
                     return __miniAppInvokeNativeAsync('__adblock_lists_cb_', function(cbName) {
                         if (typeof __nativeUpdateAdBlockLists === 'function') {
                             __nativeUpdateAdBlockLists.call(window.Android, payload, cbName);
+                        } else if (typeof window[cbName] === 'function') {
+                            window[cbName]({ ok: false, error: 'AdBlock list update unavailable' });
                         }
                     });
                 };

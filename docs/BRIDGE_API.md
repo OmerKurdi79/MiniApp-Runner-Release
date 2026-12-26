@@ -10,7 +10,7 @@ An offline-first Android host engine and runner for standalone HTML/JS/CSS MiniA
 
 ### Core Design Principles
 - **Host Shell (`MainActivity` + `MainViewModel`)**: Scans local MiniApp directories (HTML files or subfolders containing `index.html`), manages app ordering/renaming, storage/backup controls, settings, and Android Share Sheet routing (`ACTION_SEND`).
-- **MiniApp Runtime (`WebAppActivity`)**: Runs each MiniApp in an unrestricted hardware-accelerated WebView with PiP support, injecting `NativeJsBridge` under both `window.Android` and `window.MiniApp` plus shared JS polyfills/Promise helpers from `MiniAppWebScripts`.
+- **MiniApp Runtime (`WebAppActivity` + `runner/`)**: Runs each MiniApp in an unrestricted hardware-accelerated WebView with PiP support, delegating virtual-origin mapping, local HTTP/range responses, WebView clients, window chrome, launch/PiP parsing, and toolbar/dialog UI helpers to `runner/`. Injects `NativeJsBridge` under both `window.Android` and `window.MiniApp` plus shared JS polyfills/Promise helpers from `MiniAppWebScripts`.
 - **Headless Background Runtime (`HeadlessMiniAppRunner`)**: Executes MiniApp JavaScript silently in the background (e.g., from notification action buttons, inline quick replies, or widget hotspot taps) using the exact same `NativeJsBridge` and `MiniAppWebScripts` API surface.
 - **Isolated Native Plugins**: Heavy or specialized native features live in self-contained packages (`player/`, `download/`, `sniffer/`, `media/`, `keepalive/`, `widget/`, `storage/`, `util/`) and are wired into `NativeJsBridge.kt` via thin 1–5 line delegators. **AI agents working on unrelated features should rely on this `README.md` rather than reading isolated plugin internals.**
 
@@ -29,6 +29,7 @@ An offline-first Android host engine and runner for standalone HTML/JS/CSS MiniA
 | `.util.BootRestoreReceiver` | BroadcastReceiver | Restores scheduled notifications after reboot/package replace/time change |
 | `.storage.AutoBackupReceiver` | BroadcastReceiver | Triggers scheduled MiniApp data auto-backups |
 | `.widget.MiniAppWidgetProvider` | AppWidgetProvider | Full-bleed resizable 4x2 script/canvas Home Screen widget |
+| `.widget.MiniAppStripWidgetProvider` | AppWidgetProvider | Single-row resizable 4x1 strip script/canvas Home Screen widget |
 | `.widget.MiniAppCompactWidgetProvider` | AppWidgetProvider | Compact 1x1 / 2x2 script/canvas Home Screen widget |
 | `androidx.core.content.FileProvider` | Provider | Generates `content://` URIs for `openFile` and `shareFile(s)` |
 | `rikka.shizuku.ShizukuProvider` | Provider | Shizuku binder provider for elevated shell execution |
@@ -42,6 +43,14 @@ app/src/main/java/com/example/
 ├── MainActivity.kt                  # Launcher UI, navigation modes (Apps / Reorder / Storage), Share Sheet router
 ├── MainViewModel.kt                 # StateFlow state for scanned apps, ordering, renaming, storage & settings
 ├── WebAppActivity.kt                # Foreground MiniApp WebView host, PiP, MediaSession, and Sniffer browser host
+│
+├── runner/                          # Extracted WebAppActivity runtime helpers
+│   ├── VirtualOriginHelper.kt       # Virtual-origin mapping, MIME resolution, traversal guards & ES module detection
+│   ├── LocalWebResponseBuilder.kt   # Local file responses (HTML shim injection, HTTP 200/206/416 byte ranges) & YouTube embed wrapper
+│   ├── RunnerChromeHelper.kt        # Window system bars, display cutout mode & brightness helpers
+│   ├── RunnerLaunchHelper.kt        # Launch target intent parsing & PiP aspect-ratio/params helpers
+│   ├── RunnerUiHelpers.kt           # Runner top toolbar, nav buttons, crash recovery view & rename/pin dialog
+│   └── RunnerWebClients.kt          # WebChromeClient and WebViewClient builders
 │
 ├── bridge/                          # WebView <-> Android JS Bridge & Headless Runner
 │   ├── NativeJsBridge.kt            # @JavascriptInterface registry exposed as window.Android & window.MiniApp
@@ -88,14 +97,18 @@ app/src/main/java/com/example/
 ├── keepalive/
 │   └── MiniAppKeepAliveService.kt   # Opt-in foreground service to prevent OS suspension of active MiniApps
 │
+├── manifest/
+│   └── MiniAppManifest.kt           # Optional miniapp.json parser & per-app manifest config model
+│
 ├── widget/
-│   ├── MiniAppWidgetProvider.kt     # Full & compact Home Screen AppWidgetProviders + pinning helpers
-│   └── WidgetCanvasEngine.kt        # Renders HTML5 canvas PNGs & declarative KWGT-style JSON layers to bitmaps
+│   ├── MiniAppWidgetProvider.kt     # Full (4x2), strip (4x1) & compact (2x2) AppWidgetProviders, hotspots, live overlays & pinning
+│   └── WidgetCanvasEngine.kt        # Full-bleed aspect-safe canvas bitmaps, native live tokens & declarative JSON layers
 │
 ├── util/
 │   ├── NotificationEngine.kt        # Basic, progress, rich canvas/image/action, and scheduled notifications
 │   ├── NotificationReceivers.kt     # Action/Reply, Scheduled, BootRestore, and HeadlessAction receivers
 │   ├── LaunchDisplayConfig.kt       # Granular MiniApp launch bar visibility (toolbar/status/nav; Back reveals hidden toolbar)
+│   ├── TvSupport.kt                 # Android TV detection, safe Settings fallback, D-pad focus rings & escape helper
 │   └── ShortcutHelper.kt            # Pinned Home Screen shortcut creator with custom icons & deep links
 │
 ├── scanner/
@@ -126,7 +139,7 @@ Whenever a method accepts a `callbackName`, the native side invokes `window[call
 Injected automatically by `MiniAppWebScripts`:
 - `window.IS_HEADLESS` (`boolean`): `true` when running inside `HeadlessMiniAppRunner`.
 - `navigator.clipboard.writeText(text)` / `navigator.clipboard.readText()`: Bridged directly to Android `ClipboardManager` (works on `file://`).
-- `new Notification(title, options)`: Bridged to Android notifications (supports rich options: `id`, `body`, `tag`, `subText`, `style`, `canvas`, `canvasData`, `expandedCanvasData`, `imagePath`, `largeIcon`, `silent`, `ongoing`, `autoCancel`, `onlyAlertOnce`, `accentColor`, `actions`, `data`).
+- `new Notification(title, options)`: Bridged to Android notifications (supports rich options: `id`, `body`, `tag`, `subText`, `style`, `canvas`, `canvasData`, `expandedCanvasData`, `imagePath`, `largeIcon`, `hideAutoLargeIcon`, `decorated`, `chronometerTargetMs`, `chronometerCountDown`, `progress`, `progressMax`, `progressIndeterminate`, `groupKey`, `timeoutMs`, `lowPriority`, `silent`, `ongoing`, `autoCancel`, `onlyAlertOnce`, `accentColor`, `actions`, `data`).
 - `navigator.mediaSession`: Bridged to Android `MediaSessionCompat` foreground service (`MiniAppMediaService`).
 - Auto-widget sync on page load: `<script id="widget-config" type="application/json">` or `<canvas data-widget="true">`.
 
@@ -139,9 +152,11 @@ Place an optional `miniapp.json` next to `index.html` to configure native launch
   "landscape": false,
   "autoPip": false,
   "virtualOrigin": false,
+  "disableToolbar": false,
   "torrServer": true
 }
 ```
+- `"disableToolbar"`: Set to `true` to keep the Runner toolbar popup completely hidden and exit directly on Back at the root screen (including on fullscreen exit, resume, and TV Menu key).
 - `"torrServer"`: Set to `true` (or an options object `{ "enabled": true, "cacheSizeMb": 512, "useDisk": true, "removeCacheOnDrop": false }`) to **pre-warm embedded TorrServer in parallel on `Dispatchers.IO`** as soon as the MiniApp launches, cutting startup latency dramatically.
 - `"virtualOrigin"`: Serves local MiniApp assets via `https://miniapp.local/` instead of `file:///` (with `Referrer-Policy: strict-origin-when-cross-origin`).
 
@@ -464,9 +479,9 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 | :--- | :--- | :--- | :--- |
 | `showNotification(title, message)` / `showNotification(id, title, message)` | `id?`, `title`, `message` | `boolean` | Shows standard Android notification. |
 | `showProgressNotification(id, title, message, currentProgress, maxProgress)` | 5 args | `boolean` | Shows/updates progress bar notification. |
-| `showRichNotification(configJson)` | `configJson: string` | `boolean` | Rich notification with custom canvas/image, accent color, actions, inline quick reply, ongoing/silent flags. |
+| `showRichNotification(configJson)` | `configJson: string` | `boolean` | Rich notification with custom canvas/image (`decorated: false` for edge-to-edge cards, up to `1024×512`), live OS `chronometerTargetMs`/`chronometerCountDown`, `progress`/`progressMax`/`progressIndeterminate`, `groupKey`, `timeoutMs`, `lowPriority`, `hideAutoLargeIcon`, accent color, actions, inline quick reply, ongoing/silent flags. |
 | `showRichNotificationFromCanvas(canvasOrSelector, options)` *(JS helper)* | element/selector, options | `boolean` | Converts `<canvas>` to PNG and calls `showRichNotification`. |
-| `scheduleNotification(configJson)` | `configJson: string` | `boolean` | Schedules future or recurring notification via `AlarmManager` (persists across reboots). |
+| `scheduleNotification(configJson)` | `configJson: string` | `boolean` | Schedules future or recurring notification (or `mode: "headless"` + `triggerActionId` background refresh with `goAsync()`) via `AlarmManager` (persists across reboots). |
 | `cancelScheduledNotification(id)` | `id: number` | `boolean` | Cancels a scheduled notification by ID. |
 | `getScheduledNotifications()` | — | `string` (JSON) | Lists all active scheduled notifications. |
 | `dismissNotification(id)` / `dismissNotification(tag, id)` / `dismissAllNotifications()` | `tag?`, `id?` | `boolean` | Dismisses one or all notifications. |
@@ -483,12 +498,94 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 | Method | Parameters | Returns | Description |
 | :--- | :--- | :--- | :--- |
 | `createShortcut(name?, appPath?, iconPath?)` | optional strings | `boolean` | Pins a Home Screen shortcut launching this (or target) MiniApp with optional custom icon. |
-| `updateWidget(jsonOrText)` / `updateWidget(title, line1, line2, imagePath, targetApp)` | config JSON, base64 canvas, draw array, or 5 strings | `boolean` | Updates the MiniApp Home Screen widget. |
+| `updateWidget(jsonOrText)` / `updateWidget(title, line1, line2, imagePath, targetApp)` | config JSON, base64 canvas, draw array, or 5 strings | `boolean` | Updates Home Screen widget(s). JSON supports `slot` (`"wide"`/`"strip"`/`"compact"`), `widgetId`, atomic `canvasData` + `stripCanvasData` + `compactCanvasData`, up to 12 `hotspots` (per slot), zero-battery OS `liveOverlays` (`TextClock`/`Chronometer` with auto-fit & `tnum`, LTR-locked to drawn card bounds), `cornerRadiusDp`, `canvasScaleMode` (`auto`/`fit`/`cover`/`fill`), `refreshIntervalMs`, `refreshActionId`, `refreshOnResize`, and `nativeOnlyRefresh` (`{{battery}}`, `{{ramPct}}`, `{{volumePct}}`, `{{time}}`, etc.). |
 | `renderWidgetCanvas(base64OrPathOrJson)` / `updateWidgetCanvas(base64OrPathOrJson, targetApp?)` | dataURL/path/JSON, `targetApp?` | `boolean` | Paints an HTML5 `<canvas>` PNG directly onto the full-bleed widget. |
+| `updateWidgetCanvasForSlot(base64OrPath, targetApp?, slot?)` | dataURL/path, `targetApp?`, `"default"\|"strip"\|"compact"\|"widget_<id>"` | `boolean` | Updates a specific widget slot (`canvas.png`, `canvas_strip.png`, `canvas_compact.png`, or per-widget-ID PNG). |
 | `captureCanvasToWidget(canvasOrSelector, targetApp?)` *(JS helper)* | element/selector, `targetApp?` | `boolean` | Captures `<canvas>` and calls `updateWidgetCanvas`. |
-| `drawWidget(elementsJsonArray)` | JSON array string | `boolean` | Declarative KWGT-style JSON canvas painter (`rect`, `dial`, `chart`, `progressBar`, `text`, `badge`, `image`, `line`). |
+| `drawWidget(elementsJsonArray)` | JSON array string | `boolean` | Declarative JSON canvas painter (`rect`, `dial`, `chart`, `progressBar`, `text`, `badge`, `image`, `line`) with native `{{token}}` resolution. |
 | `getWidgetConfig()` / `hasWidget()` | — | `string` / `boolean` | Reads current widget JSON config or checks if `widget.json` exists. |
-| `pinWidget(configJsonOrAppName?, isCompact?)` | optional config/app, `isCompact?: boolean` | `boolean` | Prompts launcher to pin full (4x2) or compact (1x1/2x2) widget. |
+| `getPinnedWidgets()` | — | `string` (JSON) | Lists pinned widgets for the current MiniApp with `widgetId`, `slot` (`"wide"`/`"strip"`/`"compact"`), `widthDp`/`heightDp`, `maxWidthDp`/`maxHeightDp`, and `actualSizes`. |
+| `setWidgetAutoRefresh(intervalMs)` | `intervalMs: number` (`0` disables, min `60000`) | `boolean` | Schedules battery-safe inexact `AlarmManager` refreshes (skipped when screen is off, auto-cancelled when 0 pinned widgets remain, pure-Kotlin fast path for `nativeOnlyRefresh` / `{{token}}` configs). |
+| `pinWidget(configJsonOrAppName?, isCompact?)` | optional config/app, `isCompact?: boolean` | `boolean` | Prompts launcher to pin wide (4x2) or compact (1x1/2x2) widget. |
+| `pinWidgetSlot(configJsonOrAppName?, slot?)` | optional config/app, `"wide"\|"strip"\|"compact"` | `boolean` | Prompts launcher to pin a specific widget form factor (4x2 card, 4x1 single-row strip, or 2x2 square). |
+
+#### Quick Guide: Custom Widgets & Live Notifications
+
+Build interactive home screen widgets and live notifications using plain HTML/JS/CSS — no Gradle or APK rebuild needed.
+
+**1. Interactive Multi-Slot Widget (Zero Idle WebView)**
+```javascript
+const bridge = window.Android || window.MiniApp;
+
+// Push crisp PNGs for 4x2 ("wide"), 4x1 ("strip"), and 2x2 ("compact") atomically
+bridge.updateWidget(JSON.stringify({
+  title: "My Widget",
+  fullBleed: true,
+  cornerRadiusDp: 24,
+  canvasScaleMode: "auto", // fits centered when aspect differs >6% (no stretch/crop)
+  canvasData: wideCanvas.toDataURL("image/png"),       // e.g. 1080x506
+  stripCanvasData: stripCanvas.toDataURL("image/png"), // e.g. 1200x302
+  compactCanvasData: cubeCanvas.toDataURL("image/png"),// e.g. 640x640
+  stripHotspots: [
+    { id: "dec", label: "−", unit: "percent", x: 0, y: 0, w: 30, h: 100, mode: "headless" },
+    { id: "inc", label: "+", unit: "percent", x: 70, y: 0, w: 30, h: 100, mode: "headless" }
+  ],
+  // Optional zero-battery OS-ticking clock/countdown overlays (up to 2 TextClock + 1 Chronometer)
+  stripLiveOverlays: [
+    { type: "clock", x: 35, y: 20, w: 30, h: 30, color: "#FFFFFF", sizeSp: 20, format24: "HH:mm" }
+  ]
+}));
+
+// Pin a specific form factor: "wide" (4x2), "strip" (4x1), or "compact" (2x2)
+bridge.pinWidgetSlot("", "strip");
+```
+
+**2. Silent Headless Button Handler (One-Shot Guard)**
+```javascript
+let headlessDone = false;
+function onAction(action) {
+  if (!action?.actionId) return;
+  if (window.IS_HEADLESS) {
+    if (headlessDone) return;
+    headlessDone = true;
+    try {
+      // Update state & call bridge.updateWidget(...)
+    } finally {
+      bridge?.finishHeadlessAction?.();
+    }
+  }
+}
+window.onMiniAppAction = onAction;
+window.addEventListener("miniapp_action", (e) => onAction(e.detail));
+```
+
+**3. Live Notification & Scheduled Alarm**
+```javascript
+bridge.showRichNotification(JSON.stringify({
+  id: 9001, tag: "focus",
+  title: "Focus Session",
+  body: "Live countdown runs natively at 0% WebView CPU",
+  silent: true, ongoing: true, onlyAlertOnce: true,
+  chronometerTargetMs: Date.now() + 15 * 60 * 1000,
+  chronometerCountDown: true,
+  // Optional: progress / progressMax, decorated: false (full-bleed card), canvasData / expandedCanvasData
+  actions: [
+    { id: "note", label: "Reply", replyPlaceholder: "Add a note…", mode: "headless" },
+    { id: "stop", label: "Stop", mode: "headless", dismissOnAction: true }
+  ]
+}));
+
+// Fires even when closed & survives reboots (use mode: "headless" + triggerActionId for silent refreshes)
+bridge.scheduleNotification(JSON.stringify({
+  id: 9002, delayMs: 60000, title: "Reminder", body: "Alarm fired!"
+}));
+```
+
+**Practical Tips**
+- Flat matte high-contrast colors, bold typography, and thick strokes stay sharpest when rendered as PNG bitmaps (avoid tiny text or soft glow halos).
+- Use `y: 0, h: 100` full-height button columns for maximum tap reliability across launchers.
+- Use `bridge.getPinnedWidgets()` to inspect active widget slots/sizes and `bridge.setWidgetAutoRefresh(intervalMs)` (min `60000`, `0` disables) for screen-on-only refreshes.
+- In `IS_HEADLESS` mode, guard against duplicate `onMiniAppAction` + `miniapp_action` calls with a one-shot boolean so slow software canvas renders never trigger the same action twice.
 
 ---
 
@@ -576,6 +673,6 @@ Reuses the MiniApp's existing `WebView` inside a lightweight `WindowManager` win
 ## Build & Dependency Notes
 - **Tech Stack**: Kotlin, Jetpack Compose (Material 3 AMOLED dark theme), AndroidX WebKit, OkHttp 4, Jetpack Media3 ExoPlayer (`1.8.0` — core, HLS, DASH, OkHttp DataSource, UI), NextLib Media3 FFmpeg Extensions (`io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0` via Maven Central for EAC3/AC3/DTS/TrueHD software decoding), Embedded TorrServer (`YouROK/TorrServer` `arm64-v8a` and optional `armeabi-v7a` fetched in GitHub Actions as `libtorrserver.so`), Shizuku API (`13.1.5`), AndroidX Media (`1.7.0`).
 - **ABI & Packaging Support**: Daily pushes to `main` keep `release` builds filtered strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`). Passing `-PincludeArmv7=true` (used on version tags `v*` or manual `workflow_dispatch` with `include_armv7=true`) enables `splits.abi` for `arm64-v8a` and `armeabi-v7a` (`isUniversalApk = false`) to produce two lightweight APKs for phones and 32-bit Android TV devices.
-- **Android TV Support**: Declares `touchscreen` and `leanback` features as `required="false"`, registers `LEANBACK_LAUNCHER` on `MainActivity`, and ships `@drawable/tv_banner` (`320×180`) with zero mobile overhead.
+- **Android TV Support**: Declares `touchscreen` and `leanback` features as `required="false"`, registers `LEANBACK_LAUNCHER` on `MainActivity`, ships `@drawable/tv_banner` (`320×180`), and applies TV-only elevated dark contrast, D-pad focus rings/text-input escape, and safe Settings fallbacks via `TvSupport.kt` with zero mobile overhead.
 - **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
 

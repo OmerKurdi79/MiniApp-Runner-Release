@@ -97,6 +97,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isShizukuPermissionGranted: StateFlow<Boolean> = _isShizukuPermissionGranted.asStateFlow()
 
     private var scanJob: Job? = null
+    private var storageOverviewJob: Job? = null
     @Volatile private var lastScanCompletedAtMs: Long = 0L
 
     private val shizukuStateListener: () -> Unit = {
@@ -526,7 +527,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshStorageOverview() {
         val app = getApplication<Application>()
-        viewModelScope.launch(Dispatchers.IO) {
+        storageOverviewJob?.cancel()
+        storageOverviewJob = viewModelScope.launch(Dispatchers.IO) {
             val overview = MiniAppStorageManager.computeStorageOverview(
                 app,
                 _localApps.value,
@@ -618,7 +620,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (ok) {
-                    WidgetCanvasEngine.invalidateCachesForApp(item.folderName)
+                    scanJob?.cancel()
+                    if (item.isFolderApp && item.folderName.isNotBlank()) {
+                        WidgetCanvasEngine.invalidateCachesForApp(item.folderName)
+                    }
                     invalidateMiniAppIconCache()
                     val (updatedList, overview) = withContext(Dispatchers.IO) {
                         val dir = File(rootPath)
@@ -677,17 +682,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportAllAppsBackupToUri(includeAppFiles: Boolean, destUri: Uri) {
+    fun exportAllAppsBackupToUri(
+        includeAppFiles: Boolean,
+        destUri: Uri,
+        selectedIds: Set<String>? = null,
+        includeState: Boolean = true,
+        includeHeavyData: Boolean = false
+    ) {
         val app = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             _isStorageBusy.value = true
             try {
+                val targetApps = if (!selectedIds.isNullOrEmpty()) {
+                    _localApps.value.filter { it.id in selectedIds }
+                } else {
+                    _localApps.value
+                }
                 val result = MiniAppBackupManager.exportAllAppsBackupToUri(
                     context = app,
-                    apps = _localApps.value,
+                    apps = targetApps,
                     rootDirPath = _selectedFolderPath.value,
                     includeAppFiles = includeAppFiles,
-                    destUri = destUri
+                    destUri = destUri,
+                    includeState = includeState,
+                    includeHeavyData = includeHeavyData
                 )
                 _statusMessage.value = result.message
             } finally {

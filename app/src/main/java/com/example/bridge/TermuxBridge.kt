@@ -14,9 +14,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 object TermuxBridge {
     private const val TAG = "TermuxBridge"
+    private val pendingIntentSeq = AtomicInteger(1)
 
     const val TERMUX_PACKAGE = "com.termux"
     private const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
@@ -142,7 +144,7 @@ object TermuxBridge {
 
             val pendingIntent = PendingIntent.getBroadcast(
                 context,
-                commandId.hashCode(),
+                pendingIntentSeq.getAndIncrement() and 0x7fffffff,
                 resultIntent,
                 flags
             )

@@ -96,7 +96,7 @@ object DirectoryScanner {
                     } else {
                         val htmlFiles = file.listFiles { _, name -> name.endsWith(".html", ignoreCase = true) }
                         if (!htmlFiles.isNullOrEmpty()) {
-                            val target = htmlFiles.first()
+                            val target = htmlFiles.sortedBy { it.name.lowercase() }.first()
                             val title = extractTitleFromFile(target) ?: formatName(target.nameWithoutExtension)
                             val iconFile = ShortcutHelper.findDefaultIconFile(target.absolutePath)
                             val (folderBytes, folderFileCount) = computeShallowFolderStats(file)
@@ -156,12 +156,24 @@ object DirectoryScanner {
         targetDir.exists() && targetDir.isDirectory
     }
 
+    private data class CachedTitleEntry(val lastModified: Long, val sizeBytes: Long, val title: String?)
+    private val titleCache = java.util.concurrent.ConcurrentHashMap<String, CachedTitleEntry>()
+
     private fun extractTitleFromFile(file: File): String? {
-        return try {
+        val key = file.absolutePath
+        val mod = file.lastModified()
+        val len = file.length()
+        val cached = titleCache[key]
+        if (cached != null && cached.lastModified == mod && cached.sizeBytes == len) {
+            return cached.title
+        }
+        val parsed = try {
             file.inputStream().use { extractTitleFromStream(it) }
         } catch (e: Exception) {
             null
         }
+        titleCache[key] = CachedTitleEntry(mod, len, parsed)
+        return parsed
     }
 
     private fun extractTitleFromStream(inputStream: InputStream): String? {
@@ -172,7 +184,15 @@ object DirectoryScanner {
             val content = String(buffer, 0, bytesRead, Charsets.UTF_8)
             val matcher = TITLE_PATTERN.matcher(content)
             if (matcher.find()) {
-                matcher.group(1)?.trim()?.replace(WHITESPACE_REGEX, " ")
+                matcher.group(1)
+                    ?.trim()
+                    ?.replace(WHITESPACE_REGEX, " ")
+                    ?.replace("&amp;", "&")
+                    ?.replace("&lt;", "<")
+                    ?.replace("&gt;", ">")
+                    ?.replace("&quot;", "\"")
+                    ?.replace("&#39;", "'")
+                    ?.replace("&#x27;", "'")
             } else {
                 null
             }

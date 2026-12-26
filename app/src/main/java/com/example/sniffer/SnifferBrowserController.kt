@@ -625,8 +625,10 @@ class SnifferBrowserController(
     }
 
     fun destroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         val all = tabs.values.toList()
         tabs.clear()
+        sniffedById.clear()
         activeTabId = null
         viewportVisible = false
         probedUrls.clear()

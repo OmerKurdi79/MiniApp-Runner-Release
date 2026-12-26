@@ -336,7 +336,7 @@ class MiniAppTargetedUpgradesTest {
         val classicUrl = "file://${classicIndex.absolutePath}"
         assertFalse(WebAppActivity.shouldUseVirtualOrigin(context, classicUrl, null))
 
-        val optInManifest = WebAppActivity.Companion.MiniAppManifestConfig(virtualOrigin = true)
+        val optInManifest = com.example.manifest.MiniAppManifestConfig(virtualOrigin = true)
         assertTrue(WebAppActivity.shouldUseVirtualOrigin(context, classicUrl, optInManifest))
     }
 
@@ -349,7 +349,7 @@ class MiniAppTargetedUpgradesTest {
         // Absent miniapp.json -> null
         assertNull(WebAppActivity.parseOptionalManifestForApp(context, appUrl))
 
-        // Valid miniapp.json
+        // Valid miniapp.json (disableToolbar omitted -> null)
         File(appDir, "miniapp.json").writeText(
             """{"keepAlive": true, "fullscreen": true, "landscape": false}"""
         )
@@ -359,6 +359,14 @@ class MiniAppTargetedUpgradesTest {
         assertEquals(true, parsed.fullscreen)
         assertEquals(false, parsed.landscape)
         assertNull(parsed.autoPip)
+        assertNull(parsed.disableToolbar)
+
+        // Explicit disableToolbar true / false
+        File(appDir, "miniapp.json").writeText("""{"disableToolbar": true}""")
+        assertEquals(true, WebAppActivity.parseOptionalManifestForApp(context, appUrl)?.disableToolbar)
+
+        File(appDir, "miniapp.json").writeText("""{"disableToolbar": false}""")
+        assertEquals(false, WebAppActivity.parseOptionalManifestForApp(context, appUrl)?.disableToolbar)
 
         // Malformed JSON -> safely returns null without throwing
         File(appDir, "miniapp.json").writeText("{not valid json")

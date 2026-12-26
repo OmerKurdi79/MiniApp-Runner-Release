@@ -153,7 +153,7 @@ fun StorageConsoleSection(
     onDeleteCachedVideo: (CachedVideoItemInfo) -> Unit = {},
     onClearAllVideoCache: () -> Unit = {},
     onClearTorrServerCache: (stopDaemon: Boolean) -> Unit = {},
-    onRequestBackupAll: (includeAppFiles: Boolean) -> Unit,
+    onRequestBackupAll: (includeAppFiles: Boolean, selectedIds: Set<String>, includeState: Boolean, includeHeavyData: Boolean) -> Unit,
     onRequestRestoreGlobal: () -> Unit
 ) {
     var sortMode by remember { mutableStateOf(StorageSortMode.SAVED_DATA) }
@@ -1061,7 +1061,7 @@ fun StorageConsoleSection(
                         enabled = !localBusy,
                         onClick = {
                             localBusy = true
-                            val chosenFolders = apps.filter { it.id in selectedIds }.map { it.folderName }
+                            val chosenFolders = apps.filter { it.id in selectedIds && it.isFolderApp }.map { it.folderName }
                             uiScope.launch {
                                 val res = withContext(Dispatchers.IO) {
                                     MiniAppBackupManager.syncHeavyDataMirror(
@@ -1089,7 +1089,7 @@ fun StorageConsoleSection(
                         enabled = !localBusy && selectedIds.isNotEmpty(),
                         onClick = {
                             showBackupAllDialog = false
-                            onRequestBackupAll(includeAppFiles)
+                            onRequestBackupAll(includeAppFiles, selectedIds.toSet(), includeState, includeHeavyData)
                         }
                     ) {
                         Text("Save As…", color = CraftTextSecondary)

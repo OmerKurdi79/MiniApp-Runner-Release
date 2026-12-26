@@ -67,9 +67,16 @@ fun openSettingsSafely(
             // Try next fallback
         }
     }
-    try {
-        Toast.makeText(context, unavailableMessage, Toast.LENGTH_LONG).show()
-    } catch (_: Exception) {
+    val showToast = {
+        try {
+            Toast.makeText(context.applicationContext, unavailableMessage, Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+        }
+    }
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+        showToast()
+    } else {
+        android.os.Handler(android.os.Looper.getMainLooper()).post(showToast)
     }
     return false
 }

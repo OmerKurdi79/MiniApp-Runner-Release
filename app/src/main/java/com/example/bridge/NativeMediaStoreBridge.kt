@@ -84,9 +84,10 @@ object NativeMediaStoreBridge {
 
     fun ensureContentObserverRegistered(context: Context) {
         if (!observerRegistered.compareAndSet(false, true)) return
+        var registeredObserver: ContentObserver? = null
+        val appCtx = context.applicationContext
+        val resolver = appCtx.contentResolver
         try {
-            val appCtx = context.applicationContext
-            val resolver = appCtx.contentResolver
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
                     observerRevision.incrementAndGet()
@@ -98,10 +99,12 @@ object NativeMediaStoreBridge {
                     lastObserverChangeMs.set(System.currentTimeMillis())
                 }
             }
+            registeredObserver = observer
             resolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
             resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
             resolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
         } catch (e: Exception) {
+            registeredObserver?.let { runCatching { resolver.unregisterContentObserver(it) } }
             observerRegistered.set(false)
             Log.w(TAG, "Unable to register MediaStore ContentObserver", e)
         }
@@ -946,18 +949,22 @@ object NativeMediaStoreBridge {
     }
 
     private fun writeThumbnailDiskCache(cacheDir: File, targetFile: File, bytes: ByteArray) {
+        var tmp: File? = null
         try {
             if (!cacheDir.exists()) cacheDir.mkdirs()
-            val tmp = File(cacheDir, "${targetFile.name}.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(targetFile)) {
+            val candidate = File(cacheDir, "${targetFile.name}.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
+            tmp = candidate
+            candidate.writeBytes(bytes)
+            if (!candidate.renameTo(targetFile)) {
                 targetFile.writeBytes(bytes)
-                tmp.delete()
+                candidate.delete()
             }
             if (diskWriteCount.incrementAndGet() % 50 == 0) {
                 scheduleDiskCachePrune(cacheDir)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            runCatching { tmp?.delete() }
+        }
     }
 
     private fun scheduleDiskCachePrune(cacheDir: File) {
@@ -1166,9 +1173,14 @@ object NativeMediaStoreBridge {
         return if (raw < 10_000_000_000L) raw * 1000L else raw
     }
 
+    private val sha256ThreadLocal = object : ThreadLocal<MessageDigest>() {
+        override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-256")
+    }
+
     private fun sha256Hex(input: String): String {
         return try {
-            val md = MessageDigest.getInstance("SHA-256")
+            val md = sha256ThreadLocal.get() ?: MessageDigest.getInstance("SHA-256")
+            md.reset()
             val digest = md.digest(input.toByteArray(Charsets.UTF_8))
             val chars = CharArray(32)
             for (i in 0 until 16) {

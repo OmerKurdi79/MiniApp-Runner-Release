@@ -18,8 +18,10 @@
     <string name="shortcut_created">Shortcut added to Home Screen</string>
     <string name="shortcut_unsupported">Home screen shortcut pinning is not supported by your launcher</string>
     <string name="widget_label_full">MiniApp Script Widget (4x2)</string>
+    <string name="widget_label_strip">MiniApp Strip Widget (4x1)</string>
     <string name="widget_label_compact">MiniApp Compact Widget (2x2 / 1x1)</string>
     <string name="widget_desc_full">Customizable script-driven widget updated via broadcast intents or /sdcard/Download/MiniApps/widgets/config.json</string>
+    <string name="widget_desc_strip">Compact single-row 4x1 script-driven bar widget</string>
     <string name="widget_desc_compact">Compact 1x1 / 2x2 script-driven status and shortcut widget</string>
     <string name="storage_banner_title">Data &amp; Storage Control</string>
     <string name="storage_manager_title">Data &amp; Storage</string>

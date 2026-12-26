@@ -44,24 +44,23 @@ object VideoOfflineCacheManager {
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
+    private val cacheInitLock = Any()
+    private val metaLock = Any()
     private val lock = Any()
     @Volatile private var cacheInstance: SimpleCache? = null
 
-    private val probeClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-    }
-
-    private val mediaHttpClient: OkHttpClient by lazy {
+    internal val mediaHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(75, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        mediaHttpClient.newBuilder()
+            .readTimeout(60, TimeUnit.SECONDS)
             .build()
     }
 
@@ -81,7 +80,7 @@ object VideoOfflineCacheManager {
 
     fun getCache(context: Context): SimpleCache {
         cacheInstance?.let { return it }
-        synchronized(lock) {
+        synchronized(cacheInitLock) {
             cacheInstance?.let { return it }
             val appCtx = context.applicationContext
             val dbProvider = StandaloneDatabaseProvider(appCtx)
@@ -214,7 +213,7 @@ object VideoOfflineCacheManager {
         ownerTitle: String? = null
     ) {
         if (cacheKey.isBlank()) return
-        synchronized(lock) {
+        synchronized(metaLock) {
             val existing = readMeta(context, cacheKey) ?: JSONObject()
             existing.put("cacheKey", cacheKey)
             if (url.isNotBlank()) existing.put("url", url)

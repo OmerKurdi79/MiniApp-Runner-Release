@@ -84,6 +84,14 @@ class NativeJsBridge(
 ) {
     companion object {
         private const val TAG = "NativeJsBridge"
+        private const val MAX_TEXT_READ_BYTES = 16L * 1024L * 1024L
+        private const val MAX_BASE64_WRITE_CHARS = 44 * 1024 * 1024 // ~32 MB decoded
+        private val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+        private val YT_URL_PATTERNS = listOf(
+            Regex("[?&]v=([A-Za-z0-9_-]{11})"),
+            Regex("youtu\\.be/([A-Za-z0-9_-]{11})"),
+            Regex("youtube(?:-nocookie)?\\.com/(?:embed|shorts|live)/([A-Za-z0-9_-]{11})")
+        )
         private val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .followRedirects(true)
@@ -477,48 +485,106 @@ class NativeJsBridge(
             }
 
             var payloadForIntent = trimmed
+            var targetWidgetId = -1
             if (trimmed.startsWith("{") && appFolder.isNotBlank()) {
                 val parsed = try { JSONObject(trimmed) } catch (_: Exception) { null }
                 if (parsed != null) {
+                    val slotRaw = parsed.optString("slot", "").trim().lowercase(java.util.Locale.ROOT)
+                    val explicitWidgetId = parsed.optInt("widgetId", -1)
+                    if (explicitWidgetId >= 0) targetWidgetId = explicitWidgetId
+
                     val rawCanvasData = parsed.optString("canvasData", parsed.optString("canvas", ""))
                     if (rawCanvasData.startsWith("data:image") || rawCanvasData.length > 300) {
-                        val saved = WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, rawCanvasData)
+                        val canvasFileName = when {
+                            explicitWidgetId >= 0 -> "canvas_widget_$explicitWidgetId.png"
+                            slotRaw == "compact" -> "canvas_compact.png"
+                            slotRaw == "strip" -> "canvas_strip.png"
+                            else -> "canvas.png"
+                        }
+                        val saved = WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, rawCanvasData, canvasFileName)
                         if (saved != null) {
                             parsed.remove("canvasData")
                             parsed.remove("canvas")
-                            parsed.put("canvasPath", saved.absolutePath)
+                            when {
+                                slotRaw == "compact" -> parsed.put("compactCanvasPath", saved.absolutePath)
+                                slotRaw == "strip" -> parsed.put("stripCanvasPath", saved.absolutePath)
+                                explicitWidgetId < 0 -> parsed.put("canvasPath", saved.absolutePath)
+                            }
                             parsed.put("fullBleed", parsed.optBoolean("fullBleed", true))
                         }
                     }
+
+                    val rawStripData = parsed.optString("stripCanvasData", parsed.optString("canvasStripData", ""))
+                    if (rawStripData.startsWith("data:image") || rawStripData.length > 300) {
+                        val savedStrip = WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, rawStripData, "canvas_strip.png")
+                        if (savedStrip != null) {
+                            parsed.remove("stripCanvasData")
+                            parsed.remove("canvasStripData")
+                            parsed.put("stripCanvasPath", savedStrip.absolutePath)
+                            parsed.put("fullBleed", parsed.optBoolean("fullBleed", true))
+                        }
+                    }
+
+                    val rawCompactData = parsed.optString("compactCanvasData", parsed.optString("canvasCompactData", ""))
+                    if (rawCompactData.startsWith("data:image") || rawCompactData.length > 300) {
+                        val savedCompact = WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, rawCompactData, "canvas_compact.png")
+                        if (savedCompact != null) {
+                            parsed.remove("compactCanvasData")
+                            parsed.remove("canvasCompactData")
+                            parsed.put("compactCanvasPath", savedCompact.absolutePath)
+                            parsed.put("fullBleed", parsed.optBoolean("fullBleed", true))
+                        }
+                    }
+
                     if (!parsed.has("targetApp") || parsed.optString("targetApp").isBlank()) {
                         val currentPath = currentAppPathProvider()
                         if (currentPath.isNotBlank()) parsed.put("targetApp", currentPath)
                     }
+
+                    if (parsed.has("refreshIntervalMs")) {
+                        val reqInterval = parsed.optLong("refreshIntervalMs", 0L)
+                        MiniAppWidgetProvider.syncAutoRefreshSchedule(context, appFolder, reqInterval)
+                    }
+
                     payloadForIntent = parsed.toString()
                 }
                 val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
-                widgetFile.parentFile?.mkdirs()
-                widgetFile.writeText(payloadForIntent, Charsets.UTF_8)
+                if (explicitWriteAllowed(widgetFile) && targetWidgetId < 0) {
+                    widgetFile.parentFile?.mkdirs()
+                    widgetFile.writeText(payloadForIntent, Charsets.UTF_8)
+                }
                 WidgetCanvasEngine.invalidateCachesForApp(appFolder)
             }
 
             val updateIntent = Intent(context, MiniAppWidgetProvider::class.java).apply {
                 action = MiniAppWidgetProvider.ACTION_UPDATE_WIDGET
-                if (payloadForIntent.startsWith("{")) {
-                    putExtra("json", payloadForIntent)
-                } else {
-                    putExtra("line1", payloadForIntent)
+                if (targetWidgetId < 0) {
+                    if (payloadForIntent.startsWith("{")) {
+                        putExtra("json", payloadForIntent)
+                    } else {
+                        putExtra("line1", payloadForIntent)
+                    }
                 }
                 if (appFolder.isNotBlank()) {
                     putExtra("targetApp", appFolder)
                 }
             }
-            MiniAppWidgetProvider.updateAllWidgets(context, updateIntent)
+            MiniAppWidgetProvider.updateAllWidgets(
+                context = context,
+                intent = updateIntent,
+                onlyAppFolder = appFolder.ifBlank { null },
+                onlyWidgetId = targetWidgetId
+            )
             true
         } catch (e: Exception) {
             Log.e(TAG, "updateWidget failed", e)
             false
         }
+    }
+
+    private fun explicitWriteAllowed(widgetFile: File): Boolean {
+        val rootCanon = resolveWidgetRootDir().canonicalPath.trimEnd(File.separatorChar) + File.separator
+        return widgetFile.canonicalPath.startsWith(rootCanon)
     }
 
     @JavascriptInterface
@@ -562,7 +628,11 @@ class NativeJsBridge(
     fun updateWidgetCanvas(base64OrPathOrJson: String, targetApp: String? = null): Boolean {
         return try {
             val trimmed = base64OrPathOrJson.trim()
-            val appFolder = targetApp?.takeIf { it.isNotBlank() } ?: resolveCurrentAppFolder()
+            val rawAppFolder = targetApp?.takeIf { it.isNotBlank() } ?: resolveCurrentAppFolder()
+            val appFolder = rawAppFolder.trim()
+            if (appFolder.contains('/') || appFolder.contains('\\') || appFolder == "." || appFolder == ".." || appFolder.contains("..")) {
+                return false
+            }
 
             if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
                 return if (trimmed.startsWith("[")) drawWidget(trimmed) else updateWidget(trimmed)
@@ -571,11 +641,16 @@ class NativeJsBridge(
             val savedFile = if (trimmed.startsWith("data:image") || trimmed.length > 300) {
                 WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, trimmed)
             } else {
-                File(trimmed.removePrefix("file://"))
+                resolveBridgeFile(trimmed)
             }
 
             if (savedFile != null && appFolder.isNotBlank()) {
-                val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
+                val widgetRoot = resolveWidgetRootDir()
+                val widgetFile = File(widgetRoot, "$appFolder/widget.json")
+                val rootCanon = widgetRoot.canonicalPath.trimEnd(File.separatorChar) + File.separator
+                if (!widgetFile.canonicalPath.startsWith(rootCanon)) {
+                    return false
+                }
                 val existingJson = if (widgetFile.exists() && widgetFile.canRead()) {
                     try { JSONObject(widgetFile.readText(Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
                 } else {
@@ -651,6 +726,104 @@ class NativeJsBridge(
 
 
     @JavascriptInterface
+    fun updateWidgetCanvasForSlot(base64OrPath: String, targetApp: String? = null, slot: String = "default"): Boolean {
+        return try {
+            val trimmed = base64OrPath.trim()
+            val rawAppFolder = targetApp?.takeIf { it.isNotBlank() } ?: resolveCurrentAppFolder()
+            val appFolder = rawAppFolder.trim()
+            if (appFolder.contains('/') || appFolder.contains('\\') || appFolder == "." || appFolder == ".." || appFolder.contains("..")) {
+                return false
+            }
+            val cleanSlot = slot.trim().lowercase(java.util.Locale.ROOT)
+            val fileName = WidgetCanvasEngine.sanitizeCanvasFileName(
+                when {
+                    cleanSlot == "compact" -> "canvas_compact.png"
+                    cleanSlot == "strip" -> "canvas_strip.png"
+                    cleanSlot.startsWith("widget_") -> "canvas_${cleanSlot}.png"
+                    else -> "canvas.png"
+                }
+            )
+            val savedFile = if (trimmed.startsWith("data:image") || trimmed.length > 300) {
+                WidgetCanvasEngine.saveBase64CanvasToApp(context, appFolder, trimmed, fileName)
+            } else {
+                resolveBridgeFile(trimmed)
+            }
+            if (savedFile != null && appFolder.isNotBlank() && !fileName.startsWith("canvas_widget_")) {
+                val widgetRoot = resolveWidgetRootDir()
+                val widgetFile = File(widgetRoot, "$appFolder/widget.json")
+                if (!explicitWriteAllowed(widgetFile)) return false
+                val existingJson = if (widgetFile.exists() && widgetFile.canRead()) {
+                    try { JSONObject(widgetFile.readText(Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+                } else {
+                    JSONObject().apply {
+                        put("title", currentAppTitleProvider())
+                        put("targetApp", currentAppPathProvider())
+                    }
+                }
+                when (fileName) {
+                    "canvas_compact.png" -> existingJson.put("compactCanvasPath", savedFile.absolutePath)
+                    "canvas_strip.png" -> existingJson.put("stripCanvasPath", savedFile.absolutePath)
+                    else -> existingJson.put("canvasPath", savedFile.absolutePath)
+                }
+                existingJson.put("fullBleed", true)
+                widgetFile.parentFile?.mkdirs()
+                widgetFile.writeText(existingJson.toString(2), Charsets.UTF_8)
+            }
+            WidgetCanvasEngine.invalidateCachesForApp(appFolder)
+            val onlyWidgetId = if (fileName.startsWith("canvas_widget_")) {
+                fileName.removePrefix("canvas_widget_").removeSuffix(".png").toIntOrNull() ?: -1
+            } else -1
+            MiniAppWidgetProvider.updateAllWidgets(
+                context = context,
+                intent = null,
+                onlyAppFolder = appFolder.ifBlank { null },
+                onlyWidgetId = onlyWidgetId
+            )
+            savedFile != null
+        } catch (e: Exception) {
+            Log.e(TAG, "updateWidgetCanvasForSlot failed", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getPinnedWidgets(): String {
+        return try {
+            val folder = resolveCurrentAppFolder()
+            MiniAppWidgetProvider.getPinnedWidgetsJson(context, folder.ifBlank { null })
+        } catch (e: Exception) {
+            "[]"
+        }
+    }
+
+    @JavascriptInterface
+    fun setWidgetAutoRefresh(intervalMs: Long): Boolean {
+        return try {
+            val appFolder = resolveCurrentAppFolder()
+            if (appFolder.isBlank()) return false
+            val widgetFile = File(resolveWidgetRootDir(), "$appFolder/widget.json")
+            if (!explicitWriteAllowed(widgetFile)) return false
+            val existing = if (widgetFile.exists() && widgetFile.canRead()) {
+                try { JSONObject(widgetFile.readText(Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
+            } else {
+                JSONObject().apply {
+                    put("title", currentAppTitleProvider())
+                    put("targetApp", currentAppPathProvider())
+                }
+            }
+            val safe = if (intervalMs > 0L) intervalMs.coerceAtLeast(MiniAppWidgetProvider.MIN_AUTO_REFRESH_MS) else 0L
+            existing.put("refreshIntervalMs", safe)
+            widgetFile.parentFile?.mkdirs()
+            widgetFile.writeText(existing.toString(2), Charsets.UTF_8)
+            MiniAppWidgetProvider.syncAutoRefreshSchedule(context, appFolder, safe)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "setWidgetAutoRefresh failed", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
     fun getWidgetConfig(): String {
         return try {
             val folder = resolveCurrentAppFolder()
@@ -687,6 +860,27 @@ class NativeJsBridge(
             configJsonOrAppName
         } else null
         return MiniAppWidgetProvider.pinAppWidget(context, targetApp, isCompact, configJson)
+    }
+
+    @JavascriptInterface
+    fun pinWidgetSlot(configJsonOrAppName: String? = null, slot: String = "wide"): Boolean {
+        val appPath = currentAppPathProvider()
+        val targetApp = if (!configJsonOrAppName.isNullOrBlank() && !configJsonOrAppName.startsWith("{")) {
+            configJsonOrAppName
+        } else {
+            appPath
+        }
+        val configJson = if (!configJsonOrAppName.isNullOrBlank() && configJsonOrAppName.startsWith("{")) {
+            configJsonOrAppName
+        } else null
+        val cleanSlot = slot.trim().lowercase(java.util.Locale.ROOT)
+        return MiniAppWidgetProvider.pinAppWidget(
+            context = context,
+            appNameOrPath = targetApp,
+            isCompact = cleanSlot == "compact",
+            initialConfigJson = configJson,
+            slot = cleanSlot
+        )
     }
 
     // =========================================================================
@@ -1042,10 +1236,17 @@ class NativeJsBridge(
         return try {
             val file = resolveBridgeFile(filePath)
             if (file.exists() && file.canRead()) {
+                if (file.length() > MAX_TEXT_READ_BYTES) {
+                    Log.w(TAG, "readFile rejected file > 16MB: $filePath (${file.length()} bytes)")
+                    return ""
+                }
                 file.readText(Charsets.UTF_8)
             } else {
                 ""
             }
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "readFile OOM: $filePath", e)
+            ""
         } catch (e: Exception) {
             Log.e(TAG, "readFile error: $filePath", e)
             ""
@@ -1101,7 +1302,7 @@ class NativeJsBridge(
             } else {
                 trimmed
             }
-            if (payload.isBlank()) return false
+            if (payload.isBlank() || payload.length > MAX_BASE64_WRITE_CHARS) return false
             val bytes = Base64.decode(payload, Base64.DEFAULT)
             val file = resolveBridgeFile(filePath)
             file.parentFile?.mkdirs()
@@ -2024,12 +2225,13 @@ class NativeJsBridge(
                 } else {
                     JSONObject()
                 }
-                val method = opts.optString("method", "GET").uppercase().ifBlank { "GET" }
-                val timeoutMs = opts.optLong("timeoutMs", 0L)
+                val method = opts.optString("method", "GET").uppercase(java.util.Locale.US).ifBlank { "GET" }
+                val rawTimeoutMs = opts.optLong("timeoutMs", 0L)
+                val timeoutMs = if (rawTimeoutMs > 0L) rawTimeoutMs.coerceIn(500L, 120_000L) else 0L
                 val bodyStr = if (opts.has("body") && !opts.isNull("body")) opts.optString("body", "") else null
                 val headersObj = opts.optJSONObject("headers")
-                val contentType = headersObj?.optString("Content-Type")
-                    ?: headersObj?.optString("content-type")
+                val contentType = headersObj?.optString("Content-Type")?.takeIf { it.isNotBlank() }
+                    ?: headersObj?.optString("content-type")?.takeIf { it.isNotBlank() }
                     ?: "application/json; charset=utf-8"
 
                 val reqBuilder = Request.Builder().url(url)
@@ -2059,7 +2261,7 @@ class NativeJsBridge(
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     val respHeaders = JSONObject()
                     for (i in 0 until resp.headers.size) {
-                        respHeaders.put(resp.headers.name(i).lowercase(), resp.headers.value(i))
+                        respHeaders.put(resp.headers.name(i).lowercase(java.util.Locale.US), resp.headers.value(i))
                     }
                     val maxBodyBytes = 16L * 1024L * 1024L // 16 MB safety guard
                     val respText = resp.body?.let { body ->
@@ -2567,6 +2769,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun setSystemVolume(level: Double): Boolean {
+        if (!level.isFinite()) return false
         return try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -2593,6 +2796,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun setScreenBrightness(level: Double): Boolean {
+        if (!level.isFinite()) return false
         val target = if (level < 0.0) -1f else level.coerceIn(0.01, 1.0).toFloat()
         mainHandler.post { onSetScreenBrightness(target) }
         return true
@@ -2773,14 +2977,8 @@ class NativeJsBridge(
 
     private fun extractYouTubeVideoId(raw: String): String? {
         val trimmed = raw.trim()
-        val idRegex = Regex("^[A-Za-z0-9_-]{11}$")
-        if (idRegex.matches(trimmed)) return trimmed
-        val patterns = listOf(
-            Regex("[?&]v=([A-Za-z0-9_-]{11})"),
-            Regex("youtu\\.be/([A-Za-z0-9_-]{11})"),
-            Regex("youtube(?:-nocookie)?\\.com/(?:embed|shorts|live)/([A-Za-z0-9_-]{11})")
-        )
-        for (p in patterns) {
+        if (YT_ID_REGEX.matches(trimmed)) return trimmed
+        for (p in YT_URL_PATTERNS) {
             val match = p.find(trimmed)
             if (match != null) return match.groupValues.getOrNull(1)
         }
@@ -2813,6 +3011,7 @@ class NativeJsBridge(
         """.trimIndent()
 
         mainHandler.post {
+            if (webViewProvider() !== wv) return@post
             try {
                 wv.evaluateJavascript(script, null)
             } catch (e: Exception) {

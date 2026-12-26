@@ -20,9 +20,11 @@ const bridge = window.Android || window.MiniApp;
 const appDir = bridge.getAppDir();   // current MiniApp folder
 const dataDir = bridge.getDataDir(); // matching Data/<app_name>/ folder (auto-created)
 
-// Sync text file helpers (for lean IPC / exported files — avoid large state blobs here)
+// Sync text & binary (Base64) file helpers (text read capped at 16 MB; Base64 capped at ~32 MB)
 bridge.writeFile("request.json", JSON.stringify(payload, null, 2));
 const jsonStr = bridge.readFile("response.json");
+const okBin = bridge.writeFileBase64("/sdcard/Pictures/edited.jpg", dataUrlOrBase64); // strips data:...;base64, prefix, creates parent dirs, triggers MediaScanner
+const b64Str = bridge.readFileBase64("/sdcard/Pictures/edited.jpg"); // single-line NO_WRAP, 32 MB cap (returns "" if missing/too large)
 const exists = bridge.fileExists("/sdcard/Download/movie.srt");
 
 // Async Native File Manager (use typeof === "object" guard across bridge versions)
@@ -37,7 +39,9 @@ await bridge.deleteFileAsync("/sdcard/Download/c.txt", false);
 await bridge.deleteRecursiveAsync(`${dataDir}/tmp`);
 
 // Open or share local files natively via FileProvider (content:// URIs, zero Shizuku needed)
-bridge.openFile("/sdcard/Download/video.mp4"); // optional 2nd arg: mimeType
+bridge.openFile("/sdcard/Download/video.mp4"); // optional 2nd arg: mimeType, 3rd arg: optionsJson { packageName?, showChooser?, chooserTitle? }
+bridge.openFile("/sdcard/Download/doc.pdf", "application/pdf", JSON.stringify({ packageName: "com.flyersoft.moonreaderp", showChooser: false }));
+bridge.openExternalUrl("https://example.com", JSON.stringify({ packageName: "com.android.chrome", showChooser: false })); // blocks raw file:// URLs
 bridge.shareFile("/sdcard/Download/photo.jpg", "image/jpeg", "Share Photo");
 bridge.shareFiles(JSON.stringify(["/sdcard/a.jpg", "/sdcard/b.jpg"]));
 

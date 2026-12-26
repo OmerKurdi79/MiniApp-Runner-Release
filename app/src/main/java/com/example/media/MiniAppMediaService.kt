@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
 import com.example.MainActivity
+import com.example.R
 import com.example.WebAppActivity
 import com.example.bridge.LiveMiniAppHostRegistry
 import com.example.util.NotificationEngine
@@ -239,6 +240,7 @@ class MiniAppMediaService : Service() {
 
         const val EXTRA_MEDIA_STATE_JSON = "extra_media_state_json"
 
+        @Volatile private var hasPendingForegroundStart = false
         private val mediaActivelyPlaying = AtomicBoolean(false)
         @Volatile private var activeMediaAppPath: String = ""
         @Volatile private var activeInstance: MiniAppMediaService? = null
@@ -292,6 +294,8 @@ class MiniAppMediaService : Service() {
                 return stopSessionIfOwnedBy(context, state.appPath.ifBlank { defaultAppPath })
             }
 
+            val prevPlaying = mediaActivelyPlaying.get()
+            val prevOwner = activeMediaAppPath
             mediaActivelyPlaying.set(state.isPlaying)
             if (state.appPath.isNotBlank()) {
                 activeMediaAppPath = state.appPath
@@ -304,12 +308,20 @@ class MiniAppMediaService : Service() {
             }
             return try {
                 if (state.isPlaying) {
+                    hasPendingForegroundStart = true
                     ContextCompat.startForegroundService(appCtx, intent)
                 } else {
                     appCtx.startService(intent)
                 }
                 true
             } catch (e: Exception) {
+                if (state.isPlaying) {
+                    hasPendingForegroundStart = false
+                }
+                // Roll back playing state if starting the FGS was rejected so background keep-alive isn't stuck true.
+                mediaActivelyPlaying.set(prevPlaying)
+                activeMediaAppPath = prevOwner
+                notifyPlaybackListeners(prevOwner, prevPlaying)
                 Log.w(TAG, "Unable to start/update MiniAppMediaService", e)
                 false
             }
@@ -322,11 +334,18 @@ class MiniAppMediaService : Service() {
             notifyPlaybackListeners(prevOwner, false)
             val appCtx = context.applicationContext
             return try {
-                val stopIntent = Intent(appCtx, MiniAppMediaService::class.java).apply {
-                    action = ACTION_STOP_SESSION
+                if (!hasPendingForegroundStart) {
+                    val stopIntent = Intent(appCtx, MiniAppMediaService::class.java).apply {
+                        action = ACTION_STOP_SESSION
+                    }
+                    appCtx.stopService(stopIntent)
+                    NotificationManagerCompat.from(appCtx).cancel(NOTIFICATION_ID)
+                } else {
+                    val stopIntent = Intent(appCtx, MiniAppMediaService::class.java).apply {
+                        action = ACTION_STOP_SESSION
+                    }
+                    ContextCompat.startForegroundService(appCtx, stopIntent)
                 }
-                appCtx.stopService(stopIntent)
-                NotificationManagerCompat.from(appCtx).cancel(NOTIFICATION_ID)
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to stop MiniAppMediaService", e)
@@ -410,6 +429,19 @@ class MiniAppMediaService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Satisfy Android O+ startForegroundService() contract immediately before any teardown or disk work.
+        if (hasPendingForegroundStart && !isInForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ensureMediaChannel()
+            val placeholder = NotificationCompat.Builder(this, CHANNEL_MEDIA_ID)
+                .setSmallIcon(R.drawable.ic_status_dot)
+                .setContentTitle("MiniApp Media")
+                .setSilent(true)
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            startMediaForeground(placeholder)
+        }
+
         if (intent != null && Intent.ACTION_MEDIA_BUTTON == intent.action) {
             MediaButtonReceiver.handleIntent(mediaSession, intent)
             return START_NOT_STICKY
@@ -683,6 +715,12 @@ class MiniAppMediaService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed starting foreground mediaPlayback service", e)
             isInForeground = false
+            mediaActivelyPlaying.set(false)
+            activeMediaAppPath = ""
+            releaseWakeLock()
+            stopSelf()
+        } finally {
+            hasPendingForegroundStart = false
         }
     }
 
@@ -694,7 +732,7 @@ class MiniAppMediaService : Service() {
     ): Notification {
         val displayTitle = state.title.ifBlank { state.appTitle.ifBlank { "MiniApp" } }
         val displayArtist = state.artist.ifBlank { state.appTitle.ifBlank { "MiniApp Runner" } }
-        val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.ic_media_play
+        val smallIcon = R.drawable.ic_status_dot
 
         val stopIntent = createTransportPendingIntent(ACTION_STOP_SESSION, 9004)
         val prevIntent = createTransportPendingIntent(ACTION_TRANSPORT_PREV, 9001)
@@ -774,12 +812,21 @@ class MiniAppMediaService : Service() {
         val intent = Intent(this, MiniAppMediaService::class.java).apply {
             this.action = action
         }
-        return PendingIntent.getService(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        return if (action == ACTION_TRANSPORT_PLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            PendingIntent.getService(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
     }
 
     private fun createReturnToMiniAppPendingIntent(state: MediaSessionState): PendingIntent {
@@ -1017,6 +1064,7 @@ class MiniAppMediaService : Service() {
         try {
             NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
         } catch (_: Exception) {}
+        hasPendingForegroundStart = false
         stopSelf()
     }
 }

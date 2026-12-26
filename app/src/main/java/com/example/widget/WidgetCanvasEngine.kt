@@ -1,6 +1,9 @@
 package com.example.widget
 
+import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -15,8 +18,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.media.AudioManager
+import android.os.BatteryManager
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.Base64
@@ -26,10 +32,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import android.util.LruCache
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 data class WidgetHotspot(
     val id: String,
@@ -210,7 +219,12 @@ object WidgetCanvasEngine {
         } catch (_: Exception) {}
     }
 
-    fun saveBase64CanvasToApp(context: Context, appFolder: String, base64OrDataUrl: String): File? {
+    fun saveBase64CanvasToApp(
+        context: Context,
+        appFolder: String,
+        base64OrDataUrl: String,
+        fileName: String = "canvas.png"
+    ): File? {
         return try {
             val cleanBase64 = if (base64OrDataUrl.contains("base64,")) {
                 base64OrDataUrl.substringAfter("base64,")
@@ -220,23 +234,66 @@ object WidgetCanvasEngine {
             val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
             if (bytes.isEmpty()) return null
 
+            val safeFileName = sanitizeCanvasFileName(fileName)
             val runnerPrefs = context.getSharedPreferences("miniapp_runner_prefs", Context.MODE_PRIVATE)
             val rootPath = runnerPrefs.getString("selected_dir", DirectoryScanner.DEFAULT_DIR.absolutePath)
                 ?: DirectoryScanner.DEFAULT_DIR.absolutePath
-            val appDir = if (appFolder.isNotBlank()) {
-                File(rootPath, appFolder)
+            val cleanFolder = appFolder.trim()
+            if (cleanFolder.contains('/') || cleanFolder.contains('\\') || cleanFolder == "." || cleanFolder == ".." || cleanFolder.contains("..")) {
+                return null
+            }
+            val appDir = if (cleanFolder.isNotBlank()) {
+                val rootDir = File(rootPath)
+                val candidate = File(rootDir, cleanFolder)
+                val rootPrefix = rootDir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+                if (!candidate.canonicalPath.startsWith(rootPrefix)) return null
+                candidate
             } else {
                 MiniAppWidgetProvider.DEFAULT_WIDGET_DIR
             }
             appDir.mkdirs()
-            val outFile = File(appDir, "canvas.png")
-            FileOutputStream(outFile).use { it.write(bytes) }
-            invalidateCachesForApp(appFolder)
+            val outFile = File(appDir, safeFileName)
+            val tmpFile = File(appDir, "$safeFileName.tmp")
+            FileOutputStream(tmpFile).use { it.write(bytes) }
+            if (!tmpFile.renameTo(outFile)) {
+                FileOutputStream(outFile).use { it.write(bytes) }
+                tmpFile.delete()
+            }
+            invalidateCachesForApp(cleanFolder)
             outFile
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "OOM saving base64 canvas image", e)
+            null
         } catch (e: Exception) {
             Log.e(TAG, "Failed saving base64 canvas image", e)
             null
         }
+    }
+
+    internal fun sanitizeCanvasFileName(raw: String): String {
+        val t = raw.trim().lowercase(Locale.ROOT)
+        return when {
+            t == "canvas_compact.png" || t == "compact" -> "canvas_compact.png"
+            t == "canvas_strip.png" || t == "strip" -> "canvas_strip.png"
+            t.matches(Regex("^canvas_widget_\\d{1,12}\\.png$")) -> t
+            else -> "canvas.png"
+        }
+    }
+
+    private fun containsRtlText(text: String): Boolean {
+        for (ch in text) {
+            val code = ch.code
+            if (code in 0x0590..0x05FF ||
+                code in 0x0600..0x06FF ||
+                code in 0x0750..0x077F ||
+                code in 0x08A0..0x08FF ||
+                code in 0xFB50..0xFDFF ||
+                code in 0xFE70..0xFEFF
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -253,41 +310,73 @@ object WidgetCanvasEngine {
         config: WidgetConfig,
         widthPx: Int,
         heightPx: Int,
-        isCompact: Boolean
-    ): Bitmap {
+        isCompact: Boolean,
+        appWidgetId: Int = -1,
+        isStrip: Boolean = false
+    ): Bitmap = renderWidgetCanvasBitmapWithBounds(
+        context = context,
+        config = config,
+        widthPx = widthPx,
+        heightPx = heightPx,
+        isCompact = isCompact,
+        appWidgetId = appWidgetId,
+        isStrip = isStrip
+    ).first
+
+    fun renderWidgetCanvasBitmapWithBounds(
+        context: Context,
+        config: WidgetConfig,
+        widthPx: Int,
+        heightPx: Int,
+        isCompact: Boolean,
+        appWidgetId: Int = -1,
+        isStrip: Boolean = false
+    ): Pair<Bitmap, RectF> {
         val safeW = widthPx.coerceIn(200, 1400)
-        val safeH = heightPx.coerceIn(140, 1000)
+        val safeH = heightPx.coerceIn(if (isStrip) 90 else 140, 1400)
+        val density = context.resources.displayMetrics.density.coerceIn(1.0f, 4.0f)
+        val cornerDp = if (config.cornerRadiusDp >= 0f) {
+            config.cornerRadiusDp.coerceIn(0f, 44f)
+        } else {
+            if (isCompact) 20f else 22f
+        }
 
         val output = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val cornerRadius = if (isCompact) 36f else 42f
+        var drawnRect = RectF(0f, 0f, safeW.toFloat(), safeH.toFloat())
 
         val layerBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         try {
             val layerCanvas = Canvas(layerBitmap)
             val contentRect = RectF(0f, 0f, safeW.toFloat(), safeH.toFloat())
 
-            val fullBleedBitmap = resolveFullBleedCanvasBitmap(config, safeW, safeH)
+            val fullBleedBitmap = resolveFullBleedCanvasBitmap(config, safeW, safeH, isCompact, appWidgetId, isStrip)
             val hasCustomElements = config.elementsJson.isNotBlank() && config.elementsJson.trim().startsWith("[")
 
             if (fullBleedBitmap != null) {
-                // 1. 100% Full-Bleed Edge-to-Edge Canvas Rendering (zero letterboxing, zero forced UI overlays)
-                drawFullBleedBitmap(layerCanvas, fullBleedBitmap, safeW, safeH)
+                // 1. 100% Crisp Full-Bleed Canvas Rendering (auto preserves aspect ratio without stretch or crop!)
+                drawnRect = drawFullBleedBitmap(layerCanvas, fullBleedBitmap, safeW, safeH, config.canvasScaleMode)
                 if (hasCustomElements) {
-                    drawDeclarativeElements(layerCanvas, config.elementsJson, safeW.toFloat(), safeH.toFloat(), config)
+                    drawDeclarativeElements(context, layerCanvas, config.elementsJson, safeW.toFloat(), safeH.toFloat(), config)
                 }
             } else if (hasCustomElements) {
                 // 2. Declarative JSON Canvas Layers
                 drawMinimalBackground(layerCanvas, contentRect, config)
-                drawDeclarativeElements(layerCanvas, config.elementsJson, safeW.toFloat(), safeH.toFloat(), config)
+                drawDeclarativeElements(context, layerCanvas, config.elementsJson, safeW.toFloat(), safeH.toFloat(), config)
             } else {
                 // 3. Minimal Typography Card Fallback (clean, modern card with large readable text and generous whitespace)
-                drawMinimalTypographyCard(layerCanvas, safeW.toFloat(), safeH.toFloat(), config, isCompact)
+                drawMinimalTypographyCard(context, layerCanvas, safeW.toFloat(), safeH.toFloat(), config, isCompact)
             }
 
-            // Clip to smooth widget corners
-            val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawRoundRect(contentRect, cornerRadius, cornerRadius, clipPaint)
+            // Clip smoothly to DP-aware corners tightly hugging the actual drawn card bounds
+            val clipTarget = if (fullBleedBitmap != null && !hasCustomElements) drawnRect else contentRect
+            val cornerRadius = (cornerDp * density).coerceIn(0f, min(clipTarget.width(), clipTarget.height()) / 2f)
+            val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            if (cornerRadius > 0.5f) {
+                canvas.drawRoundRect(clipTarget, cornerRadius, cornerRadius, clipPaint)
+            } else {
+                canvas.drawRect(clipTarget, clipPaint)
+            }
             clipPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
             canvas.drawBitmap(layerBitmap, 0f, 0f, clipPaint)
 
@@ -305,43 +394,124 @@ object WidgetCanvasEngine {
             layerBitmap.recycle()
         }
 
-        return output
+        return Pair(output, drawnRect)
     }
 
     /**
-     * Draws the bitmap edge-to-edge covering 100% of the target widget dimensions with zero letterboxing.
-     * If the bitmap aspect ratio is close to the widget aspect ratio (e.g. generated specifically for the widget),
-     * it maps directly edge-to-edge; otherwise it uses center-crop (aspect-fill) so there are never empty bars.
+     * Computes the exact destination rectangle for `scaleMode` (`auto`, `cover`, `fit`, `fill`).
+     * `auto` maps directly edge-to-edge only when aspect ratios are within 6% (no visible distortion);
+     * otherwise fits centered preserving exact 1:1 sharpness and keeping all edge buttons uncropped.
      */
-    private fun drawFullBleedBitmap(canvas: Canvas, src: Bitmap, dstW: Int, dstH: Int) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val srcW = src.width.toFloat().coerceAtLeast(1f)
-        val srcH = src.height.toFloat().coerceAtLeast(1f)
-        val targetW = dstW.toFloat()
-        val targetH = dstH.toFloat()
+    internal fun computeContentRect(
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        scaleMode: String = "auto"
+    ): RectF {
+        val sw = srcW.toFloat().coerceAtLeast(1f)
+        val sh = srcH.toFloat().coerceAtLeast(1f)
+        val tw = dstW.toFloat().coerceAtLeast(1f)
+        val th = dstH.toFloat().coerceAtLeast(1f)
+        val mode = scaleMode.trim().lowercase(Locale.ROOT)
+        val srcRatio = sw / sh
+        val dstRatio = tw / th
+        val nearMatch = kotlin.math.abs(srcRatio - dstRatio) / dstRatio <= 0.06f
 
-        val srcRatio = srcW / srcH
-        val dstRatio = targetW / targetH
-
-        // If aspect ratios are within 20%, map directly edge-to-edge so no edges of a custom canvas are cropped;
-        // otherwise center-crop (aspect-fill) to guarantee zero letterboxing.
-        if (kotlin.math.abs(srcRatio - dstRatio) / dstRatio <= 0.20f) {
-            val srcRect = Rect(0, 0, src.width, src.height)
-            val dstRect = RectF(0f, 0f, targetW, targetH)
-            canvas.drawBitmap(src, srcRect, dstRect, paint)
-        } else {
-            val scale = max(targetW / srcW, targetH / srcH)
-            val scaledW = srcW * scale
-            val scaledH = srcH * scale
-            val left = (targetW - scaledW) / 2f
-            val top = (targetH - scaledH) / 2f
-            val dstRect = RectF(left, top, left + scaledW, top + scaledH)
-            canvas.drawBitmap(src, Rect(0, 0, src.width, src.height), dstRect, paint)
+        return when {
+            mode == "fill" || (mode != "cover" && mode != "fit" && nearMatch) -> {
+                RectF(0f, 0f, tw, th)
+            }
+            mode == "cover" -> {
+                val scale = max(tw / sw, th / sh)
+                val scaledW = sw * scale
+                val scaledH = sh * scale
+                val left = (tw - scaledW) / 2f
+                val top = (th - scaledH) / 2f
+                RectF(left, top, left + scaledW, top + scaledH)
+            }
+            else -> {
+                val scale = min(tw / sw, th / sh)
+                val scaledW = sw * scale
+                val scaledH = sh * scale
+                val left = (tw - scaledW) / 2f
+                val top = (th - scaledH) / 2f
+                RectF(left, top, left + scaledW, top + scaledH)
+            }
         }
     }
 
-    private fun resolveFullBleedCanvasBitmap(config: WidgetConfig, targetW: Int, targetH: Int): Bitmap? {
+    private fun drawFullBleedBitmap(
+        canvas: Canvas,
+        src: Bitmap,
+        dstW: Int,
+        dstH: Int,
+        scaleMode: String = "auto"
+    ): RectF {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        val srcRect = Rect(0, 0, src.width, src.height)
+        val dstRect = computeContentRect(src.width, src.height, dstW, dstH, scaleMode)
+        canvas.drawBitmap(src, srcRect, dstRect, paint)
+        return RectF(
+            dstRect.left.coerceIn(0f, dstW.toFloat()),
+            dstRect.top.coerceIn(0f, dstH.toFloat()),
+            dstRect.right.coerceIn(0f, dstW.toFloat()),
+            dstRect.bottom.coerceIn(0f, dstH.toFloat())
+        )
+    }
+
+    private fun resolveFullBleedCanvasBitmap(
+        config: WidgetConfig,
+        targetW: Int,
+        targetH: Int,
+        isCompact: Boolean,
+        appWidgetId: Int = -1,
+        isStrip: Boolean = false
+    ): Bitmap? {
         val maxDim = max(targetW, targetH)
+        val appDir = resolveTargetAppDir(config.targetApp)
+
+        // 1. Per-widget-ID custom canvas (highest specificity)
+        if (appWidgetId >= 0 && appDir != null && appDir.exists()) {
+            val perWidgetFile = File(appDir, "canvas_widget_$appWidgetId.png")
+            if (perWidgetFile.exists() && perWidgetFile.canRead()) {
+                decodeBitmapSafe(perWidgetFile.absolutePath, maxDim)?.let { return it }
+            }
+        }
+
+        // 2. Strip-specific canvas slot (when rendering 4x1 wide bars)
+        if (isStrip) {
+            if (config.canvasStripData.isNotBlank()) {
+                decodeBitmapSafe(config.canvasStripData, maxDim)?.let { return it }
+            }
+            if (config.canvasStripPath.isNotBlank()) {
+                decodeBitmapSafe(config.canvasStripPath, maxDim)?.let { return it }
+            }
+            if (appDir != null && appDir.exists()) {
+                val stripFile = File(appDir, "canvas_strip.png")
+                if (stripFile.exists() && stripFile.canRead()) {
+                    decodeBitmapSafe(stripFile.absolutePath, maxDim)?.let { return it }
+                }
+            }
+        }
+
+        // 3. Compact-specific canvas slot (when rendering 1x1 / 2x2)
+        if (isCompact) {
+            if (config.canvasCompactData.isNotBlank()) {
+                decodeBitmapSafe(config.canvasCompactData, maxDim)?.let { return it }
+            }
+            if (config.canvasCompactPath.isNotBlank()) {
+                decodeBitmapSafe(config.canvasCompactPath, maxDim)?.let { return it }
+            }
+            if (appDir != null && appDir.exists()) {
+                val compactFile = File(appDir, "canvas_compact.png")
+                if (compactFile.exists() && compactFile.canRead()) {
+                    decodeBitmapSafe(compactFile.absolutePath, maxDim)?.let { return it }
+                }
+            }
+        }
+
+        // 3. Explicit canvasData / canvasPath / imagePath
         if (config.canvasData.isNotBlank()) {
             decodeBitmapSafe(config.canvasData, maxDim)?.let { return it }
         }
@@ -351,21 +521,24 @@ object WidgetCanvasEngine {
         if (config.imagePath.isNotBlank()) {
             decodeBitmapSafe(config.imagePath, maxDim)?.let { return it }
         }
-        // Check automatic `<app_folder>/canvas.png` or `widget.png`
-        if (config.targetApp.isNotBlank()) {
-            val clean = config.targetApp.removePrefix("file://").substringBefore("?").substringBefore("#")
-            val f = File(clean)
-            val dir = if (f.isDirectory) f else f.parentFile
-            if (dir != null && dir.exists()) {
-                for (name in listOf("canvas.png", "widget.png", "widget_canvas.png")) {
-                    val candidate = File(dir, name)
-                    if (candidate.exists() && candidate.canRead()) {
-                        decodeBitmapSafe(candidate.absolutePath, maxDim)?.let { return it }
-                    }
+
+        // 4. Automatic `<app_folder>/canvas.png` or `widget.png`
+        if (appDir != null && appDir.exists()) {
+            for (name in listOf("canvas.png", "widget.png", "widget_canvas.png")) {
+                val candidate = File(appDir, name)
+                if (candidate.exists() && candidate.canRead()) {
+                    decodeBitmapSafe(candidate.absolutePath, maxDim)?.let { return it }
                 }
             }
         }
         return null
+    }
+
+    private fun resolveTargetAppDir(rawTargetApp: String): File? {
+        if (rawTargetApp.isBlank()) return null
+        val clean = rawTargetApp.removePrefix("file://").substringBefore("?").substringBefore("#")
+        val f = File(clean)
+        return if (f.isDirectory) f else f.parentFile
     }
 
     private fun drawMinimalBackground(canvas: Canvas, rect: RectF, config: WidgetConfig) {
@@ -386,7 +559,105 @@ object WidgetCanvasEngine {
      * When a MiniApp only passes basic JSON text, renders a clean, modern card with large readable
      * typography and generous whitespace instead of a crowded dashboard.
      */
+    private data class NativeLiveSnapshot(
+        val batteryPct: Int,
+        val tempC: Double,
+        val voltageV: Double,
+        val charging: Boolean,
+        val ramPct: Int,
+        val ramUsedGb: Double,
+        val ramTotalGb: Double,
+        val volumePct: Int,
+        val time24: String,
+        val time12: String,
+        val dateIso: String,
+        val weekday: String
+    )
+
+    private fun readNativeLiveSnapshot(context: Context): NativeLiveSnapshot {
+        val batIntent = runCatching {
+            context.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val rawLvl = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val batPct = if (rawLvl >= 0 && scale > 0) (rawLvl * 100) / scale else 0
+        val rawTemp = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        val tempC = rawTemp / 10.0
+        val voltV = (batIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0) / 1000.0
+        val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+            ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(mi)
+        val total = mi.totalMem.coerceAtLeast(1L)
+        val used = (mi.totalMem - mi.availMem).coerceAtLeast(0L)
+        val ramPct = ((used.toDouble() * 100.0) / total.toDouble()).roundToInt().coerceIn(0, 100)
+        val ramUsedGb = used.toDouble() / 1_073_741_824.0
+        val ramTotalGb = mi.totalMem.toDouble() / 1_073_741_824.0
+
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val volMax = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
+        val volCur = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+        val volPct = ((volCur.toDouble() / volMax.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+
+        val now = Date()
+        return NativeLiveSnapshot(
+            batteryPct = batPct,
+            tempC = tempC,
+            voltageV = voltV,
+            charging = charging,
+            ramPct = ramPct,
+            ramUsedGb = ramUsedGb,
+            ramTotalGb = ramTotalGb,
+            volumePct = volPct,
+            time24 = SimpleDateFormat("HH:mm", Locale.US).format(now),
+            time12 = SimpleDateFormat("hh:mm", Locale.US).format(now),
+            dateIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now),
+            weekday = SimpleDateFormat("EEEE", Locale.getDefault()).format(now)
+        )
+    }
+
+    private fun resolveNativeTokens(raw: String, snap: NativeLiveSnapshot): String {
+        if (!raw.contains("{{")) return raw
+        return raw
+            .replace("{{battery}}", snap.batteryPct.toString())
+            .replace("{{batteryPct}}", "${snap.batteryPct}%")
+            .replace("{{tempC}}", String.format(Locale.US, "%.1f", snap.tempC))
+            .replace("{{voltageV}}", String.format(Locale.US, "%.2f", snap.voltageV))
+            .replace("{{charging}}", if (snap.charging) "1" else "0")
+            .replace("{{ramPct}}", snap.ramPct.toString())
+            .replace("{{ramUsedGb}}", String.format(Locale.US, "%.1f", snap.ramUsedGb))
+            .replace("{{ramTotalGb}}", String.format(Locale.US, "%.0f", snap.ramTotalGb))
+            .replace("{{volumePct}}", snap.volumePct.toString())
+            .replace("{{volume}}", snap.volumePct.toString())
+            .replace("{{time}}", snap.time24)
+            .replace("{{time12}}", snap.time12)
+            .replace("{{date}}", snap.dateIso)
+            .replace("{{weekday}}", snap.weekday)
+    }
+
+    private fun resolveNumericOrToken(el: JSONObject, key: String, fallbackKey: String?, defaultVal: Float, snap: NativeLiveSnapshot): Float {
+        val raw = when {
+            el.has(key) -> el.opt(key)
+            fallbackKey != null && el.has(fallbackKey) -> el.opt(fallbackKey)
+            else -> return defaultVal
+        }
+        if (raw is String) {
+            val resolved = resolveNativeTokens(raw, snap).trim().removeSuffix("%").trim()
+            return resolved.toFloatOrNull() ?: defaultVal
+        }
+        val d = when {
+            el.has(key) -> el.optDouble(key, Double.NaN)
+            fallbackKey != null -> el.optDouble(fallbackKey, Double.NaN)
+            else -> Double.NaN
+        }
+        return if (d.isNaN()) defaultVal else d.toFloat()
+    }
+
     private fun drawMinimalTypographyCard(
+        context: Context,
         canvas: Canvas,
         w: Float,
         h: Float,
@@ -395,6 +666,15 @@ object WidgetCanvasEngine {
     ) {
         val rect = RectF(0f, 0f, w, h)
         drawMinimalBackground(canvas, rect, config)
+        val needsSnap = config.title.contains("{{") || config.line1.contains("{{") ||
+            config.line2.contains("{{") || config.line3.contains("{{") || config.status.contains("{{")
+        val snap = if (needsSnap) readNativeLiveSnapshot(context) else null
+        fun tok(s: String): String = if (snap != null) resolveNativeTokens(s, snap) else s
+        val effTitle = tok(config.title)
+        val effLine1 = tok(config.line1)
+        val effLine2 = tok(config.line2)
+        val effLine3 = tok(config.line3)
+        val effStatus = tok(config.status)
 
         val accentColor = parseColorSafe(config.accentColor, Color.parseColor("#00D2B4"))
         val statusColor = parseColorSafe(config.statusColor, accentColor)
@@ -413,7 +693,7 @@ object WidgetCanvasEngine {
                 textSize = min(w, h) * 0.095f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            val safeTitle = TextUtils.ellipsize(config.title.uppercase(Locale.US), titlePaint, availW, TextUtils.TruncateAt.END).toString()
+            val safeTitle = TextUtils.ellipsize(effTitle.uppercase(Locale.US), titlePaint, availW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(safeTitle, pad, pad + titlePaint.textSize, titlePaint)
 
             // Large readable primary text in center
@@ -422,7 +702,7 @@ object WidgetCanvasEngine {
                 textSize = min(w, h) * 0.16f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            val primaryText = config.line1.ifBlank { config.title }
+            val primaryText = effLine1.ifBlank { effTitle }
             drawMultilineText(
                 canvas = canvas,
                 text = primaryText,
@@ -434,7 +714,7 @@ object WidgetCanvasEngine {
             )
 
             // Minimal status dot + label at bottom
-            if (config.status.isNotBlank()) {
+            if (effStatus.isNotBlank()) {
                 val dotR = min(w, h) * 0.028f
                 val bottomY = h - pad
                 val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = statusColor }
@@ -445,7 +725,7 @@ object WidgetCanvasEngine {
                     textSize = min(w, h) * 0.085f
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 }
-                canvas.drawText(config.status, pad + dotR * 3.2f, bottomY, stPaint)
+                canvas.drawText(effStatus, pad + dotR * 3.2f, bottomY, stPaint)
             }
             return
         }
@@ -465,13 +745,13 @@ object WidgetCanvasEngine {
         val headerY = padY + headerPaint.textSize
 
         var headerMaxW = availW
-        if (config.status.isNotBlank()) {
+        if (effStatus.isNotBlank()) {
             val statusPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = statusColor
                 textSize = h * 0.072f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            val statusLabel = config.status.uppercase(Locale.US)
+            val statusLabel = effStatus.uppercase(Locale.US)
             val statusW = statusPaint.measureText(statusLabel)
             val dotR = h * 0.02f
             val rightX = w - padX
@@ -483,11 +763,11 @@ object WidgetCanvasEngine {
             headerMaxW = (availW - statusW - dotR * 6f).coerceAtLeast(60f)
         }
 
-        val safeTitle = TextUtils.ellipsize(config.title.uppercase(Locale.US), headerPaint, headerMaxW, TextUtils.TruncateAt.END).toString()
+        val safeTitle = TextUtils.ellipsize(effTitle.uppercase(Locale.US), headerPaint, headerMaxW, TextUtils.TruncateAt.END).toString()
         canvas.drawText(safeTitle, padX, headerY, headerPaint)
 
         // Center Hero Typography (Line 1)
-        val primaryText = config.line1.ifBlank { config.title }
+        val primaryText = effLine1.ifBlank { effTitle }
         val line1Paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = line1Color
             textSize = if (primaryText.length <= 18) h * 0.185f else h * 0.145f
@@ -505,14 +785,14 @@ object WidgetCanvasEngine {
         )
 
         // Secondary subtitle (Line 2) with generous breathing room
-        if (config.line2.isNotBlank()) {
+        if (effLine2.isNotBlank()) {
             val line2Paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = line2Color
                 textSize = h * 0.092f
             }
             drawMultilineText(
                 canvas = canvas,
-                text = config.line2,
+                text = effLine2,
                 paint = line2Paint,
                 x = padX,
                 y = bodyTop + line1Height + h * 0.045f,
@@ -522,12 +802,12 @@ object WidgetCanvasEngine {
         }
 
         // Subtle footer caption (Line 3) at bottom-left if present
-        if (config.line3.isNotBlank()) {
+        if (effLine3.isNotBlank()) {
             val line3Paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = line3Color
                 textSize = h * 0.068f
             }
-            val safeLine3 = TextUtils.ellipsize(config.line3, line3Paint, availW, TextUtils.TruncateAt.END).toString()
+            val safeLine3 = TextUtils.ellipsize(effLine3, line3Paint, availW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(safeLine3, padX, h - padY * 0.75f, line3Paint)
         }
     }
@@ -537,6 +817,7 @@ object WidgetCanvasEngine {
     // =========================================================================
 
     private fun drawDeclarativeElements(
+        context: Context,
         canvas: Canvas,
         elementsJson: String,
         canvasW: Float,
@@ -545,6 +826,7 @@ object WidgetCanvasEngine {
     ) {
         try {
             val arr = JSONArray(elementsJson)
+            val snap = if (elementsJson.contains("{{")) readNativeLiveSnapshot(context) else null
             val defaultAccent = parseColorSafe(config.accentColor, Color.parseColor("#00D2B4"))
 
             for (i in 0 until arr.length()) {
@@ -603,7 +885,11 @@ object WidgetCanvasEngine {
                         } else {
                             val minVal = el.optDouble("min", 0.0).toFloat()
                             val maxVal = el.optDouble("max", 100.0).toFloat().coerceAtLeast(minVal + 1f)
-                            val rawVal = el.optDouble("progress", el.optDouble("value", 50.0)).toFloat()
+                            val rawVal = if (snap != null) {
+                                resolveNumericOrToken(el, "progress", "value", 50f, snap)
+                            } else {
+                                el.optDouble("progress", el.optDouble("value", 50.0)).toFloat()
+                            }
                             val normalizedProgress = ((rawVal - minVal) / (maxVal - minVal) * 100f).coerceIn(0f, 100f)
 
                             val fillColor = parseColorSafe(el.optString("color", ""), defaultAccent)
@@ -655,7 +941,11 @@ object WidgetCanvasEngine {
                         val y = resolveCoordY(el, "y", canvasH, canvasH * 0.5f)
                         val w = resolveCoordX(el, "w", canvasW, canvasW * 0.85f)
                         val h = resolveCoordY(el, "h", canvasH, 16f)
-                        val progress = el.optDouble("progress", el.optDouble("value", 50.0)).toFloat().coerceIn(0f, 100f)
+                        val progress = if (snap != null) {
+                            resolveNumericOrToken(el, "progress", "value", 50f, snap).coerceIn(0f, 100f)
+                        } else {
+                            el.optDouble("progress", el.optDouble("value", 50.0)).toFloat().coerceIn(0f, 100f)
+                        }
                         val radius = h / 2f
 
                         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -702,7 +992,8 @@ object WidgetCanvasEngine {
                     }
 
                     else -> {
-                        val text = el.optString("text", el.optString("value", ""))
+                        val rawText = el.optString("text", el.optString("value", ""))
+                        val text = if (snap != null) resolveNativeTokens(rawText, snap) else rawText
                         if (text.isNotEmpty()) {
                             val x = resolveCoordX(el, "x", canvasW, canvasW * 0.075f)
                             val y = resolveCoordY(el, "y", canvasH, canvasH * 0.5f)
@@ -774,9 +1065,15 @@ object WidgetCanvasEngine {
         maxLines: Int
     ): Float {
         if (text.isBlank() || maxWidth <= 10) return 0f
+        val dirHeuristic = if (containsRtlText(text)) {
+            TextDirectionHeuristics.FIRSTSTRONG_RTL
+        } else {
+            TextDirectionHeuristics.FIRSTSTRONG_LTR
+        }
         val layout = StaticLayout.Builder
             .obtain(text, 0, text.length, paint, maxWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(dirHeuristic)
             .setMaxLines(maxLines)
             .setEllipsize(TextUtils.TruncateAt.END)
             .setIncludePad(false)
@@ -852,6 +1149,20 @@ object WidgetCanvasEngine {
         } else num
     }
 
+    private fun computeSafeInSampleSize(outW: Int, outH: Int, maxDimPx: Int): Int {
+        var sample = 1
+        val safeMax = maxDimPx.coerceAtLeast(128)
+        // Never chop a widget canvas in half below maxDimPx (prevents blurry 480px upscaling!)
+        while ((outW / (sample * 2)) >= safeMax && (outH / (sample * 2)) >= (safeMax / 2)) {
+            sample *= 2
+        }
+        // Hard cap giant photos so memory stays lean on every device
+        while ((outW / sample) > 2560 || (outH / sample) > 2560) {
+            sample *= 2
+        }
+        return sample
+    }
+
     fun decodeBitmapSafe(rawPathOrBase64: String, maxDimPx: Int): Bitmap? {
         val trimmed = rawPathOrBase64.trim()
         if (trimmed.isEmpty()) return null
@@ -866,10 +1177,7 @@ object WidgetCanvasEngine {
                 val bytes = Base64.decode(base64Part, Base64.DEFAULT)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / sample > maxDimPx * 2 || bounds.outHeight / sample > maxDimPx * 2) {
-                    sample *= 2
-                }
+                val sample = computeSafeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
                 BitmapFactory.decodeByteArray(
                     bytes,
                     0,
@@ -890,10 +1198,7 @@ object WidgetCanvasEngine {
 
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)
-                var sample = 1
-                while (bounds.outWidth / sample > maxDimPx * 2 || bounds.outHeight / sample > maxDimPx * 2) {
-                    sample *= 2
-                }
+                val sample = computeSafeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
                 val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
                 if (decoded != null) {
@@ -901,8 +1206,11 @@ object WidgetCanvasEngine {
                 }
                 decoded
             }
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "decodeBitmapSafe OOM (maxDimPx=$maxDimPx)", e)
+            null
         } catch (e: Exception) {
-            Log.w(TAG, "decodeBitmapSafe failed for $rawPathOrBase64", e)
+            Log.w(TAG, "decodeBitmapSafe failed (len=${rawPathOrBase64.length})", e)
             null
         }
     }

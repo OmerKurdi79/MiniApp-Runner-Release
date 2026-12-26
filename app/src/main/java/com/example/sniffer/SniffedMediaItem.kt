@@ -103,6 +103,19 @@ data class BrowserUserscript(
     val isDocumentStart: Boolean
         get() = runAt.equals(RUN_AT_DOCUMENT_START, ignoreCase = true)
 
+    private val compiledPatternRegex: Regex? by lazy {
+        val pattern = urlPattern.trim()
+        if (pattern.isEmpty() || pattern == "*" || pattern == "<all_urls>" || pattern == "*://*/*") {
+            null
+        } else {
+            try {
+                globToRegex(pattern)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     fun matchesUrl(url: String?): Boolean {
         val target = url?.trim().orEmpty()
         val pattern = urlPattern.trim()
@@ -112,11 +125,7 @@ data class BrowserUserscript(
                 target.isEmpty()
         }
         if (target.isEmpty()) return false
-        return try {
-            globToRegex(pattern).containsMatchIn(target)
-        } catch (_: Exception) {
-            false
-        }
+        return compiledPatternRegex?.containsMatchIn(target) ?: false
     }
 
     /**

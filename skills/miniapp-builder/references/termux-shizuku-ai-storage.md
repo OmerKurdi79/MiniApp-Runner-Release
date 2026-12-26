@@ -27,17 +27,21 @@ Reserve Termux strictly for CLI tools Android cannot run natively (`agy`, `yt-dl
 
 ## 2. Elevated Shizuku Shell & Device Diagnostics
 
-Use Shizuku strictly for privileged Android system/ADB operations (`pm`, `settings`, `dumpsys`):
+Use Shizuku strictly for privileged Android system/ADB operations (`pm`, `settings`, `dumpsys`). For simple RAM and battery metrics, use zero-Shizuku `bridge.getMemoryInfo()` / `bridge.getBatteryInfo()` first.
 ```javascript
 if (bridge.isShizukuAvailable() && !bridge.isShizukuPermissionGranted()) {
   bridge.requestShizukuPermission("onShizukuPerm");
 }
-const output = await bridge.runShizukuAsync("pm list packages -3");
+const output = await bridge.runShizukuAsync("pm list packages -3", 30000);
+
+// Stream-filter huge dumpsys output in Kotlin (avoids shell grep & OOM):
+const log = await bridge.runShizukuFilteredAsync("dumpsys batterystats --history", "screen|wake_lock", 2000, 90000);
 
 // Full diagnostics snapshot:
 const info = JSON.parse(bridge.getDeviceInfo());
 // { termuxInstalled, termuxPermissionGranted, termuxReady, shizukuAvailable, shizukuPermissionGranted, ... }
 ```
+- **Runtime Bounds**: Runner closes process `stdin` immediately on spawn (no interactive stdin prompts), caps single lines at `256 KB` against OOM, clamps timeouts to `1s–300s`, and isolates readers on daemon threads so timeouts always return cleanly.
 
 ---
 

@@ -1,6 +1,7 @@
 package com.example.torrent
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -197,6 +198,7 @@ object TorrServerManager {
         cancelPendingIdleShutdown()
 
         synchronized(lock) {
+            val previousPort = activePort
             activePort = port
 
             // If already alive on this port (ours or external), apply requested settings and return immediately
@@ -212,6 +214,8 @@ object TorrServerManager {
 
             val bin = getBinaryFile(context)
             if (!bin.exists() || !bin.isFile) {
+                activePort = previousPort
+                if (!clientKey.isNullOrBlank()) activeClients.remove(clientKey)
                 return buildStartResultJson(
                     ok = false,
                     port = port,
@@ -235,11 +239,15 @@ object TorrServerManager {
                 }
                 val proc = pb.start()
                 processRef.set(proc)
+                if (activeClients.isEmpty()) {
+                    scheduleIdleShutdown()
+                }
                 startLogDrainThread(proc)
 
-                // Fast 50ms localhost readiness polling (shaves ~100-200ms off cold start)
+                // Progressive backoff localhost readiness polling (fast cold start, fewer wakeups)
                 val deadline = System.currentTimeMillis() + 8_000L
                 var ready = false
+                var pollDelayMs = 50L
                 while (System.currentTimeMillis() < deadline) {
                     if (isServerRespondingFast(port)) {
                         ready = true
@@ -249,7 +257,8 @@ object TorrServerManager {
                         break
                     }
                     try {
-                        Thread.sleep(50L)
+                        Thread.sleep(pollDelayMs)
+                        pollDelayMs = (pollDelayMs + 25L).coerceAtMost(200L)
                     } catch (_: InterruptedException) {
                         break
                     }
@@ -257,6 +266,8 @@ object TorrServerManager {
 
                 if (!ready) {
                     destroyProcessLocked()
+                    activePort = previousPort
+                    if (!clientKey.isNullOrBlank()) activeClients.remove(clientKey)
                     return buildStartResultJson(
                         ok = false,
                         port = port,
@@ -400,11 +411,13 @@ object TorrServerManager {
 
     fun clearCacheAndStop(context: Context): Long {
         val (beforeBytes, _) = getCacheStats(context)
-        clearCache(context, null)
         stop()
-        // Also ensure any remaining disk cache files are purged after daemon shutdown
+        // Purge remaining disk cache files only after daemon shutdown to avoid corrupting live handles
         deleteChildrenRecursively(getDefaultCacheDir(context))
         getLegacyCacheDir(context)?.let { deleteChildrenRecursively(it) }
+        synchronized(ownershipLock) {
+            runCatching { File(getConfigDir(context), OWNERSHIP_FILE).delete() }
+        }
         val (afterBytes, _) = getCacheStats(context)
         return (beforeBytes - afterBytes).coerceAtLeast(0L)
     }
@@ -511,12 +524,8 @@ object TorrServerManager {
         cacheDir: File
     ): JSONObject? {
         val baseUrl = getBaseUrl(port)
-        val currentRaw = postJson("$baseUrl/settings", """{"action":"get"}""")
-        val sets = if (!currentRaw.isNullOrBlank()) {
-            runCatching { JSONObject(currentRaw) }.getOrNull() ?: JSONObject()
-        } else {
-            JSONObject()
-        }
+        val currentRaw = postJson("$baseUrl/settings", """{"action":"get"}""") ?: return null
+        val sets = runCatching { JSONObject(currentRaw) }.getOrNull() ?: return null
 
         if (opts.has("cacheSizeMb")) {
             val mb = opts.optLong("cacheSizeMb", 64L).coerceAtLeast(16L)
@@ -719,10 +728,17 @@ object TorrServerManager {
     private fun destroyProcessLocked() {
         val existing = processRef.getAndSet(null) ?: return
         try {
+            runCatching { existing.outputStream.close() }
             existing.destroy()
-            if (isProcessAlive(existing)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (!existing.waitFor(300L, TimeUnit.MILLISECONDS)) {
+                    existing.destroyForcibly()
+                }
+            } else if (isProcessAlive(existing)) {
                 existing.destroyForcibly()
             }
+            runCatching { existing.inputStream.close() }
+            runCatching { existing.errorStream.close() }
         } catch (_: Exception) {
         }
     }

@@ -23,6 +23,8 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.WebAppActivity
+import com.example.bridge.HeadlessMiniAppRunner
+import com.example.bridge.LiveMiniAppHostRegistry
 import com.example.bridge.MiniAppActionPayload
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,7 +66,17 @@ data class RichNotificationConfig(
     val appPath: String = "",
     val appTitle: String = "",
     val dataJson: String = "",
-    val actions: List<RichNotificationAction> = emptyList()
+    val actions: List<RichNotificationAction> = emptyList(),
+    val decorated: Boolean = true,
+    val chronometerTargetMs: Long = 0L,
+    val chronometerCountDown: Boolean = false,
+    val progress: Int = -1,
+    val progressMax: Int = 100,
+    val progressIndeterminate: Boolean = false,
+    val groupKey: String = "",
+    val timeoutMs: Long = 0L,
+    val lowPriority: Boolean = false,
+    val hideAutoLargeIcon: Boolean = false
 )
 
 data class ScheduledNotificationRecord(
@@ -111,8 +123,9 @@ object NotificationEngine {
 
     const val SCHEDULE_PREFS_NAME = "miniapp_scheduled_notifications"
     private const val SCHEDULE_KEY_PREFIX = "schedule_"
-    private const val MAX_NOTIF_BITMAP_W = 900
-    private const val MAX_NOTIF_BITMAP_H = 450
+    private const val MAX_NOTIF_BITMAP_W = 1024
+    private const val MAX_NOTIF_BITMAP_H = 512
+    private const val MAX_NOTIF_BASE64_CHARS = 8 * 1024 * 1024
 
     // Tracks last notify/dismiss timestamp per notification key so Quick Reply cleanup knows if JS refreshed it
     private val mutationTimestamps = ConcurrentHashMap<String, Long>()
@@ -266,11 +279,7 @@ object NotificationEngine {
                 dataJson = ""
             )
             val largeIcon = loadAppIconBitmap(appPath)
-            val safeSmallIcon = if (context.applicationInfo.icon != 0) {
-                context.applicationInfo.icon
-            } else {
-                android.R.drawable.stat_sys_download
-            }
+            val safeSmallIcon = R.drawable.ic_status_dot
 
             val isFinished = !indeterminate && maxProgress > 0 && currentProgress >= maxProgress
             val safeMax = maxProgress.coerceAtLeast(1)
@@ -402,7 +411,17 @@ object NotificationEngine {
                 appPath = appPath,
                 appTitle = appTitle,
                 dataJson = dataJson,
-                actions = actionsList
+                actions = actionsList,
+                decorated = obj.optBoolean("decorated", true),
+                chronometerTargetMs = obj.optLong("chronometerTargetMs", 0L).coerceAtLeast(0L),
+                chronometerCountDown = obj.optBoolean("chronometerCountDown", false),
+                progress = if (obj.has("progress") && !obj.isNull("progress")) obj.optInt("progress", -1) else -1,
+                progressMax = obj.optInt("progressMax", 100).coerceAtLeast(1),
+                progressIndeterminate = obj.optBoolean("progressIndeterminate", false),
+                groupKey = obj.optString("groupKey", "").trim(),
+                timeoutMs = obj.optLong("timeoutMs", 0L).coerceAtLeast(0L),
+                lowPriority = obj.optBoolean("lowPriority", false),
+                hideAutoLargeIcon = obj.optBoolean("hideAutoLargeIcon", false)
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed parsing RichNotificationConfig JSON", e)
@@ -428,7 +447,11 @@ object NotificationEngine {
                 return false
             }
 
-            val channelId = if (config.silent) CHANNEL_SILENT_ID else CHANNEL_ALERTS_ID
+            val channelId = when {
+                config.lowPriority -> CHANNEL_PROGRESS_ID
+                config.silent -> CHANNEL_SILENT_ID
+                else -> CHANNEL_ALERTS_ID
+            }
             val contentIntent = createTapPendingIntent(
                 context = context,
                 notificationId = config.id,
@@ -454,7 +477,33 @@ object NotificationEngine {
                 builder.setSubText(config.subText)
             }
 
-            if (config.silent) {
+            if (config.groupKey.isNotBlank()) {
+                builder.setGroup(config.groupKey)
+            }
+
+            if (config.timeoutMs > 0L) {
+                builder.setTimeoutAfter(config.timeoutMs)
+            }
+
+            if (config.chronometerTargetMs > 0L) {
+                builder.setShowWhen(true)
+                builder.setWhen(config.chronometerTargetMs)
+                builder.setUsesChronometer(true)
+                builder.setChronometerCountDown(config.chronometerCountDown)
+            }
+
+            if (config.progress >= 0 || config.progressIndeterminate) {
+                builder.setProgress(
+                    if (config.progressIndeterminate) 0 else config.progressMax.coerceAtLeast(1),
+                    if (config.progressIndeterminate) 0 else config.progress.coerceIn(0, config.progressMax.coerceAtLeast(1)),
+                    config.progressIndeterminate
+                )
+            }
+
+            if (config.lowPriority) {
+                builder.setSilent(true)
+                builder.setPriority(NotificationCompat.PRIORITY_LOW)
+            } else if (config.silent) {
                 builder.setSilent(true)
                 builder.setPriority(NotificationCompat.PRIORITY_DEFAULT)
             } else {
@@ -464,16 +513,6 @@ object NotificationEngine {
 
             if (config.accentColor.isNotBlank()) {
                 parseColorSafe(config.accentColor)?.let { builder.setColor(it) }
-            }
-
-            // Large icon: explicit largeIcon or app icon fallback
-            val largeIconBitmap = if (config.largeIcon.isNotBlank()) {
-                decodeNotificationBitmap(config.largeIcon, config.appPath, 256, 256)
-            } else {
-                loadAppIconBitmap(config.appPath)
-            }
-            if (largeIconBitmap != null) {
-                builder.setLargeIcon(largeIconBitmap)
             }
 
             // Custom Canvas / Visual Card rendering via RemoteViews with BigPictureStyle fallback
@@ -495,6 +534,17 @@ object NotificationEngine {
                 primaryCardBitmap
             }
 
+            // Large icon: explicit largeIcon, or app icon fallback ONLY when no custom canvas card owns the layout
+            val shouldFallbackIcon = primaryCardBitmap == null && !config.hideAutoLargeIcon
+            val largeIconBitmap = when {
+                config.largeIcon.isNotBlank() -> decodeNotificationBitmap(config.largeIcon, config.appPath, 256, 256)
+                shouldFallbackIcon -> loadAppIconBitmap(config.appPath)
+                else -> null
+            }
+            if (largeIconBitmap != null) {
+                builder.setLargeIcon(largeIconBitmap)
+            }
+
             if (primaryCardBitmap != null) {
                 if (config.style == "bigpicture") {
                     builder.setStyle(
@@ -514,7 +564,9 @@ object NotificationEngine {
                                 expandedCardBitmap ?: primaryCardBitmap
                             )
                         }
-                        builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                        if (config.decorated) {
+                            builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                        }
                         builder.setCustomContentView(collapsedRv)
                         builder.setCustomBigContentView(expandedRv)
                     } catch (rvErr: Exception) {
@@ -727,14 +779,49 @@ object NotificationEngine {
         return arr.toString()
     }
 
-    fun handleScheduledAlarmFired(context: Context, scheduleId: Int) {
-        val record = loadScheduledRecord(context, scheduleId) ?: return
-        showRichNotification(
-            context = context,
-            configJson = record.configJson,
-            defaultAppPath = record.appPath,
-            defaultAppTitle = record.appTitle
-        )
+    fun handleScheduledAlarmFired(
+        context: Context,
+        scheduleId: Int,
+        onAsyncComplete: (() -> Unit)? = null
+    ): Boolean {
+        val record = loadScheduledRecord(context, scheduleId) ?: return false
+        val cfgObj = runCatching { JSONObject(record.configJson) }.getOrNull()
+        val schedMode = cfgObj?.optString("mode", "").orEmpty().trim().lowercase(Locale.ROOT)
+        val triggerActionId = cfgObj?.optString("triggerActionId", "scheduled_refresh").orEmpty().ifBlank { "scheduled_refresh" }
+        var dispatchedAsync = false
+
+        if (schedMode == "headless" && record.appPath.isNotBlank()) {
+            val resolvedUrl = ShortcutHelper.resolveLaunchUrl(context, record.appPath, record.appPath)
+            if (resolvedUrl.isNotBlank()) {
+                val rawData = cfgObj?.opt("data")
+                val dataStr = if (rawData == null || rawData == JSONObject.NULL) "" else rawData.toString()
+                val payload = MiniAppActionPayload(
+                    actionId = triggerActionId,
+                    notificationId = record.id,
+                    notificationTag = cfgObj?.optString("tag", "").orEmpty(),
+                    source = "scheduled_alarm",
+                    dataJson = dataStr,
+                    appPath = resolvedUrl,
+                    appTitle = record.appTitle
+                )
+                if (!LiveMiniAppHostRegistry.dispatchActionToLiveWebView(resolvedUrl, payload.toEventJsonString())) {
+                    dispatchedAsync = true
+                    HeadlessMiniAppRunner.runAction(
+                        context = context,
+                        payload = payload,
+                        timeoutMs = HeadlessMiniAppRunner.DEFAULT_TIMEOUT_MS,
+                        onComplete = { onAsyncComplete?.invoke() }
+                    )
+                }
+            }
+        } else {
+            showRichNotification(
+                context = context,
+                configJson = record.configJson,
+                defaultAppPath = record.appPath,
+                defaultAppTitle = record.appTitle
+            )
+        }
 
         if (record.repeatIntervalMs > 0L) {
             val now = System.currentTimeMillis()
@@ -746,6 +833,7 @@ object NotificationEngine {
         } else {
             removeScheduledRecord(context, scheduleId)
         }
+        return dispatchedAsync
     }
 
     fun rescheduleAll(context: Context) {
@@ -767,8 +855,10 @@ object NotificationEngine {
                     scheduleAlarmForRecord(context, record)
                 }
                 else -> {
-                    // Missed during reboot; fire once if within 24h, then clean up
-                    if (now - record.triggerAtMs <= 24L * 60L * 60L * 1000L) {
+                    // Missed during reboot; fire once if within 24h (skip headless ghost notifications), then clean up
+                    val schedMode = runCatching { JSONObject(record.configJson).optString("mode", "") }
+                        .getOrDefault("").trim().lowercase(Locale.ROOT)
+                    if (schedMode != "headless" && now - record.triggerAtMs <= 24L * 60L * 60L * 1000L) {
                         showRichNotification(
                             context = context,
                             configJson = record.configJson,
@@ -892,11 +982,7 @@ object NotificationEngine {
     }
 
     private fun resolveSmallIcon(context: Context): Int {
-        return if (context.applicationInfo.icon != 0) {
-            context.applicationInfo.icon
-        } else {
-            android.R.drawable.stat_notify_chat
-        }
+        return R.drawable.ic_status_dot
     }
 
     private fun parseColorSafe(hex: String): Int? {
@@ -957,7 +1043,7 @@ object NotificationEngine {
             }
         }
 
-        val reqCode = requestCodeOverride ?: (abs(notificationId) % 400_000 + 50_000)
+        val reqCode = requestCodeOverride ?: (((notificationTag.hashCode() * 31 + notificationId) and 0x7fffffff) % 400_000 + 50_000)
         return PendingIntent.getActivity(
             context,
             reqCode,
@@ -993,6 +1079,7 @@ object NotificationEngine {
                 } else {
                     trimmed
                 }
+                if (base64Part.length > MAX_NOTIF_BASE64_CHARS) return null
                 val bytes = Base64.decode(base64Part, Base64.DEFAULT)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -1024,6 +1111,8 @@ object NotificationEngine {
             } ?: return null
 
             scaleBitmapWithinBounds(decoded, maxW, maxH)
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (e: Exception) {
             Log.w(TAG, "decodeNotificationBitmap failed", e)
             null
@@ -1033,7 +1122,7 @@ object NotificationEngine {
     private fun calculateInSampleSize(srcW: Int, srcH: Int, maxW: Int, maxH: Int): Int {
         var sample = 1
         if (srcW <= 0 || srcH <= 0) return 1
-        while (srcW / (sample * 2) >= maxW || srcH / (sample * 2) >= maxH) {
+        while (srcW / (sample * 2) >= maxW && srcH / (sample * 2) >= maxH) {
             sample *= 2
         }
         return sample

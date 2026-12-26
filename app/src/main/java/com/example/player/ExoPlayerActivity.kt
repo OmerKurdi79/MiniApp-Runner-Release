@@ -282,12 +282,7 @@ class ExoPlayerActivity : ComponentActivity() {
     }
 
     private fun buildPlayer(request: VideoPlayerRequest): ExoPlayer {
-        val okHttpClient = OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(75, TimeUnit.SECONDS)
-            .build()
+        val okHttpClient = VideoOfflineCacheManager.mediaHttpClient
 
         val httpFactory = OkHttpDataSource.Factory(okHttpClient).apply {
             val userAgent = request.headers.entries
@@ -434,16 +429,17 @@ class ExoPlayerActivity : ComponentActivity() {
         super.onStop()
         val isPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         if (!isPip) {
+            cancelPendingRecovery()
             exoPlayer?.pause()
         }
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         cancelPendingRecovery()
         exoPlayer?.removeListener(resilienceListener)
         exoPlayer?.release()
         exoPlayer = null
+        super.onDestroy()
     }
 
     companion object {
@@ -555,16 +551,21 @@ private fun ExoPlayerScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    LaunchedEffect(player) {
-        while (true) {
-            if (!isScrubbing) {
-                val curPos = player.currentPosition.coerceAtLeast(0L)
-                positionMs = curPos
-                onPositionObserved(curPos)
-                val dur = player.duration
-                if (dur > 0L) durationMs = dur
-            }
+    LaunchedEffect(player, isPlaying, effectiveControlsVisible, isScrubbing) {
+        if (!isScrubbing) {
+            val curPos = player.currentPosition.coerceAtLeast(0L)
+            positionMs = curPos
+            onPositionObserved(curPos)
+            val dur = player.duration
+            if (dur > 0L) durationMs = dur
+        }
+        while (isPlaying && effectiveControlsVisible && !isScrubbing) {
             delay(350L)
+            val curPos = player.currentPosition.coerceAtLeast(0L)
+            positionMs = curPos
+            onPositionObserved(curPos)
+            val dur = player.duration
+            if (dur > 0L) durationMs = dur
         }
     }
 

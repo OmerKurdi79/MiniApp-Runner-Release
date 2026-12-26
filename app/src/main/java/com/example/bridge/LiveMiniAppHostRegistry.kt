@@ -171,7 +171,7 @@ object LiveMiniAppHostRegistry {
         val liveWebView = findLiveWebView(targetAppPath) ?: return false
         val script = MiniAppWebScripts.buildActionDispatchScript(actionEventJson)
         val runDispatch = Runnable {
-            val currentWv = findLiveWebView(targetAppPath) ?: liveWebView
+            val currentWv = findLiveWebView(targetAppPath) ?: return@Runnable
             try {
                 currentWv.evaluateJavascript(script, null)
             } catch (e: Exception) {
@@ -214,8 +214,8 @@ object LiveMiniAppHostRegistry {
         val liveWebView = initialHost.webViewRef.get() ?: return false
         val script = MiniAppWebScripts.buildMediaSessionActionScript(action, seekTimeMs)
         val runDispatch = Runnable {
-            val currentHost = findLiveHost(targetAppPath) ?: initialHost
-            val currentWv = currentHost.webViewRef.get() ?: liveWebView
+            val currentHost = findLiveHost(targetAppPath) ?: return@Runnable
+            val currentWv = currentHost.webViewRef.get() ?: return@Runnable
             try {
                 if (action == "play") {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -245,7 +245,7 @@ object LiveMiniAppHostRegistry {
     internal fun matchesAppPath(livePath: String, targetPath: String): Boolean {
         val normLive = normalizePath(livePath)
         val normTarget = normalizePath(targetPath)
-        if (normLive.isBlank() || normTarget.isBlank()) return true
+        if (normLive.isBlank() || normTarget.isBlank()) return false
         if (normLive.equals(normTarget, ignoreCase = true)) return true
 
         val liveFile = File(normLive)

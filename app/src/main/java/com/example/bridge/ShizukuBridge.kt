@@ -149,6 +149,9 @@ object ShizukuBridge {
             }
             Shizuku.requestPermission(SHIZUKU_REQUEST_CODE)
         } catch (e: Throwable) {
+            if (onResult != null) {
+                permissionCallbacks.remove(onResult)
+            }
             Log.e(TAG, "Failed to request Shizuku permission", e)
             onResult?.invoke(SHIZUKU_REQUEST_CODE, PackageManager.PERMISSION_DENIED)
         }
@@ -310,10 +313,31 @@ object ShizukuBridge {
     }
 
     private fun readStreamLines(stream: InputStream, collector: StreamCollector) {
+        val maxLineChars = 256 * 1024 // Guard against unbounded single-line OOM before collector truncation
         BufferedReader(InputStreamReader(stream, Charsets.UTF_8), STREAM_BUFFER_BYTES).use { reader ->
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                collector.consumeLine(line ?: "")
+            val sb = StringBuilder(256)
+            val buf = CharArray(4096)
+            var overflowed = false
+            while (true) {
+                val read = reader.read(buf)
+                if (read < 0) break
+                for (i in 0 until read) {
+                    val ch = buf[i]
+                    if (ch == '\n') {
+                        collector.consumeLine(sb.toString())
+                        sb.setLength(0)
+                        overflowed = false
+                    } else if (ch != '\r' && !overflowed) {
+                        if (sb.length < maxLineChars) {
+                            sb.append(ch)
+                        } else {
+                            overflowed = true
+                        }
+                    }
+                }
+            }
+            if (sb.isNotEmpty()) {
+                collector.consumeLine(sb.toString())
             }
         }
     }
@@ -350,48 +374,66 @@ object ShizukuBridge {
         timeoutMs: Long,
         includeFilterCounts: Boolean = false,
         startNanos: Long = System.nanoTime()
-    ): String = coroutineScope {
-        val outDeferred = async(Dispatchers.IO) {
+    ): String = withContext(Dispatchers.IO) {
+        // Close stdin immediately so non-interactive commands waiting on EOF never stall.
+        try { proc.outputStream.close() } catch (_: Exception) {}
+
+        val done = java.util.concurrent.CountDownLatch(1)
+        val outDone = java.util.concurrent.CountDownLatch(1)
+        val errDone = java.util.concurrent.CountDownLatch(1)
+        val exitCodeRef = java.util.concurrent.atomic.AtomicInteger(-1)
+        val finishedRef = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val outThread = Thread({
             try {
                 readStreamLines(proc.inputStream, stdoutCollector)
             } catch (_: Exception) {
+            } finally {
+                outDone.countDown()
             }
-        }
-        val errDeferred = async(Dispatchers.IO) {
+        }, "Shizuku-Out").apply { isDaemon = true; start() }
+
+        val errThread = Thread({
             try {
                 readStreamLines(proc.errorStream, stderrCollector)
             } catch (_: Exception) {
+            } finally {
+                errDone.countDown()
             }
-        }
-        val waitDeferred = async(Dispatchers.IO) {
+        }, "Shizuku-Err").apply { isDaemon = true; start() }
+
+        val waitThread = Thread({
             try {
-                proc.waitFor()
+                val code = proc.waitFor()
+                exitCodeRef.set(code)
+                finishedRef.set(true)
             } catch (_: InterruptedException) {
-                null
+            } finally {
+                done.countDown()
             }
+        }, "Shizuku-Wait").apply { isDaemon = true; start() }
+
+        val finished = try {
+            done.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) && finishedRef.get()
+        } catch (_: InterruptedException) {
+            false
         }
 
-        val waitResult = withTimeoutOrNull(timeoutMs) {
-            waitDeferred.await()
-        }
-        val finished = waitResult != null
         if (!finished) {
             try { proc.destroy() } catch (_: Exception) {}
             try { proc.inputStream.close() } catch (_: Exception) {}
             try { proc.errorStream.close() } catch (_: Exception) {}
-            waitDeferred.cancel()
-            withTimeoutOrNull(DRAIN_TIMEOUT_MS) {
-                outDeferred.await()
-                errDeferred.await()
-            }
-            outDeferred.cancel()
-            errDeferred.cancel()
+            waitThread.interrupt()
+            try { outDone.await(DRAIN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+            try { errDone.await(DRAIN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+            outThread.interrupt()
+            errThread.interrupt()
         } else {
-            outDeferred.await()
-            errDeferred.await()
+            try { outDone.await(DRAIN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+            try { errDone.await(DRAIN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
         }
 
-        val exitCode = waitResult ?: -1
+        val exitCode = if (finished) exitCodeRef.get() else -1
         val timedOut = !finished
         val stdout = stdoutCollector.snapshot()
         val stderr = stderrCollector.snapshot()
@@ -485,7 +527,12 @@ object ShizukuBridge {
                 put("error", e.message ?: "Execution failed")
             }.toString()
         } finally {
-            try { process?.destroy() } catch (_: Exception) {}
+            process?.let { proc ->
+                try { proc.outputStream.close() } catch (_: Exception) {}
+                try { proc.inputStream.close() } catch (_: Exception) {}
+                try { proc.errorStream.close() } catch (_: Exception) {}
+                try { proc.destroy() } catch (_: Exception) {}
+            }
         }
     }
 

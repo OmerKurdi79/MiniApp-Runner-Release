@@ -17,10 +17,10 @@
         android:id="@+id/widget_canvas_main_tap"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@android:color/transparent"
+        android:background="@drawable/bg_widget_hotspot_ripple"
         android:contentDescription="Open MiniApp" />
 
-    <!-- Dynamic Multi-Button Interactive Hotspots Overlay (8 static slots for full OEM launcher support) -->
+    <!-- Dynamic Multi-Button Interactive Hotspots Overlay (12 static slots for full OEM launcher support) -->
     <FrameLayout
         android:id="@+id/widget_hotspots_container"
         android:layout_width="match_parent"
@@ -28,31 +28,110 @@
         android:background="@android:color/transparent"
         android:clickable="false"
         android:focusable="false"
+        android:layoutDirection="ltr"
         android:visibility="gone">
 
         <FrameLayout android:id="@+id/widget_hotspot_wrap_0" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_0" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_0" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_1" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_1" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_1" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_2" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_2" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_2" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_3" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_3" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_3" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_4" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_4" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_4" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_5" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_5" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_5" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_6" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_6" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_6" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
         </FrameLayout>
         <FrameLayout android:id="@+id/widget_hotspot_wrap_7" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
-            <FrameLayout android:id="@+id/widget_hotspot_btn_7" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/transparent" android:clickable="true" android:focusable="true" />
+            <FrameLayout android:id="@+id/widget_hotspot_btn_7" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_hotspot_wrap_8" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <FrameLayout android:id="@+id/widget_hotspot_btn_8" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_hotspot_wrap_9" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <FrameLayout android:id="@+id/widget_hotspot_btn_9" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_hotspot_wrap_10" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <FrameLayout android:id="@+id/widget_hotspot_btn_10" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_hotspot_wrap_11" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <FrameLayout android:id="@+id/widget_hotspot_btn_11" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top|left" android:background="@drawable/bg_widget_hotspot_ripple" android:clickable="true" android:focusable="true" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Optional Zero-Battery OS-Ticking Live Clock & Countdown Overlays (rendered directly by Launcher!) -->
+    <FrameLayout
+        android:id="@+id/widget_live_overlay_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:clickable="false"
+        android:focusable="false"
+        android:layoutDirection="ltr"
+        android:visibility="gone">
+
+        <FrameLayout android:id="@+id/widget_live_clock_wrap_0" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <TextClock
+                android:id="@+id/widget_live_clock_0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="top|left"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="none"
+                android:includeFontPadding="false"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
+                android:textStyle="bold"
+                android:format12Hour="h:mm"
+                android:format24Hour="HH:mm"
+                android:textColor="#FFFFFFFF"
+                android:textSize="24sp" />
+        </FrameLayout>
+
+        <FrameLayout android:id="@+id/widget_live_clock_wrap_1" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <TextClock
+                android:id="@+id/widget_live_clock_1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="top|left"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="none"
+                android:includeFontPadding="false"
+                android:fontFamily="sans-serif"
+                android:fontFeatureSettings="tnum"
+                android:format12Hour="EEE, MMM d"
+                android:format24Hour="EEE, MMM d"
+                android:textColor="#FFB6BFCE"
+                android:textSize="13sp" />
+        </FrameLayout>
+
+        <FrameLayout android:id="@+id/widget_live_chrono_wrap_0" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="false" android:focusable="false" android:visibility="gone">
+            <Chronometer
+                android:id="@+id/widget_live_chrono_0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="top|left"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="none"
+                android:includeFontPadding="false"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
+                android:textStyle="bold"
+                android:textColor="#FFE6BC72"
+                android:textSize="20sp" />
         </FrameLayout>
     </FrameLayout>
 
