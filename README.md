@@ -12,6 +12,16 @@ No Gradle builds. No 50 MB APKs. No app store gates. No ads. Just drop an `index
 | :---: | :---: | :---: | :---: |
 | <a href="examples/ram-pill/"><img src="examples/ram-pill/screenshots/03-compact-pill.jpg" alt="RAM Pill compact floating overlay" width="185"></a> | <a href="examples/ram-pill/"><img src="examples/ram-pill/screenshots/04-expanded-card.jpg" alt="RAM Pill expanded floating card" width="185"></a> | <a href="examples/mx-lite/"><img src="examples/mx-lite/screenshots/folders.jpg" alt="MX Lite local video and audio player" width="185"></a> | <a href="examples/power-log/"><img src="examples/power-log/screenshots/03-sleep.jpg" alt="Power Log sleep and battery drain tracker" width="185"></a> |
 
+<details>
+<summary><b>Inside the Runner UI (Settings &amp; Storage)</b></summary>
+<br>
+
+| Console Settings | Storage &amp; Backup |
+| :---: | :---: |
+| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" alt="MiniApp Runner Console Settings" width="210"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" alt="MiniApp Runner Storage and Backup" width="210"> |
+
+</details>
+
 > **Status & Philosophy (Read First):**
 > I built this for myself and I'm open-sourcing it **as-is**. I don't have the bandwidth to actively maintain it around feature requests or issues — **forks, PRs, redesigns, and co-maintainers are warmly welcome!** Take the idea, improve it, and make it yours.
 
