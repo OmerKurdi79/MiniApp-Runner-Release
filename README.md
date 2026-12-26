@@ -2,9 +2,15 @@
 
 > **Build a native-powered Android app in 1 minute. Weigh ~100 KB. Edit it in 3 seconds.**
 
+[**Download Latest APK**](https://github.com/OmerKurdi79/MiniApp-Runner-Release/releases/latest) · [**Example MiniApps**](examples/README.md) · [**Bridge API**](docs/BRIDGE_API.md) · [**AI Builder Skill**](skills/miniapp-builder/SKILL.md)
+
 **MiniApp Runner** is an offline-first Android host engine that runs standalone HTML/CSS/JS apps ("MiniApps") from a folder on your device — backed by a deep native Android bridge (`window.Android` / `window.MiniApp`).
 
 No Gradle builds. No 50 MB APKs. No app store gates. No ads. Just drop an `index.html` into `/sdcard/Download/MiniApps/APPs/<name>/`, open it instantly, and tap into Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, floating overlays, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, Termux, and Shizuku.
+
+| [RAM Pill (Floating)](examples/ram-pill/) | [RAM Pill (Expanded)](examples/ram-pill/) | [MX Lite](examples/mx-lite/) | [Power Log](examples/power-log/) |
+| :---: | :---: | :---: | :---: |
+| <a href="examples/ram-pill/"><img src="examples/ram-pill/screenshots/03-compact-pill.jpg" alt="RAM Pill compact floating overlay" width="185"></a> | <a href="examples/ram-pill/"><img src="examples/ram-pill/screenshots/04-expanded-card.jpg" alt="RAM Pill expanded floating card" width="185"></a> | <a href="examples/mx-lite/"><img src="examples/mx-lite/screenshots/folders.jpg" alt="MX Lite local video and audio player" width="185"></a> | <a href="examples/power-log/"><img src="examples/power-log/screenshots/03-sleep.jpg" alt="Power Log sleep and battery drain tracker" width="185"></a> |
 
 > **Status & Philosophy (Read First):**
 > I built this for myself and I'm open-sourcing it **as-is**. I don't have the bandwidth to actively maintain it around feature requests or issues — **forks, PRs, redesigns, and co-maintainers are warmly welcome!** Take the idea, improve it, and make it yours.
@@ -45,21 +51,21 @@ flowchart LR
 ## What's Inside This Repo
 
 ```text
-MiniApp-Runner/
+MiniApp-Runner-Release/
 ├── app/                     # Android app source (Kotlin, Jetpack Compose, Material 3)
 ├── docs/
 │   └── BRIDGE_API.md        # Full JavaScript Bridge reference (window.Android / window.MiniApp)
 ├── examples/
-│   ├── calculator/          # Clean offline calculator MiniApp (~61 KB)
-│   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~128 KB)
-│   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~280 KB code)
-│   ├── command-deck/        # Customizable Shizuku + Termux switch & action deck (~78 KB)
-│   ├── mx-lite/             # Local video & audio player powered by Media3 + FFmpeg (~273 KB)
-│   ├── power-log/           # Battery & screen-off drain tracker via Shizuku (~127 KB)
+│   ├── calculator/          # Clean offline calculator MiniApp (~59 KB)
+│   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~124 KB)
+│   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~281 KB code)
+│   ├── command-deck/        # Customizable Shizuku + Termux switch & action deck (~94 KB code)
+│   ├── mx-lite/             # Local video & audio player powered by Media3 + FFmpeg (~278 KB code)
+│   ├── power-log/           # Battery & screen-off drain tracker via Shizuku (~126 KB code)
 │   └── ram-pill/            # Floating RAM & system monitor overlay (~58 KB code)
 ├── skills/
 │   └── miniapp-builder/     # Reusable SKILL.md + reference guides for AI coding agents
-├── .github/workflows/       # GitHub Actions APK build & release workflow
+├── .github/workflows/       # Manual GitHub Actions APK build & release workflow
 └── LICENSE                  # GPL-3.0
 ```
 
@@ -84,13 +90,16 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 
 ## Quick Start
 
-### 1. Build or Install the Runner
+### 1. Install or Build the Runner
+- **Prebuilt APK (Recommended):** Grab the latest signed release from [**Releases → Latest**](https://github.com/OmerKurdi79/MiniApp-Runner-Release/releases/latest):
+  - `arm64-v8a` — most modern 64-bit phones & tablets
+  - `armeabi-v7a` — older 32-bit phones & Android TV / Google TV boxes
 - **From source (Android Studio / Gradle):**
   ```bash
   ./gradlew assembleDebug
   ```
   *(Note: `debug` builds are universal across ABIs; default `release` builds target `arm64-v8a` and expect `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` if you want embedded TorrServer. Pass `-PincludeArmv7=true` to generate split APKs for both `arm64-v8a` and `armeabi-v7a` — see [`.github/workflows/build.yml`](.github/workflows/build.yml) for the exact CI fetch step.)*
-- **GitHub Actions:** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets to auto-build signed APKs and publish GitHub Releases on push.
+- **GitHub Actions (for forks):** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets, then trigger **Actions → Build Android APK** manually (with optional `include_armv7` split-APK toggle).
 
 ### 2. Run an Example MiniApp
 Copy any folder from `examples/` into your phone's storage (see [**examples/README.md**](examples/README.md) for 1-tap folder-ZIP downloads and exact file lists — you can skip each example's `README.md` and `screenshots/` folder):
