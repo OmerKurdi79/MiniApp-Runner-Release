@@ -94,6 +94,7 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 - **Prebuilt APK (Recommended):** Grab the latest signed release from [**Releases → Latest**](https://github.com/OmerKurdi79/MiniApp-Runner-Release/releases/latest):
   - `arm64-v8a` — most modern 64-bit phones & tablets
   - `armeabi-v7a` — older 32-bit phones & Android TV / Google TV boxes
+- **Auto-updates via Obtainium:** Add `https://github.com/OmerKurdi79/MiniApp-Runner-Release` in [Obtainium](https://github.com/ImranR98/Obtainium) to track and update GitHub Releases automatically.
 - **From source (Android Studio / Gradle):**
   ```bash
   ./gradlew assembleDebug
