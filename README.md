@@ -68,6 +68,7 @@ MiniApp-Runner-Release/
 ├── examples/
 │   ├── calculator/          # Clean offline calculator MiniApp (~59 KB)
 │   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~124 KB)
+│   ├── gallery/             # Pure-native local photo gallery & editor (~171 KB code)
 │   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~281 KB code)
 │   ├── command-deck/        # Customizable Shizuku + Termux switch & action deck (~94 KB code)
 │   ├── mx-lite/             # Local video & audio player powered by Media3 + FFmpeg (~278 KB code)
@@ -117,6 +118,7 @@ Copy any folder from `examples/` into your phone's storage (see [**examples/READ
 ```text
 /sdcard/Download/MiniApps/APPs/calculator/index.html
 /sdcard/Download/MiniApps/APPs/quick-notes/index.html
+/sdcard/Download/MiniApps/APPs/gallery/              # Pure-native photo gallery & editor (see examples/gallery/README.md)
 /sdcard/Download/MiniApps/APPs/agy-pocket/           # Requires Termux + agy CLI (see examples/agy-pocket/README.md)
 /sdcard/Download/MiniApps/APPs/command-deck/         # Shizuku + Termux control deck (see examples/command-deck/README.md)
 /sdcard/Download/MiniApps/APPs/mx-lite/              # Local video & audio player (see examples/mx-lite/README.md)
