@@ -3,7 +3,7 @@
 Thanks for checking out **MiniApp Runner**!
 
 ## Honest Expectations
-I created this tool for my own daily use and decided to open-source it instead of keeping it on one phone. I don't actively take feature requests or guarantee fast issue triage.
+I created this tool for my own daily use and open-sourced it to share with anyone who finds it useful. It is maintained at my own pace, so replies may take a little time — but bug reports, thoughtful ideas, and PRs are always welcome.
 
 If you love the idea:
 - **Fork freely** and take it in your own direction (under GPL-3.0).

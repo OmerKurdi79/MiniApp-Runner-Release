@@ -22,8 +22,8 @@ No Gradle builds. No 50 MB APKs. No app store gates. No ads. Just drop an `index
 
 </details>
 
-> **Status & Philosophy (Read First):**
-> I built this for myself and I'm open-sourcing it **as-is**. I don't have the bandwidth to actively maintain it around feature requests or issues — **forks, PRs, redesigns, and co-maintainers are warmly welcome!** Take the idea, improve it, and make it yours.
+> **Status & Philosophy:**
+> This started as a personal project and is open-sourced **as-is**, maintained at my own pace. Bug reports, ideas, PRs, forks, redesigns, and co-maintainers are all warmly welcome — I just can't promise quick replies on every request.
 
 ---
 
