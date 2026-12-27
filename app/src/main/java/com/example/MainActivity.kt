@@ -26,6 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -56,6 +58,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -110,7 +114,11 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MutedSage
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.StealthBlue
+import com.example.util.NotificationEngine
 import com.example.util.openSettingsSafely
+import com.example.util.rememberIsAndroidTv
+import com.example.util.tvGridColumnCount
+import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 
@@ -225,6 +233,15 @@ fun MainScreen(
     var pendingAllBackupRequest by remember { mutableStateOf<PendingAllBackupRequest?>(null) }
     var pendingRestoreTargetApp by remember { mutableStateOf<MiniAppItem?>(null) }
 
+    val isTv = rememberIsAndroidTv()
+    val lazyListState = rememberLazyListState()
+    val tvCardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val tvHeaderRefreshFocusRequester = remember { FocusRequester() }
+    var hasAppliedInitialTvFocus by remember { mutableStateOf(false) }
+    var lastLaunchedAppId by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreTvFocus by remember { mutableStateOf(false) }
+    var restoreTvFocusTick by remember { mutableIntStateOf(0) }
+
     // Drag-to-reorder live state
     var draggingAppId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -236,6 +253,7 @@ fun MainScreen(
     val totalCommonPermissions = remember { getCommonRuntimePermissions().size }
     var isBatteryUnrestricted by remember { mutableStateOf(checkBatteryUnrestricted(context)) }
     var hasOverlayPermission by remember { mutableStateOf(FloatingOverlayManager.hasOverlayPermission(context)) }
+    var canUseFullScreenIntent by remember { mutableStateOf(NotificationEngine.canUseFullScreenIntent(context)) }
 
     val rootFolderName = remember(selectedFolderPath) {
         File(selectedFolderPath).name.ifBlank { "MiniApps" }
@@ -255,9 +273,13 @@ fun MainScreen(
                 commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
                 isBatteryUnrestricted = checkBatteryUnrestricted(context)
                 hasOverlayPermission = FloatingOverlayManager.hasOverlayPermission(context)
+                canUseFullScreenIntent = NotificationEngine.canUseFullScreenIntent(context)
                 viewModel.refreshIntegrationStatus()
                 if (hasStoragePermission) {
                     viewModel.scanCurrentDirectory(force = false)
+                }
+                if (isTv && pendingRestoreTvFocus && lastLaunchedAppId != null) {
+                    restoreTvFocusTick++
                 }
             }
         }
@@ -334,18 +356,57 @@ fun MainScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
+            val tvColumns = if (isTv) tvGridColumnCount(maxWidth.value) else 1
+            val horizontalPad = if (isTv) 40.dp else 16.dp
+            val maxContentWidth = if (isTv) 1280.dp else 520.dp
+            val listTopPad = if (isTv) 24.dp else 8.dp
+            val listBottomPad = if (isTv) 48.dp else 36.dp
+
+            LaunchedEffect(restoreTvFocusTick, activeMode, localApps, tvColumns) {
+                if (!isTv || !pendingRestoreTvFocus || activeMode != RunnerTopMode.APPS) return@LaunchedEffect
+                val targetId = lastLaunchedAppId ?: return@LaunchedEffect
+                val appIndex = localApps.indexOfFirst { it.id == targetId }
+                if (appIndex < 0) return@LaunchedEffect
+                pendingRestoreTvFocus = false
+                val headerItems = 4 + (if (!hasStoragePermission) 1 else 0)
+                val targetRowIndex = headerItems + (appIndex / tvColumns.coerceAtLeast(1))
+                runCatching { lazyListState.animateScrollToItem(targetRowIndex) }
+                delay(60L)
+                runCatching { tvCardFocusRequesters[targetId]?.requestFocus() }
+            }
+
+            LaunchedEffect(isTv, activeMode, isScanning, localApps.firstOrNull()?.id) {
+                if (!isTv || hasAppliedInitialTvFocus || activeMode != RunnerTopMode.APPS) return@LaunchedEffect
+                if (localApps.isNotEmpty()) {
+                    delay(80L)
+                    val firstId = localApps.first().id
+                    val requester = tvCardFocusRequesters[firstId]
+                    if (requester != null && runCatching { requester.requestFocus() }.isSuccess) {
+                        hasAppliedInitialTvFocus = true
+                    }
+                } else if (!isScanning) {
+                    // Brief wait so an imminent initial scan can still land focus on the first card
+                    delay(250L)
+                    if (!hasAppliedInitialTvFocus && !isScanning && localApps.isEmpty()) {
+                        runCatching { tvHeaderRefreshFocusRequester.requestFocus() }
+                        hasAppliedInitialTvFocus = true
+                    }
+                }
+            }
+
             LazyColumn(
+                state = lazyListState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 520.dp)
-                    .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+                    .widthIn(max = maxContentWidth)
+                    .padding(horizontal = horizontalPad),
+                contentPadding = PaddingValues(top = listTopPad, bottom = listBottomPad),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // 1. Float-on-Black Console Header
@@ -353,10 +414,12 @@ fun MainScreen(
                     MainHeader(
                         isScanning = isScanning,
                         rootFolderName = rootFolderName,
+                        refreshFocusRequester = if (isTv) tvHeaderRefreshFocusRequester else null,
                         onRefresh = { viewModel.scanCurrentDirectory() },
                         onOpenSettings = {
                             commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
                             isBatteryUnrestricted = checkBatteryUnrestricted(context)
+                            canUseFullScreenIntent = NotificationEngine.canUseFullScreenIntent(context)
                             viewModel.refreshIntegrationStatus()
                             showSettingsSheet = true
                         }
@@ -462,12 +525,54 @@ fun MainScreen(
                                     onClearFilter = { viewModel.updateSearchQuery("") }
                                 )
                             }
+                        } else if (isTv && tvColumns > 1) {
+                            val appRows = localApps.chunked(tvColumns)
+                            itemsIndexed(
+                                items = appRows,
+                                key = { rowIdx, row -> "tv_row_${rowIdx}_${row.first().id}" }
+                            ) { _, rowApps ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    for (app in rowApps) {
+                                        val cardReq = tvCardFocusRequesters.getOrPut(app.id) { FocusRequester() }
+                                        MiniAppCard(
+                                            item = app,
+                                            storageUsage = storageOverview.perAppUsage[app.storageId],
+                                            cardFocusRequester = cardReq,
+                                            inTvGrid = true,
+                                            modifier = Modifier.weight(1f),
+                                            onLaunch = {
+                                                lastLaunchedAppId = app.id
+                                                pendingRestoreTvFocus = true
+                                                WebAppActivity.launch(context, app.path, app.title)
+                                            },
+                                            onRename = { appPendingRename = app },
+                                            onPinToHome = { appPendingShortcutPin = app },
+                                            onManageData = {
+                                                viewModel.refreshStorageOverview()
+                                                appPendingManage = app
+                                            }
+                                        )
+                                    }
+                                    repeat(tvColumns - rowApps.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         } else {
                             items(localApps, key = { it.id }) { app ->
+                                val cardReq = if (isTv) tvCardFocusRequesters.getOrPut(app.id) { FocusRequester() } else null
                                 MiniAppCard(
                                     item = app,
                                     storageUsage = storageOverview.perAppUsage[app.storageId],
+                                    cardFocusRequester = cardReq,
                                     onLaunch = {
+                                        if (isTv) {
+                                            lastLaunchedAppId = app.id
+                                            pendingRestoreTvFocus = true
+                                        }
                                         WebAppActivity.launch(context, app.path, app.title)
                                     },
                                     onRename = {
@@ -846,6 +951,7 @@ fun MainScreen(
             totalCommonPermissions = totalCommonPermissions,
             isBatteryUnrestricted = isBatteryUnrestricted,
             hasOverlayPermission = hasOverlayPermission,
+            canUseFullScreenIntent = canUseFullScreenIntent,
             onDismiss = { showSettingsSheet = false },
             onUpdateLaunchDisplayConfig = { viewModel.updateLaunchDisplayConfig(it) },
             onPickFolder = { folderPickerLauncher.launch(null) },
@@ -854,6 +960,7 @@ fun MainScreen(
                 commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
                 isBatteryUnrestricted = checkBatteryUnrestricted(context)
                 hasOverlayPermission = FloatingOverlayManager.hasOverlayPermission(context)
+                canUseFullScreenIntent = NotificationEngine.canUseFullScreenIntent(context)
                 viewModel.refreshIntegrationStatus()
             },
             onGrantTermux = { viewModel.grantTermuxPermission() },
@@ -871,6 +978,9 @@ fun MainScreen(
             },
             onRequestOverlayPermission = {
                 FloatingOverlayManager.requestOverlayPermission(context)
+            },
+            onRequestFullScreenIntent = {
+                NotificationEngine.openFullScreenIntentSettings(context)
             }
         )
     }

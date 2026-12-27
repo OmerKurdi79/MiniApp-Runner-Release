@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -75,8 +76,10 @@ import com.example.formatFileSize
 import com.example.storage.StorageOverview
 import com.example.util.LaunchDisplayConfig
 import com.example.util.rememberIsAndroidTv
+import com.example.util.rememberTvTextEditState
 import com.example.util.tvDpadEscape
 import com.example.util.tvFocusHighlight
+import com.example.util.tvKeyboardGate
 import com.example.ui.theme.BurntAmber
 import com.example.ui.theme.BurntAmberSatinBottom
 import com.example.ui.theme.BurntAmberSatinTop
@@ -106,6 +109,7 @@ fun SettingsModalSheet(
     totalCommonPermissions: Int,
     isBatteryUnrestricted: Boolean,
     hasOverlayPermission: Boolean,
+    canUseFullScreenIntent: Boolean = true,
     onDismiss: () -> Unit,
     onUpdateLaunchDisplayConfig: (LaunchDisplayConfig) -> Unit,
     onPickFolder: () -> Unit,
@@ -117,12 +121,14 @@ fun SettingsModalSheet(
     onOpenStorageTab: () -> Unit,
     onRequestCommonPermissions: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
-    onRequestOverlayPermission: () -> Unit
+    onRequestOverlayPermission: () -> Unit,
+    onRequestFullScreenIntent: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var manualPathInput by remember(selectedFolderPath) { mutableStateOf(selectedFolderPath) }
     val focusManager = LocalFocusManager.current
     val isTv = rememberIsAndroidTv()
+    val manualPathTvEdit = rememberTvTextEditState()
     val pickFolderFocusRequester = remember { FocusRequester() }
     val applyPathFocusRequester = remember { FocusRequester() }
 
@@ -225,9 +231,11 @@ fun SettingsModalSheet(
             OutlinedTextField(
                 value = manualPathInput,
                 onValueChange = { manualPathInput = it },
+                readOnly = manualPathTvEdit.readOnly,
                 label = { Text("Manual Path", color = CraftTextSecondary) },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvKeyboardGate(manualPathTvEdit)
                     .tvDpadEscape(
                         enabled = isTv,
                         focusManager = focusManager,
@@ -236,7 +244,12 @@ fun SettingsModalSheet(
                     ),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (isTv) manualPathTvEdit.stopEditing()
+                        else focusManager.clearFocus()
+                    }
+                ),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
@@ -754,6 +767,47 @@ fun SettingsModalSheet(
                     }
                 }
             )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                SettingsIntegrationRow(
+                    icon = Icons.Default.NotificationsActive,
+                    iconTint = if (canUseFullScreenIntent) MutedSage else BurntAmber,
+                    title = "Full-Screen Alerts",
+                    subtitle = if (canUseFullScreenIntent) {
+                        "Allowed • Lockscreen wake alarms enabled"
+                    } else {
+                        "Not Allowed • Tap Allow for lockscreen wake alarms"
+                    },
+                    subtitleColor = if (canUseFullScreenIntent) MutedSage else BurntAmber,
+                    onClick = if (!canUseFullScreenIntent) onRequestFullScreenIntent else null,
+                    trailing = {
+                        if (!canUseFullScreenIntent) {
+                            CraftSatinButton(
+                                onClick = onRequestFullScreenIntent,
+                                cornerRadius = 9.dp,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .height(34.dp)
+                                    .testTag("allow_fullscreen_intent_button")
+                            ) {
+                                Text(
+                                    text = "Allow",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = BurntAmber,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Full-screen alerts permission granted",
+                                tint = MutedSage,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+            }
         }
     }
 }

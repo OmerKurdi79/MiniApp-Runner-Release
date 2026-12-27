@@ -76,4 +76,14 @@ object RunnerChromeHelper {
             }
         }
     }
+
+    fun setKeepScreenOn(window: Window, enabled: Boolean) {
+        runCatching {
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
 }

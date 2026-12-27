@@ -63,7 +63,9 @@ import com.example.ui.theme.MutedSage
 import com.example.ui.theme.MutedSageInk
 import com.example.ui.theme.StealthBlue
 import com.example.util.rememberIsAndroidTv
+import com.example.util.rememberTvTextEditState
 import com.example.util.tvDpadEscape
+import com.example.util.tvKeyboardGate
 import com.example.ui.theme.StealthBlueTint
 import java.io.File
 
@@ -112,6 +114,8 @@ fun RenameMiniAppDialog(
     val hasChanges = trimmedTitle != item.title || (alsoRenameDisk && effectiveDiskName != currentDiskName)
     val focusManager = LocalFocusManager.current
     val isTv = rememberIsAndroidTv()
+    val titleTvEdit = rememberTvTextEditState()
+    val sourceTvEdit = rememberTvTextEditState()
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
@@ -174,12 +178,19 @@ fun RenameMiniAppDialog(
                             )
                         }
                     },
+                    readOnly = titleTvEdit.readOnly,
                     label = { Text("App Name (HTML <title>)", color = CraftTextSecondary) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (isTv) titleTvEdit.stopEditing()
+                            else focusManager.clearFocus()
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvKeyboardGate(titleTvEdit)
                         .tvDpadEscape(isTv, focusManager)
                         .testTag("rename_title_input"),
                     shape = RoundedCornerShape(14.dp),
@@ -267,6 +278,7 @@ fun RenameMiniAppDialog(
                             userEditedSourceName = true
                             sourceNameInput = it
                         },
+                        readOnly = sourceTvEdit.readOnly,
                         label = {
                             Text(
                                 text = if (item.isFolderApp) "Folder Name on Storage" else "Filename on Storage",
@@ -275,9 +287,15 @@ fun RenameMiniAppDialog(
                         },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (isTv) sourceTvEdit.stopEditing()
+                                else focusManager.clearFocus()
+                            }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvKeyboardGate(sourceTvEdit)
                             .tvDpadEscape(isTv, focusManager)
                             .testTag("rename_source_name_input"),
                         shape = RoundedCornerShape(14.dp),

@@ -109,6 +109,11 @@ app/src/main/java/com/example/
 │   ├── NotificationReceivers.kt     # Action/Reply, Scheduled, BootRestore, and HeadlessAction receivers
 │   ├── LaunchDisplayConfig.kt       # Granular MiniApp launch bar visibility (toolbar/status/nav; Back reveals hidden toolbar)
 │   ├── TvSupport.kt                 # Android TV detection, safe Settings fallback, D-pad focus rings & escape helper
+│   ├── DeviceAuthHelper.kt          # Headless platform BiometricPrompt / KeyguardManager lock gate (no custom UI)
+│   ├── NativeTtsHelper.kt           # Thin lazy-initialized wrapper around Android TextToSpeech
+│   ├── TorchHelper.kt               # Thin CameraManager.setTorchMode helper with cleanup
+│   ├── WallpaperHelper.kt           # Thin WallpaperManager.setStream helper (home/lock/both)
+│   ├── DeviceSensorHelper.kt        # Lightweight throttled SensorManager helper with DisplayManager remapping
 │   └── ShortcutHelper.kt            # Pinned Home Screen shortcut creator with custom icons & deep links
 │
 ├── scanner/
@@ -153,10 +158,14 @@ Place an optional `miniapp.json` next to `index.html` to configure native launch
   "autoPip": false,
   "virtualOrigin": false,
   "disableToolbar": false,
+  "requireAuth": false,
+  "keepScreenOn": false,
   "torrServer": true
 }
 ```
 - `"disableToolbar"`: Set to `true` to keep the Runner toolbar popup completely hidden and exit directly on Back at the root screen (including on fullscreen exit, resume, and TV Menu key).
+- `"requireAuth"`: Set to `true` to gate launch behind Android's built-in biometric / device lock prompt (`USE_BIOMETRIC`, no custom Runner UI).
+- `"keepScreenOn"`: Set to `true` to apply `FLAG_KEEP_SCREEN_ON` for the active `WebAppActivity`.
 - `"torrServer"`: Set to `true` (or an options object `{ "enabled": true, "cacheSizeMb": 512, "useDisk": true, "removeCacheOnDrop": false }`) to **pre-warm embedded TorrServer in parallel on `Dispatchers.IO`** as soon as the MiniApp launches, cutting startup latency dramatically.
 - `"virtualOrigin"`: Serves local MiniApp assets via `https://miniapp.local/` instead of `file:///` (with `Referrer-Policy: strict-origin-when-cross-origin`).
 
@@ -340,6 +349,9 @@ Enqueues background system downloads saved to Android `Downloads` with live syst
 | `getDownloadStatus(downloadId)` | `downloadId: number` | `string` (JSON) | Queries DownloadManager status (`pending`/`running`/`paused`/`successful`/`failed`, `progress`, `bytesDownloaded`, `totalBytes`, `localUri`, `title`, `reason`). |
 | `getDownloadStatusObj(downloadId)` *(JS helper)* | `downloadId: number` | `object` | Parsed JS object version of `getDownloadStatus`. |
 | `cancelDownload(downloadId)` | `downloadId: number` | `boolean` | Cancels and removes the download from Android DownloadManager. |
+| `startResumableDownload(url, fileName?, headersJson?)` | `url`, `fileName?`, `headersJson?` | `string` (JSON) | Opt-in headless HTTP `Range`/`If-Range` download saved via `MediaStore` to `Downloads` with notification Pause/Resume/Cancel controls (`DownloadManager` remains default). |
+| `pauseDownload(id)` / `resumeDownload(id)` / `cancelResumableDownload(id)` | `id: string` | `boolean` | Pauses, resumes, or cancels a resumable download by ID. |
+| `getResumableDownloadStatus(id)` / `listResumableDownloads()` | `id?` | `string` (JSON) | Reads status or lists resumable downloads (`pending`/`downloading`/`paused`/`completed`/`failed`/`cancelled`, `downloadedBytes`, `totalBytes`, `progress`, `localUri`). |
 
 ```js
 const dl = MiniApp.downloadFileEx("https://example.com/video.mp4", "video.mp4", {
@@ -484,6 +496,10 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 | `scheduleNotification(configJson)` | `configJson: string` | `boolean` | Schedules future or recurring notification (or `mode: "headless"` + `triggerActionId` background refresh with `goAsync()`) via `AlarmManager` (persists across reboots). |
 | `cancelScheduledNotification(id)` | `id: number` | `boolean` | Cancels a scheduled notification by ID. |
 | `getScheduledNotifications()` | — | `string` (JSON) | Lists all active scheduled notifications. |
+| `scheduleAlarm(configJson)` / `cancelAlarm(id)` | `configJson` / `id: number` | `boolean` | Schedules/cancels a lockscreen-wake alarm via `setAlarmClock()` + `setFullScreenIntent` directly to the MiniApp's `WebAppActivity` (no hardcoded alarm UI). Supports `audioPath` (headless `AlarmRingService` on `USAGE_ALARM`), `loop`, `vibrate`, `maxDurationMs`, `fullScreen`, `wakeScreen`. |
+| `stopActiveAlarm()` / `isAlarmRinging()` | — | `boolean` | Stops or checks headless `AlarmRingService` `USAGE_ALARM` playback. |
+| `canUseFullScreenIntent()` / `openFullScreenIntentSettings()` | — | `boolean` | Checks/opens Android 14+ full-screen intent permission settings. |
+| `canScheduleExactAlarms()` / `openExactAlarmSettings()` | — | `boolean` | Checks/opens Android 12+ exact alarm permission settings. |
 | `dismissNotification(id)` / `dismissNotification(tag, id)` / `dismissAllNotifications()` | `tag?`, `id?` | `boolean` | Dismisses one or all notifications. |
 | `updateMediaSession(configJson)` / `clearMediaSession()` | `configJson` | `boolean` | Updates or stops native lockscreen `MediaSessionCompat` controls. |
 | `setKeepAlive(enabled)` / `isKeepAliveEnabled()` | `enabled: boolean` | `boolean` | Toggles foreground keep-alive service for backgrounded MiniApps. |
@@ -640,6 +656,12 @@ bridge.scheduleNotification(JSON.stringify({
 | `setOrientation(mode)` | `'landscape'\|'reverse_landscape'\|'portrait'\|'auto'\|'sensor'` | `boolean` | Locks or unlocks screen orientation natively without requiring phone auto-rotate. |
 | `getSystemVolume()` / `setSystemVolume(level)` | `level: 0.0..1.0` | `number` / `boolean` | Reads or sets Android media stream volume natively (`AudioManager.STREAM_MUSIC`, no Shizuku needed). |
 | `getScreenBrightness()` / `setScreenBrightness(level)` | `level: 0.0..1.0` (or `-1` for auto) | `number` / `boolean` | Reads or sets per-window screen brightness without altering global system Auto-Brightness (auto-resets to `-1` when inline player stops if adjusted during playback). |
+| `setKeepScreenOn(enabled)` | `enabled: boolean` | `boolean` | Toggles `FLAG_KEEP_SCREEN_ON` on the active `WebAppActivity` window (also supports `miniapp.json` `"keepScreenOn": true`). |
+| `isDeviceAuthAvailable()` / `authenticateDevice(title?, subtitle?, callbackName?)` | optional `title`, `subtitle`, `callbackName` | `boolean` / `void` | Checks/launches Android's built-in `BiometricPrompt` or `KeyguardManager` lock prompt (`USE_BIOMETRIC`, no custom UI); callback receives `{ ok, authenticated, method, error? }`. Also supports `miniapp.json` `"requireAuth": true`. |
+| `isTtsAvailable()` / `speak(text, lang?, rate?)` / `stopSpeaking()` | `text`, optional `lang` (BCP-47), `rate` (`0.25..3.0`) | `boolean` | Thin wrapper around Android `TextToSpeech` (requires no extra permissions/dependencies; queries `TTS_SERVICE`, cleaned up on destroy). |
+| `hasTorch()` / `setTorch(enabled)` | `enabled: boolean` | `boolean` | Toggles device camera flashlight via `CameraManager.setTorchMode` (no `CAMERA` permission required on API 24+; optional `camera.flash` feature; auto-restored on destroy if turned on by app). |
+| `setWallpaper(filePath, target?)` | `filePath`, optional `'home'\|'lock'\|'both'` | `boolean` | Sets home/lock/both wallpaper via `WallpaperManager` (`SET_WALLPAPER` normal permission; supports `file://`, raw/relative paths, and `content://`). |
+| `startSensor(type, callbackName)` / `stopSensor(type)` / `stopAllSensors()` | `type`: `'accelerometer'\|'gyroscope'\|'light'\|'proximity'\|'magnetometer'\|'orientation'` | `boolean` | Lightweight throttled (~20 Hz) `SensorManager` listener with `DisplayManager` rotation remapping for `orientation`; auto-stopped on `onPause`/`onDestroy`. |
 | `getYouTubeEmbedUrl(videoIdOrUrl, optionsJson?)` / `getYouTubeEmbedUrlEx(videoIdOrUrl, options?)` | YouTube ID or URL, `{ autoplay?, mute?, start?, controls?, loop?, playsinline?, nocookie? }` | `string` | Returns a clean Runner-hosted HTTPS wrapper URL (`https://appassets.androidplatform.net/__embed__/youtube?v=...`) with a valid `Referrer-Policy` header so YouTube `<iframe>` embeds play inside `file://` MiniApps without Error 153 or `browserCreateTab`. |
 | `enterPiP()` / `enterPiP(aspectW, aspectH)` | optional aspect ratio | `boolean` | Enters Picture-in-Picture mode on `WebAppActivity`. |
 | `setAutoPiP(enabled)` / `isInPiP()` | `enabled: boolean` | `void` / `boolean` | Toggles auto-PiP on home navigation / checks PiP state. |
@@ -673,6 +695,6 @@ Reuses the MiniApp's existing `WebView` inside a lightweight `WindowManager` win
 ## Build & Dependency Notes
 - **Tech Stack**: Kotlin, Jetpack Compose (Material 3 AMOLED dark theme), AndroidX WebKit, OkHttp 4, Jetpack Media3 ExoPlayer (`1.8.0` — core, HLS, DASH, OkHttp DataSource, UI), NextLib Media3 FFmpeg Extensions (`io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0` via Maven Central for EAC3/AC3/DTS/TrueHD software decoding), Embedded TorrServer (`YouROK/TorrServer` `arm64-v8a` and optional `armeabi-v7a` fetched in GitHub Actions as `libtorrserver.so`), Shizuku API (`13.1.5`), AndroidX Media (`1.7.0`).
 - **ABI & Packaging Support**: Daily pushes to `main` keep `release` builds filtered strictly to `arm64-v8a` (`ndk.abiFilters += "arm64-v8a"`). Passing `-PincludeArmv7=true` (used on version tags `v*` or manual `workflow_dispatch` with `include_armv7=true`) enables `splits.abi` for `arm64-v8a` and `armeabi-v7a` (`isUniversalApk = false`) to produce two lightweight APKs for phones and 32-bit Android TV devices.
-- **Android TV Support**: Declares `touchscreen` and `leanback` features as `required="false"`, registers `LEANBACK_LAUNCHER` on `MainActivity`, ships `@drawable/tv_banner` (`320×180`), and applies TV-only elevated dark contrast, D-pad focus rings/text-input escape, and safe Settings fallbacks via `TvSupport.kt` with zero mobile overhead.
+- **Android TV Support**: Declares `touchscreen` and `leanback` features as `required="false"`, registers `LEANBACK_LAUNCHER` on `MainActivity`, ships `@drawable/tv_banner` (`320×180`), and applies TV-only elevated dark contrast, overscan-safe horizontal padding (`40.dp`), 16:9 multi-column card grid, focus scale (`1.04f`) + smooth scroll-into-view, last-launched card focus restore on return, `MENU`/long-press OK quick actions sheet, D-pad focus rings/text-input escape, and safe Settings fallbacks via `TvSupport.kt` with zero mobile layout changes.
 - **Versioning**: Managed centrally in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
 

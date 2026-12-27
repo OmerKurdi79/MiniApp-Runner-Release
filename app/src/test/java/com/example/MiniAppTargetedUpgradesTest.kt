@@ -372,4 +372,75 @@ class MiniAppTargetedUpgradesTest {
         File(appDir, "miniapp.json").writeText("{not valid json")
         assertNull(WebAppActivity.parseOptionalManifestForApp(context, appUrl))
     }
+
+    @Test
+    fun `miniapp json strips UTF-8 BOM and falls back to sibling manifest outside selected_dir`() {
+        val appDir = File(tempRoot, "bom_manifest_app").apply { mkdirs() }
+        val indexFile = File(appDir, "index.html").apply { writeText("<html></html>") }
+        File(appDir, "miniapp.json").writeText("\uFEFF{\"disableToolbar\": true, \"fullscreen\": true}")
+        val bomParsed = WebAppActivity.parseOptionalManifestForApp(context, "file://${indexFile.absolutePath}")
+        assertNotNull(bomParsed)
+        assertEquals(true, bomParsed!!.disableToolbar)
+        assertEquals(true, bomParsed.fullscreen)
+
+        // Non-index.html launched outside selected_dir still picks up sibling miniapp.json
+        val externalDir = File(context.cacheDir, "external_tv_app_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val customHtml = File(externalDir, "tv_launcher.html").apply { writeText("<html></html>") }
+            File(externalDir, "miniapp.json").writeText("""{"disableToolbar": true}""")
+            val extParsed = WebAppActivity.parseOptionalManifestForApp(context, "file://${customHtml.absolutePath}")
+            assertNotNull(extParsed)
+            assertEquals(true, extParsed!!.disableToolbar)
+        } finally {
+            externalDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `disableToolbar blocks toolbar reveal on back and forces hidden toolbar state`() {
+        // With disableToolbar = true, Back must never reveal toolbar even if hideRunnerToolbar = true
+        assertFalse(
+            WebAppActivity.shouldRevealToolbarOnBack(
+                inPipMode = false,
+                isToolbarDisabledByManifest = true,
+                hideRunnerToolbar = true,
+                isToolbarTemporarilyRevealed = false
+            )
+        )
+        // With disableToolbar = false and hideRunnerToolbar = true, Back still reveals toolbar once
+        assertTrue(
+            WebAppActivity.shouldRevealToolbarOnBack(
+                inPipMode = false,
+                isToolbarDisabledByManifest = false,
+                hideRunnerToolbar = true,
+                isToolbarTemporarilyRevealed = false
+            )
+        )
+        assertFalse(
+            WebAppActivity.shouldRevealToolbarOnBack(
+                inPipMode = false,
+                isToolbarDisabledByManifest = false,
+                hideRunnerToolbar = true,
+                isToolbarTemporarilyRevealed = true
+            )
+        )
+
+        // Toolbar stays strictly hidden whenever disableToolbar = true, even if revealed flag were set
+        assertTrue(
+            WebAppActivity.shouldHideToolbar(
+                isTrueImmersive = false,
+                isToolbarDisabledByManifest = true,
+                hideRunnerToolbar = false,
+                isToolbarTemporarilyRevealed = true
+            )
+        )
+        assertFalse(
+            WebAppActivity.shouldHideToolbar(
+                isTrueImmersive = false,
+                isToolbarDisabledByManifest = false,
+                hideRunnerToolbar = false,
+                isToolbarTemporarilyRevealed = false
+            )
+        )
+    }
 }

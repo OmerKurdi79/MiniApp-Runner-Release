@@ -18,6 +18,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -69,6 +70,7 @@ import com.example.runner.VirtualOriginHelper
 import com.example.runner.VirtualOriginHelper.VirtualOriginMapping
 import com.example.sniffer.SnifferBrowserController
 import com.example.storage.MiniAppStorageManager
+import com.example.util.DeviceAuthHelper
 import com.example.util.LaunchDisplayConfig
 import com.example.util.ShortcutHelper
 import com.example.util.isAndroidTv
@@ -92,6 +94,7 @@ class WebAppActivity : ComponentActivity() {
         const val EXTRA_PENDING_ACTION_JSON = "extra_pending_action_json"
         const val EXTRA_DISMISS_NOTIFICATION_ON_LAUNCH = "extra_dismiss_notification_on_launch"
         const val EXTRA_RESTORE_FROM_OVERLAY = "extra_restore_from_overlay"
+        const val EXTRA_WAKE_LOCKSCREEN = "extra_wake_lockscreen"
 
         fun createLaunchIntent(
             context: Context,
@@ -167,6 +170,27 @@ class WebAppActivity : ComponentActivity() {
             manifest: MiniAppManifestConfig?
         ): Boolean =
             VirtualOriginHelper.shouldUseVirtualOrigin(realAppUrl, manifest)
+
+        internal fun shouldRevealToolbarOnBack(
+            inPipMode: Boolean,
+            isToolbarDisabledByManifest: Boolean,
+            hideRunnerToolbar: Boolean,
+            isToolbarTemporarilyRevealed: Boolean
+        ): Boolean =
+            !inPipMode &&
+                !isToolbarDisabledByManifest &&
+                hideRunnerToolbar &&
+                !isToolbarTemporarilyRevealed
+
+        internal fun shouldHideToolbar(
+            isTrueImmersive: Boolean,
+            isToolbarDisabledByManifest: Boolean,
+            hideRunnerToolbar: Boolean,
+            isToolbarTemporarilyRevealed: Boolean
+        ): Boolean =
+            isTrueImmersive ||
+                isToolbarDisabledByManifest ||
+                (hideRunnerToolbar && !isToolbarTemporarilyRevealed)
 
         fun launch(
             context: Context,
@@ -244,6 +268,23 @@ class WebAppActivity : ComponentActivity() {
     private var mediaPlaybackListener: ((String, Boolean) -> Unit)? = null
     private var cachedSafeTopPx = 0
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var isAuthPassedForApp = false
+    private var isAuthPromptInFlight = false
+    private var authGateCancellation: CancellationSignal? = null
+    private var pendingDeviceAuthCallback: ((Boolean, String, String) -> Unit)? = null
+    private val deviceCredentialLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingDeviceAuthCallback
+        pendingDeviceAuthCallback = null
+        if (callback != null) {
+            if (result.resultCode == Activity.RESULT_OK) {
+                callback(true, "device_credential", "")
+            } else {
+                callback(false, "cancelled", "Authentication cancelled")
+            }
+        }
+    }
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -281,6 +322,7 @@ class WebAppActivity : ComponentActivity() {
         lastScreenWidthDp = resources.configuration.screenWidthDp
         lastScreenHeightDp = resources.configuration.screenHeightDp
 
+        applyLockscreenWakeFlags(intent)
         extractIntentTarget(intent)
 
         ShizukuBridge.initListeners(this)
@@ -419,7 +461,16 @@ class WebAppActivity : ComponentActivity() {
                 }
                 true
             },
-            isOverlayActiveProvider = { FloatingOverlayManager.isOwnedBy(this) }
+            isOverlayActiveProvider = { FloatingOverlayManager.isOwnedBy(this) },
+            onSetKeepScreenOn = { enabled ->
+                if (!isFinishing && !isDestroyed) {
+                    RunnerChromeHelper.setKeepScreenOn(window, enabled)
+                }
+            },
+            isDeviceAuthAvailableProvider = { DeviceAuthHelper.isDeviceAuthAvailable(this) },
+            onAuthenticateDevice = { title, subtitle, callback ->
+                launchDeviceAuthPrompt(title, subtitle, callback)
+            }
         )
 
         keepAliveEnabled = MiniAppKeepAliveService.registerIfEnabled(this, appPath, initialTitle)
@@ -461,7 +512,9 @@ class WebAppActivity : ComponentActivity() {
         updateTaskDescription(initialTitle, appPath)
         setupBackNavigation()
         setupWebView()
-        loadApp()
+        if (!maybeGateLaunchWithDeviceAuth()) {
+            loadApp()
+        }
     }
 
     private fun shouldKeepAliveInBackground(): Boolean {
@@ -608,13 +661,20 @@ class WebAppActivity : ComponentActivity() {
     private var cachedManifestConfig: MiniAppManifestConfig? = null
 
     private fun getOrLoadManifest(path: String): MiniAppManifestConfig? {
+        val realPath = toRealAppUrl(path).ifBlank { path }
         synchronized(manifestLock) {
-            if (path != cachedManifestPath) {
-                val loaded = parseOptionalManifestForApp(this, path)
-                cachedManifestConfig = loaded
-                cachedManifestPath = path
+            if (realPath == cachedManifestPath && cachedManifestConfig != null) {
+                return cachedManifestConfig
             }
-            return cachedManifestConfig
+            val loaded = parseOptionalManifestForApp(this, realPath)
+            if (loaded != null) {
+                cachedManifestConfig = loaded
+                cachedManifestPath = realPath
+            } else if (realPath != cachedManifestPath) {
+                cachedManifestConfig = null
+                cachedManifestPath = ""
+            }
+            return loaded
         }
     }
 
@@ -645,8 +705,14 @@ class WebAppActivity : ComponentActivity() {
         launchDisplayConfig = latestConfig
         isToolbarDisabledByManifest = manifest?.disableToolbar == true
         isToolbarTemporarilyRevealed = false
+        if (isToolbarDisabledByManifest && ::topBarCard.isInitialized && topBarCard.visibility != View.GONE) {
+            topBarCard.visibility = View.GONE
+        }
         if (!inPipMode && !isFullscreen && customView == null) {
             applyCurrentChromeState(force = true)
+        }
+        if (manifest?.keepScreenOn == true) {
+            RunnerChromeHelper.setKeepScreenOn(window, true)
         }
         if (manifest?.fullscreen == true && !inPipMode && !isFullscreen) {
             toggleFullscreen(true)
@@ -659,6 +725,7 @@ class WebAppActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyLockscreenWakeFlags(intent)
         val previousBaseUrl = appPath.substringBefore("?").substringBefore("#")
         val incomingSharedText = intent.getStringExtra(EXTRA_SHARED_TEXT)
             ?: intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -701,6 +768,11 @@ class WebAppActivity : ComponentActivity() {
             }
             if (intent.action == Intent.ACTION_VIEW && !restoreFromOverlay) {
                 applyLaunchFullscreenPref()
+            } else if (isToolbarDisabledByManifest && ::topBarCard.isInitialized) {
+                isToolbarTemporarilyRevealed = false
+                if (topBarCard.visibility != View.GONE) {
+                    topBarCard.visibility = View.GONE
+                }
             }
         } else {
             // Reset per-app transient state when switching to a different MiniApp in the same Activity.
@@ -712,8 +784,12 @@ class WebAppActivity : ComponentActivity() {
             }
             autoPipEnabled = false
             isFullscreen = false
+            isAuthPassedForApp = false
+            RunnerChromeHelper.setKeepScreenOn(window, false)
             applyLaunchFullscreenPref()
-            loadApp()
+            if (!maybeGateLaunchWithDeviceAuth()) {
+                loadApp()
+            }
         }
     }
 
@@ -743,6 +819,9 @@ class WebAppActivity : ComponentActivity() {
 
     override fun onPause() {
         isActivityResumed = false
+        if (::nativeBridge.isInitialized) {
+            nativeBridge.stopAllSensors()
+        }
         MiniAppStorageManager.flushAllPendingAsync()
         super.onPause()
         webView?.let { LiveMiniAppHostRegistry.markForeground(it, false) }
@@ -924,6 +1003,20 @@ class WebAppActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "enterPictureInPictureMode failed", e)
             false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyLockscreenWakeFlags(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_WAKE_LOCKSCREEN, false) != true) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
         }
     }
 
@@ -1185,7 +1278,6 @@ class WebAppActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN &&
-            isTvDevice &&
             !isFinishing &&
             !isDestroyed &&
             !FloatingOverlayManager.isOwnedBy(this) &&
@@ -1194,27 +1286,35 @@ class WebAppActivity : ComponentActivity() {
             !isFullscreen &&
             ::topBarCard.isInitialized
         ) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_MENU -> {
-                    if (topBarCard.visibility != View.VISIBLE) {
-                        if (isToolbarDisabledByManifest) return super.dispatchKeyEvent(event)
-                        isToolbarTemporarilyRevealed = true
-                        applyCurrentChromeState(force = false)
-                        topBarCard.post { if (!isFinishing && !isDestroyed) focusFirstToolbarButton() }
-                        return true
-                    }
-                    if (focusFirstToolbarButton()) return true
+            if (isToolbarDisabledByManifest) {
+                isToolbarTemporarilyRevealed = false
+                if (topBarCard.visibility != View.GONE) {
+                    topBarCard.visibility = View.GONE
                 }
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    val activeWeb = webView
-                    val focused = currentFocus
-                    val focusInsideWeb = activeWeb != null &&
-                        (focused === activeWeb || (focused != null && isDescendantOf(focused, activeWeb)))
-                    if (topBarCard.visibility == View.VISIBLE &&
-                        focusInsideWeb &&
-                        !activeWeb.canScrollVertically(-1)
-                    ) {
+                return super.dispatchKeyEvent(event)
+            }
+            if (isTvDevice) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_MENU -> {
+                        if (topBarCard.visibility != View.VISIBLE) {
+                            isToolbarTemporarilyRevealed = true
+                            applyCurrentChromeState(force = false)
+                            topBarCard.post { if (!isFinishing && !isDestroyed) focusFirstToolbarButton() }
+                            return true
+                        }
                         if (focusFirstToolbarButton()) return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        val activeWeb = webView
+                        val focused = currentFocus
+                        val focusInsideWeb = activeWeb != null &&
+                            (focused === activeWeb || (focused != null && isDescendantOf(focused, activeWeb)))
+                        if (topBarCard.visibility == View.VISIBLE &&
+                            focusInsideWeb &&
+                            !activeWeb.canScrollVertically(-1)
+                        ) {
+                            if (focusFirstToolbarButton()) return true
+                        }
                     }
                 }
             }
@@ -1281,9 +1381,12 @@ class WebAppActivity : ComponentActivity() {
     private fun isTrueImmersiveMode(): Boolean = isFullscreen || inPipMode || customView != null
 
     private fun effectiveHideToolbar(): Boolean =
-        isTrueImmersiveMode() ||
-            isToolbarDisabledByManifest ||
-            (launchDisplayConfig.hideRunnerToolbar && !isToolbarTemporarilyRevealed)
+        shouldHideToolbar(
+            isTrueImmersive = isTrueImmersiveMode(),
+            isToolbarDisabledByManifest = isToolbarDisabledByManifest,
+            hideRunnerToolbar = launchDisplayConfig.hideRunnerToolbar,
+            isToolbarTemporarilyRevealed = isToolbarTemporarilyRevealed
+        )
 
     private fun effectiveHideStatusBar(): Boolean = isTrueImmersiveMode() || launchDisplayConfig.hideStatusBar
 
@@ -1327,6 +1430,9 @@ class WebAppActivity : ComponentActivity() {
             applyWindowChromeState(desired, previous)
         }
 
+        if (isToolbarDisabledByManifest) {
+            isToolbarTemporarilyRevealed = false
+        }
         if (::topBarCard.isInitialized) {
             val targetTopBarVis = if (effectiveHideToolbar()) View.GONE else View.VISIBLE
             if (topBarCard.visibility != targetTopBarVis) {
@@ -1363,11 +1469,12 @@ class WebAppActivity : ComponentActivity() {
         }
         val nextRevealed = if (enabled || isToolbarDisabledByManifest) false else isToolbarTemporarilyRevealed
         val targetTopBarVis = if (
-            enabled ||
-                inPipMode ||
-                customView != null ||
-                isToolbarDisabledByManifest ||
-                (launchDisplayConfig.hideRunnerToolbar && !nextRevealed)
+            shouldHideToolbar(
+                isTrueImmersive = enabled || inPipMode || customView != null,
+                isToolbarDisabledByManifest = isToolbarDisabledByManifest,
+                hideRunnerToolbar = launchDisplayConfig.hideRunnerToolbar,
+                isToolbarTemporarilyRevealed = nextRevealed
+            )
         ) {
             View.GONE
         } else {
@@ -1806,10 +1913,13 @@ class WebAppActivity : ComponentActivity() {
                     toggleFullscreen(false)
                 } else if (webView?.canGoBack() == true) {
                     webView?.goBack()
-                } else if (!inPipMode &&
-                    !isToolbarDisabledByManifest &&
-                    launchDisplayConfig.hideRunnerToolbar &&
-                    !isToolbarTemporarilyRevealed
+                } else if (
+                    shouldRevealToolbarOnBack(
+                        inPipMode = inPipMode,
+                        isToolbarDisabledByManifest = isToolbarDisabledByManifest,
+                        hideRunnerToolbar = launchDisplayConfig.hideRunnerToolbar,
+                        isToolbarTemporarilyRevealed = isToolbarTemporarilyRevealed
+                    )
                 ) {
                     isToolbarTemporarilyRevealed = true
                     applyCurrentChromeState(force = false)
@@ -1897,6 +2007,9 @@ class WebAppActivity : ComponentActivity() {
         if (::snifferBrowserController.isInitialized) {
             snifferBrowserController.destroy()
         }
+        authGateCancellation?.cancel()
+        authGateCancellation = null
+        pendingDeviceAuthCallback = null
         if (::nativeBridge.isInitialized) {
             nativeBridge.cleanup()
         }
@@ -1905,6 +2018,64 @@ class WebAppActivity : ComponentActivity() {
         filePathCallback = null
         destroyWebView()
         super.onDestroy()
+    }
+
+    private fun launchDeviceAuthPrompt(
+        title: String,
+        subtitle: String,
+        onResult: (Boolean, String, String) -> Unit
+    ) {
+        authGateCancellation?.cancel()
+        authGateCancellation = null
+        pendingDeviceAuthCallback = null
+        authGateCancellation = DeviceAuthHelper.authenticate(
+            activity = this,
+            title = title,
+            subtitle = subtitle,
+            onLaunchCredentialIntent = { intent ->
+                try {
+                    pendingDeviceAuthCallback = onResult
+                    deviceCredentialLauncher.launch(intent)
+                    true
+                } catch (e: Exception) {
+                    pendingDeviceAuthCallback = null
+                    Log.w(TAG, "Failed launching device credential prompt", e)
+                    false
+                }
+            },
+            onResult = onResult
+        )
+    }
+
+    private fun maybeGateLaunchWithDeviceAuth(): Boolean {
+        val manifest = getOrLoadManifest(appPath)
+        if (manifest?.requireAuth != true || isAuthPassedForApp) return false
+        if (!DeviceAuthHelper.isDeviceAuthAvailable(this)) {
+            Log.w(TAG, "requireAuth enabled but no device lock/biometric is configured; proceeding")
+            return false
+        }
+        if (isAuthPromptInFlight) return true
+        isAuthPromptInFlight = true
+        if (::webViewContainer.isInitialized) {
+            webViewContainer.visibility = View.INVISIBLE
+        }
+        launchDeviceAuthPrompt(
+            title = initialTitle.ifBlank { "Unlock MiniApp" },
+            subtitle = "Confirm device lock or biometric to open"
+        ) { authenticated, _, _ ->
+            isAuthPromptInFlight = false
+            if (isFinishing || isDestroyed) return@launchDeviceAuthPrompt
+            if (authenticated) {
+                isAuthPassedForApp = true
+                if (::webViewContainer.isInitialized) {
+                    webViewContainer.visibility = View.VISIBLE
+                }
+                loadApp()
+            } else {
+                finish()
+            }
+        }
+        return true
     }
 
     private fun resetWindowBrightnessIfOverridden(force: Boolean = false) {

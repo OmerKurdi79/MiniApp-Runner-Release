@@ -1,10 +1,15 @@
 package com.example.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -96,8 +102,10 @@ import com.example.ui.theme.StealthBlueSatinBottom
 import com.example.ui.theme.StealthBlueSatinTop
 import com.example.ui.theme.StealthBlueTint
 import com.example.util.rememberIsAndroidTv
+import com.example.util.rememberTvTextEditState
 import com.example.util.tvDpadEscape
 import com.example.util.tvFocusHighlight
+import com.example.util.tvKeyboardGate
 import java.io.File
 import java.util.Locale
 
@@ -109,6 +117,7 @@ private val CardIconShape = RoundedCornerShape(14.dp)
 fun MainHeader(
     isScanning: Boolean,
     rootFolderName: String,
+    refreshFocusRequester: FocusRequester? = null,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -172,7 +181,12 @@ fun MainHeader(
         ) {
             CraftIconAction(
                 onClick = onRefresh,
-                modifier = Modifier.testTag("header_refresh_button")
+                modifier = Modifier
+                    .then(
+                        if (refreshFocusRequester != null) Modifier.focusRequester(refreshFocusRequester)
+                        else Modifier
+                    )
+                    .testTag("header_refresh_button")
             ) {
                 if (isScanning) {
                     CircularProgressIndicator(
@@ -212,12 +226,15 @@ fun SearchBarComponent(
 ) {
     val focusManager = LocalFocusManager.current
     val isTv = rememberIsAndroidTv()
+    val tvEdit = rememberTvTextEditState()
 
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
+        readOnly = tvEdit.readOnly,
         modifier = Modifier
             .fillMaxWidth()
+            .tvKeyboardGate(tvEdit)
             .tvDpadEscape(isTv, focusManager)
             .testTag("search_input"),
         placeholder = {
@@ -249,7 +266,12 @@ fun SearchBarComponent(
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                if (isTv) tvEdit.stopEditing()
+                else focusManager.clearFocus()
+            }
+        ),
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
@@ -263,11 +285,15 @@ fun SearchBarComponent(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniAppCard(
     item: MiniAppItem,
     storageUsage: MiniAppStorageUsage?,
     isSelected: Boolean = false,
+    cardFocusRequester: FocusRequester? = null,
+    inTvGrid: Boolean = false,
+    modifier: Modifier = Modifier,
     onLaunch: () -> Unit,
     onRename: () -> Unit,
     onPinToHome: () -> Unit,
@@ -282,11 +308,43 @@ fun MiniAppCard(
     val customIconBitmap = rememberMiniAppIcon(item.iconPath)
     val isTv = rememberIsAndroidTv()
     val runButtonFocusRequester = remember { FocusRequester() }
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
     var cardIsFocused by remember { mutableStateOf(false) }
+    var longPressTriggered by remember { mutableStateOf(false) }
+    val tvScale by animateFloatAsState(
+        targetValue = if (isTv && cardIsFocused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "tv_card_focus_scale"
+    )
+
+    if (isTv) {
+        LaunchedEffect(cardIsFocused) {
+            if (cardIsFocused) {
+                runCatching { bringIntoViewRequester.bringIntoView() }
+            }
+        }
+    }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isTv) {
+                    Modifier
+                        .zIndex(if (cardIsFocused) 2f else 0f)
+                        .graphicsLayer {
+                            scaleX = tvScale
+                            scaleY = tvScale
+                        }
+                        .bringIntoViewRequester(bringIntoViewRequester)
+                        .then(
+                            if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester)
+                            else Modifier
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .craftSurface(
                 cornerRadius = 25.dp,
                 leftAccentColor = if (isSelected) MutedSage else null
@@ -298,17 +356,45 @@ fun MiniAppCard(
                         .onPreviewKeyEvent { event ->
                             if (!cardIsFocused) return@onPreviewKeyEvent false
                             when (event.key) {
+                                Key.Menu -> {
+                                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                        onManageData()
+                                    }
+                                    true
+                                }
                                 Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
-                                    if (event.type == KeyEventType.KeyUp) {
-                                        onLaunch()
+                                    when (event.type) {
+                                        KeyEventType.KeyDown -> {
+                                            if (event.nativeKeyEvent.repeatCount == 0) {
+                                                longPressTriggered = false
+                                            }
+                                            if (!longPressTriggered &&
+                                                (event.nativeKeyEvent.isLongPress || event.nativeKeyEvent.repeatCount >= 4)
+                                            ) {
+                                                longPressTriggered = true
+                                                onManageData()
+                                            }
+                                        }
+                                        KeyEventType.KeyUp -> {
+                                            val wasLongPress = longPressTriggered
+                                            longPressTriggered = false
+                                            if (!wasLongPress) {
+                                                onLaunch()
+                                            }
+                                        }
+                                        else -> Unit
                                     }
                                     true
                                 }
                                 Key.DirectionRight -> {
-                                    if (event.type == KeyEventType.KeyDown) {
-                                        runCatching { runButtonFocusRequester.requestFocus() }
+                                    if (inTvGrid) {
+                                        false
+                                    } else {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            runCatching { runButtonFocusRequester.requestFocus() }
+                                        }
+                                        true
                                     }
-                                    true
                                 }
                                 else -> false
                             }

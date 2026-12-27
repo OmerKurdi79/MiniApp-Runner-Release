@@ -10,11 +10,13 @@ import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusDirection
@@ -27,6 +29,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MutedSage
@@ -101,6 +104,80 @@ fun Modifier.tvFocusHighlight(
 }
 
 /**
+ * Keeps text fields read-only while scrolling/navigating with a D-pad on Android TV so the
+ * soft keyboard never pops up until the user explicitly presses OK/Enter on the field.
+ * Strict no-op on phones/tablets.
+ */
+class TvTextEditState(val isTv: Boolean) {
+    var isEditing by mutableStateOf(false)
+        internal set
+
+    val readOnly: Boolean
+        get() = isTv && !isEditing
+
+    fun startEditing() {
+        if (isTv) isEditing = true
+    }
+
+    fun stopEditing() {
+        if (isTv) isEditing = false
+    }
+}
+
+@Composable
+fun rememberTvTextEditState(): TvTextEditState {
+    val isTv = rememberIsAndroidTv()
+    val state = remember(isTv) { TvTextEditState(isTv) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var wasEditing by remember(isTv) { mutableStateOf(false) }
+
+    if (isTv) {
+        LaunchedEffect(state.isEditing) {
+            if (state.isEditing) {
+                wasEditing = true
+                // Wait one frame so readOnly=false commits before requesting the IME.
+                withFrameNanos { }
+                keyboardController?.show()
+            } else if (wasEditing) {
+                wasEditing = false
+                keyboardController?.hide()
+            }
+        }
+    }
+
+    return state
+}
+
+/**
+ * Intercepts OK/Enter on Android TV when [state] is not yet editing so the field enters edit mode
+ * and opens the keyboard only on explicit user confirmation, resetting when focus leaves.
+ * Strict no-op on phones/tablets.
+ */
+fun Modifier.tvKeyboardGate(state: TvTextEditState): Modifier {
+    if (!state.isTv) return this
+    return this
+        .onFocusChanged { focusState ->
+            if (!focusState.isFocused && state.isEditing) {
+                state.stopEditing()
+            }
+        }
+        .onPreviewKeyEvent { event ->
+            if (!state.isEditing &&
+                (event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter ||
+                    event.key == Key.DirectionCenter)
+            ) {
+                if (event.type == KeyEventType.KeyUp) {
+                    state.startEditing()
+                }
+                true
+            } else {
+                false
+            }
+        }
+}
+
+/**
  * Allows Android TV D-pad Up/Down presses to move cleanly out of single-line text fields
  * without dropping focus outside the current dialog/sheet. Uses explicit target
  * [FocusRequester]s when provided, falling back to geometric direction then Next/Previous.
@@ -145,3 +222,12 @@ fun Modifier.tvDpadEscape(
 
 @Composable
 fun rememberIsAndroidTv(): Boolean = LocalIsAndroidTv.current
+
+/**
+ * Computes TV-friendly grid columns for 16:9 screens while staying single-column on compact widths.
+ */
+internal fun tvGridColumnCount(maxWidthDp: Float): Int = when {
+    maxWidthDp >= 960f -> 3
+    maxWidthDp >= 600f -> 2
+    else -> 1
+}

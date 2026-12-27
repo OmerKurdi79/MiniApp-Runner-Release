@@ -1,6 +1,7 @@
 package com.example.manifest
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.example.storage.MiniAppStorageManager
 import org.json.JSONObject
@@ -18,6 +19,8 @@ data class MiniAppManifestConfig(
     val autoPip: Boolean? = null,
     val virtualOrigin: Boolean? = null,
     val disableToolbar: Boolean? = null,
+    val requireAuth: Boolean? = null,
+    val keepScreenOn: Boolean? = null,
     val torrServer: Boolean? = null,
     val torrServerOptionsJson: String? = null
 )
@@ -25,6 +28,23 @@ data class MiniAppManifestConfig(
 object MiniAppManifestLoader {
     private const val TAG = "MiniAppManifestLoader"
     private const val MAX_MANIFEST_BYTES = 256L * 1024L
+    private const val UTF8_BOM = "\uFEFF"
+
+    private fun canonicalOrAbsolute(file: File): File = try {
+        file.canonicalFile
+    } catch (_: Exception) {
+        file.absoluteFile
+    }
+
+    private fun resolveParentDir(localPathOrFileUrl: String): File? {
+        val decoded = Uri.decode(
+            localPathOrFileUrl.removePrefix("file://").substringBefore("?").substringBefore("#")
+        ).trim()
+        if (decoded.isBlank()) return null
+        val target = canonicalOrAbsolute(File(decoded))
+        val dir = if (target.isDirectory) target else target.parentFile ?: return null
+        return dir.takeIf { it.exists() && it.isDirectory }
+    }
 
     fun parseOptionalManifestForApp(
         context: Context,
@@ -38,21 +58,26 @@ object MiniAppManifestLoader {
             return null
         }
         val identity = MiniAppStorageManager.resolveIdentity(context, trimmed)
-        if (!identity.isFolderApp || identity.appRootPath.isBlank()) return null
-
-        val appDir = try {
-            File(identity.appRootPath).canonicalFile
-        } catch (_: Exception) {
-            File(identity.appRootPath).absoluteFile
-        }
-        if (!appDir.exists() || !appDir.isDirectory) return null
+        val appDir = if (identity.isFolderApp && identity.appRootPath.isNotBlank()) {
+            canonicalOrAbsolute(File(identity.appRootPath)).takeIf { it.exists() && it.isDirectory }
+        } else {
+            null
+        } ?: resolveParentDir(trimmed) ?: return null
 
         val manifestFile = File(appDir, "miniapp.json")
-        if (!manifestFile.exists() || !manifestFile.isFile || !manifestFile.canRead()) return null
-        if (manifestFile.length() > MAX_MANIFEST_BYTES) return null
+        if (!manifestFile.exists() || !manifestFile.isFile) return null
+        if (!manifestFile.canRead()) {
+            Log.w(TAG, "miniapp.json exists but cannot be read: ${manifestFile.path}")
+            return null
+        }
+        if (manifestFile.length() > MAX_MANIFEST_BYTES) {
+            Log.w(TAG, "Ignoring oversized miniapp.json (${manifestFile.length()} bytes): ${manifestFile.path}")
+            return null
+        }
 
         return try {
-            val json = JSONObject(manifestFile.readText(Charsets.UTF_8))
+            val rawText = manifestFile.readText(Charsets.UTF_8).removePrefix(UTF8_BOM)
+            val json = JSONObject(rawText)
             val torrObj = json.optJSONObject("torrServer")
             val torrEnabled = when {
                 torrObj != null -> torrObj.optBoolean("enabled", true)
@@ -74,6 +99,8 @@ object MiniAppManifestLoader {
                     else -> null
                 },
                 disableToolbar = if (json.has("disableToolbar")) json.optBoolean("disableToolbar", false) else null,
+                requireAuth = if (json.has("requireAuth")) json.optBoolean("requireAuth", false) else null,
+                keepScreenOn = if (json.has("keepScreenOn")) json.optBoolean("keepScreenOn", false) else null,
                 torrServer = torrEnabled,
                 torrServerOptionsJson = torrObj?.toString()
             )

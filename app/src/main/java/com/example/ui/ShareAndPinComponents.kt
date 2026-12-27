@@ -65,8 +65,10 @@ import com.example.ui.theme.CraftTextMuted
 import com.example.ui.theme.CraftTextPrimary
 import com.example.ui.theme.CraftTextSecondary
 import com.example.util.rememberIsAndroidTv
+import com.example.util.rememberTvTextEditState
 import com.example.util.tvDpadEscape
 import com.example.util.tvFocusHighlight
+import com.example.util.tvKeyboardGate
 import com.example.ui.theme.MutedSage
 import com.example.ui.theme.MutedSageTint
 import com.example.ui.theme.StealthBlue
@@ -84,6 +86,7 @@ fun RenameShortcutDialog(
     val customIconBitmap = rememberMiniAppIcon(item.iconPath)
     val focusManager = LocalFocusManager.current
     val isTv = rememberIsAndroidTv()
+    val shortcutTvEdit = rememberTvTextEditState()
     val liveWidgetFocusRequester = remember { FocusRequester() }
 
     AlertDialog(
@@ -147,12 +150,19 @@ fun RenameShortcutDialog(
                 OutlinedTextField(
                     value = shortcutName,
                     onValueChange = { shortcutName = it },
+                    readOnly = shortcutTvEdit.readOnly,
                     label = { Text("Shortcut Label", color = CraftTextSecondary) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (isTv) shortcutTvEdit.stopEditing()
+                            else focusManager.clearFocus()
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvKeyboardGate(shortcutTvEdit)
                         .tvDpadEscape(
                             enabled = isTv,
                             focusManager = focusManager,
@@ -242,6 +252,8 @@ fun ShareTargetSelectorSheet(
 
     val focusManager = LocalFocusManager.current
     val isTv = rememberIsAndroidTv()
+    val payloadTvEdit = rememberTvTextEditState()
+    val filterTvEdit = rememberTvTextEditState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -308,6 +320,7 @@ fun ShareTargetSelectorSheet(
             OutlinedTextField(
                 value = editablePayload,
                 onValueChange = { editablePayload = it },
+                readOnly = payloadTvEdit.readOnly,
                 label = {
                     Text(
                         text = if (!sharedSubject.isNullOrBlank()) "Shared Payload ($sharedSubject)" else "Shared Text / URL",
@@ -317,11 +330,13 @@ fun ShareTargetSelectorSheet(
                 maxLines = 3,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvKeyboardGate(payloadTvEdit)
+                    .tvDpadEscape(enabled = isTv && !payloadTvEdit.isEditing, focusManager = focusManager)
                     .testTag("shared_payload_input"),
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = CraftDeepWell,
-                    unfocusedContainerColor = CraftDeepWell,
+                    focusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
+                    unfocusedContainerColor = if (isTv) Color(0xFF141923) else CraftDeepWell,
                     focusedBorderColor = MutedSage,
                     unfocusedBorderColor = CraftBorder,
                     focusedTextColor = CraftTextPrimary,
@@ -334,6 +349,7 @@ fun ShareTargetSelectorSheet(
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
+                    readOnly = filterTvEdit.readOnly,
                     placeholder = { Text("Filter MiniApps…", color = CraftTextMuted, fontSize = 13.sp) },
                     leadingIcon = {
                         Icon(
@@ -345,9 +361,15 @@ fun ShareTargetSelectorSheet(
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (isTv) filterTvEdit.stopEditing()
+                            else focusManager.clearFocus()
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvKeyboardGate(filterTvEdit)
                         .tvDpadEscape(isTv, focusManager),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(

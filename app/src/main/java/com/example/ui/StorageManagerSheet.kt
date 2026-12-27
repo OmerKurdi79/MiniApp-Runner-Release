@@ -126,8 +126,10 @@ import androidx.compose.material.icons.filled.StopCircle
 import com.example.storage.CachedVideoItemInfo
 import com.example.storage.OrphanedHeavyDataDir
 import com.example.util.rememberIsAndroidTv
+import com.example.util.rememberTvTextEditState
 import com.example.util.tvDpadEscape
 import com.example.util.tvFocusHighlight
+import com.example.util.tvKeyboardGate
 
 private enum class StorageSortMode {
     SAVED_DATA,
@@ -1256,6 +1258,7 @@ fun StorageConsoleSection(
         var moveBusy by remember { mutableStateOf(false) }
         val focusManager = LocalFocusManager.current
         val isTv = rememberIsAndroidTv()
+        val pathTvEdit = rememberTvTextEditState()
         AlertDialog(
             onDismissRequest = { if (!moveBusy) showBackupFolderDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1269,13 +1272,20 @@ fun StorageConsoleSection(
                     androidx.compose.material3.OutlinedTextField(
                         value = pathText,
                         onValueChange = { pathText = it },
+                        readOnly = pathTvEdit.readOnly,
                         singleLine = true,
                         enabled = !moveBusy,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (isTv) pathTvEdit.stopEditing()
+                                else focusManager.clearFocus()
+                            }
+                        ),
                         label = { Text("Folder Path") },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvKeyboardGate(pathTvEdit)
                             .tvDpadEscape(isTv, focusManager)
                     )
                     Row(
@@ -1321,6 +1331,8 @@ fun StorageConsoleSection(
         var retentionText by remember { mutableStateOf(autoCfg.retentionLimit.toString()) }
         val focusManager = LocalFocusManager.current
         val isTv = rememberIsAndroidTv()
+        val customHoursTvEdit = rememberTvTextEditState()
+        val retentionTvEdit = rememberTvTextEditState()
         AlertDialog(
             onDismissRequest = { showAutoBackupDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1343,24 +1355,38 @@ fun StorageConsoleSection(
                         androidx.compose.material3.OutlinedTextField(
                             value = customHoursText,
                             onValueChange = { customHoursText = it.filter { ch -> ch.isDigit() } },
+                            readOnly = customHoursTvEdit.readOnly,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (isTv) customHoursTvEdit.stopEditing()
+                                    else focusManager.clearFocus()
+                                }
+                            ),
                             label = { Text("Interval (hours)") },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tvKeyboardGate(customHoursTvEdit)
                                 .tvDpadEscape(isTv, focusManager)
                         )
                     }
                     androidx.compose.material3.OutlinedTextField(
                         value = retentionText,
                         onValueChange = { retentionText = it.filter { ch -> ch.isDigit() } },
+                        readOnly = retentionTvEdit.readOnly,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (isTv) retentionTvEdit.stopEditing()
+                                else focusManager.clearFocus()
+                            }
+                        ),
                         label = { Text("Keep last N backups") },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvKeyboardGate(retentionTvEdit)
                             .tvDpadEscape(isTv, focusManager)
                     )
                 }

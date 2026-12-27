@@ -120,6 +120,7 @@ object NotificationEngine {
     const val CHANNEL_ALERTS_ID = "miniapp_heads_up_alerts_v2"
     const val CHANNEL_SILENT_ID = "miniapp_silent_cards_v1"
     const val CHANNEL_PROGRESS_ID = "miniapp_live_progress_v2"
+    const val CHANNEL_ALARM_ID = "miniapp_alarm_wake_v1"
 
     const val SCHEDULE_PREFS_NAME = "miniapp_scheduled_notifications"
     private const val SCHEDULE_KEY_PREFIX = "schedule_"
@@ -177,9 +178,21 @@ object NotificationEngine {
                 setShowBadge(false)
             }
 
+            val alarmChannel = NotificationChannel(
+                CHANNEL_ALARM_ID,
+                "MiniApp Full-Screen Alarms",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Silent high-priority lockscreen wake alarms (audio handled by alarm service or MiniApp)"
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+
             nm.createNotificationChannel(alertsChannel)
             nm.createNotificationChannel(silentChannel)
             nm.createNotificationChannel(progressChannel)
+            nm.createNotificationChannel(alarmChannel)
         }
     }
 
@@ -192,6 +205,77 @@ object NotificationEngine {
         } else {
             true
         }
+    }
+
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.canUseFullScreenIntent() == true
+        } else {
+            true
+        }
+    }
+
+    fun openFullScreenIntentSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        val intent = Intent(
+            android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+            Uri.parse("package:${context.packageName}")
+        )
+        return openSettingsSafely(context, listOf(intent))
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            am?.canScheduleExactAlarms() == true
+        } else {
+            true
+        }
+    }
+
+    fun openExactAlarmSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val intent = Intent(
+            android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            Uri.parse("package:${context.packageName}")
+        )
+        return openSettingsSafely(context, listOf(intent))
+    }
+
+    internal fun isAlarmRecordConfig(cfgObj: JSONObject?): Boolean {
+        if (cfgObj == null) return false
+        val mode = cfgObj.optString("mode", "").trim().lowercase(Locale.ROOT)
+        return mode == "alarm" ||
+            cfgObj.optBoolean("fullScreen", false) ||
+            cfgObj.optBoolean("wakeScreen", false) ||
+            cfgObj.optBoolean("useAlarmClock", false)
+    }
+
+    fun buildWakeWebAppPendingIntent(
+        context: Context,
+        notificationId: Int,
+        appPath: String,
+        appTitle: String,
+        actionEventJson: String,
+        requestCode: Int
+    ): PendingIntent {
+        val intent = WebAppActivity.createLaunchIntent(
+            context = context,
+            path = appPath,
+            title = appTitle
+        ).apply {
+            putExtra(WebAppActivity.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(WebAppActivity.EXTRA_PENDING_ACTION_JSON, actionEventJson)
+            putExtra(WebAppActivity.EXTRA_WAKE_LOCKSCREEN, true)
+            putExtra(WebAppActivity.EXTRA_DISMISS_NOTIFICATION_ON_LAUNCH, false)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     // =========================================================================
@@ -736,6 +820,25 @@ object NotificationEngine {
         }
     }
 
+    fun scheduleAlarm(
+        context: Context,
+        configJson: String,
+        defaultAppPath: String? = null,
+        defaultAppTitle: String? = null
+    ): Boolean {
+        return try {
+            val obj = JSONObject(configJson.trim())
+            if (!obj.has("fullScreen")) obj.put("fullScreen", true)
+            if (!obj.has("wakeScreen")) obj.put("wakeScreen", true)
+            if (!obj.has("useAlarmClock")) obj.put("useAlarmClock", true)
+            if (obj.optString("mode", "").isBlank()) obj.put("mode", "alarm")
+            scheduleNotification(context, obj.toString(), defaultAppPath, defaultAppTitle)
+        } catch (e: Exception) {
+            Log.e(TAG, "scheduleAlarm failed", e)
+            false
+        }
+    }
+
     fun cancelScheduledNotification(context: Context, id: Int): Boolean {
         return try {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
@@ -750,6 +853,11 @@ object NotificationEngine {
             Log.e(TAG, "cancelScheduledNotification failed for id=$id", e)
             false
         }
+    }
+
+    fun cancelAlarm(context: Context, id: Int): Boolean {
+        com.example.alarm.AlarmRingService.stopIfMatching(context, id)
+        return cancelScheduledNotification(context, id)
     }
 
     fun getScheduledNotifications(context: Context): List<ScheduledNotificationRecord> {
@@ -814,6 +922,66 @@ object NotificationEngine {
                     )
                 }
             }
+        } else if (isAlarmRecordConfig(cfgObj)) {
+            val title = cfgObj?.optString("title", record.appTitle).orEmpty().ifBlank { record.appTitle }
+            val body = cfgObj?.optString("body", cfgObj.optString("message", "")).orEmpty()
+            val audioPath = cfgObj?.optString("audioPath", cfgObj.optString("soundPath", "")).orEmpty()
+            val fullScreen = cfgObj?.optBoolean("fullScreen", false) == true ||
+                cfgObj?.optBoolean("wakeScreen", false) == true
+            val loop = cfgObj?.optBoolean("loop", true) ?: true
+            val vibrate = cfgObj?.optBoolean("vibrate", true) ?: true
+            val maxDurationMs = cfgObj?.optLong("maxDurationMs", 5L * 60L * 1000L) ?: (5L * 60L * 1000L)
+            val actionId = cfgObj?.optString("triggerActionId", "alarm_fired").orEmpty().ifBlank { "alarm_fired" }
+            val rawData = cfgObj?.opt("data")
+            val dataStr = if (rawData == null || rawData == JSONObject.NULL) "" else rawData.toString()
+            val resolvedUrl = if (record.appPath.isNotBlank()) {
+                ShortcutHelper.resolveLaunchUrl(context, record.appPath, record.appPath)
+            } else {
+                ""
+            }
+
+            if (resolvedUrl.isNotBlank()) {
+                val payload = MiniAppActionPayload(
+                    actionId = actionId,
+                    notificationId = record.id,
+                    notificationTag = cfgObj?.optString("tag", "").orEmpty(),
+                    source = "alarm",
+                    dataJson = dataStr,
+                    appPath = resolvedUrl,
+                    appTitle = record.appTitle
+                )
+                LiveMiniAppHostRegistry.dispatchActionToLiveWebView(resolvedUrl, payload.toEventJsonString())
+            }
+
+            if (audioPath.isNotBlank() || schedMode == "alarm") {
+                com.example.alarm.AlarmRingService.start(
+                    context = context,
+                    notificationId = record.id,
+                    title = title,
+                    body = body,
+                    audioPath = audioPath,
+                    loop = loop,
+                    vibrate = vibrate,
+                    maxDurationMs = maxDurationMs,
+                    appPath = resolvedUrl.ifBlank { record.appPath },
+                    appTitle = record.appTitle,
+                    dataJson = dataStr,
+                    actionId = actionId,
+                    fullScreen = fullScreen
+                )
+            } else {
+                showFullScreenWakeNotification(
+                    context = context,
+                    notificationId = record.id,
+                    title = title,
+                    body = body,
+                    silent = cfgObj?.optBoolean("silent", false) == true,
+                    appPath = resolvedUrl.ifBlank { record.appPath },
+                    appTitle = record.appTitle,
+                    dataJson = dataStr,
+                    actionId = actionId
+                )
+            }
         } else {
             showRichNotification(
                 context = context,
@@ -836,6 +1004,63 @@ object NotificationEngine {
         return dispatchedAsync
     }
 
+    private fun showFullScreenWakeNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String,
+        silent: Boolean,
+        appPath: String,
+        appTitle: String,
+        dataJson: String,
+        actionId: String
+    ): Boolean {
+        return try {
+            ensureChannels(context)
+            if (!hasNotificationPermission(context)) {
+                Log.w(TAG, "POST_NOTIFICATIONS permission not granted for full-screen alarm")
+                return false
+            }
+            val channelId = if (silent) CHANNEL_ALARM_ID else CHANNEL_ALERTS_ID
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(resolveSmallIcon(context))
+                .setContentTitle(title.ifBlank { appTitle })
+                .setContentText(body)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+
+            if (appPath.isNotBlank()) {
+                val payload = MiniAppActionPayload(
+                    actionId = actionId,
+                    notificationId = notificationId,
+                    widgetId = -1,
+                    source = "alarm",
+                    dataJson = dataJson,
+                    appPath = appPath,
+                    appTitle = appTitle
+                )
+                val wakePi = buildWakeWebAppPendingIntent(
+                    context = context,
+                    notificationId = notificationId,
+                    appPath = appPath,
+                    appTitle = appTitle,
+                    actionEventJson = payload.toEventJsonString(),
+                    requestCode = 930_000 + (abs(notificationId) % 30_000)
+                )
+                builder.setContentIntent(wakePi)
+                builder.setFullScreenIntent(wakePi, true)
+            }
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            recordMutation("", notificationId)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "showFullScreenWakeNotification failed", e)
+            false
+        }
+    }
+
     fun rescheduleAll(context: Context) {
         val now = System.currentTimeMillis()
         val records = getScheduledNotifications(context)
@@ -855,16 +1080,22 @@ object NotificationEngine {
                     scheduleAlarmForRecord(context, record)
                 }
                 else -> {
-                    // Missed during reboot; fire once if within 24h (skip headless ghost notifications), then clean up
-                    val schedMode = runCatching { JSONObject(record.configJson).optString("mode", "") }
-                        .getOrDefault("").trim().lowercase(Locale.ROOT)
-                    if (schedMode != "headless" && now - record.triggerAtMs <= 24L * 60L * 60L * 1000L) {
-                        showRichNotification(
-                            context = context,
-                            configJson = record.configJson,
-                            defaultAppPath = record.appPath,
-                            defaultAppTitle = record.appTitle
-                        )
+                    val cfgObj = runCatching { JSONObject(record.configJson) }.getOrNull()
+                    val schedMode = cfgObj?.optString("mode", "").orEmpty().trim().lowercase(Locale.ROOT)
+                    val isAlarm = isAlarmRecordConfig(cfgObj)
+                    // Avoid firing stale full-screen alarms hours after reboot; skip headless ghost notifications
+                    val maxLateMs = if (isAlarm) 10L * 60L * 1000L else 24L * 60L * 60L * 1000L
+                    if (schedMode != "headless" && now - record.triggerAtMs <= maxLateMs) {
+                        if (isAlarm) {
+                            handleScheduledAlarmFired(context, record.id)
+                        } else {
+                            showRichNotification(
+                                context = context,
+                                configJson = record.configJson,
+                                defaultAppPath = record.appPath,
+                                defaultAppTitle = record.appTitle
+                            )
+                        }
                     }
                     removeScheduledRecord(context, record.id)
                 }
@@ -884,15 +1115,27 @@ object NotificationEngine {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = createScheduledAlarmPendingIntent(context, record.id, createIfMissing = true) ?: return
         val triggerAt = record.triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 500L)
+        val cfgObj = runCatching { JSONObject(record.configJson) }.getOrNull()
+        val useAlarmClock = isAlarmRecordConfig(cfgObj)
 
         try {
-            val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                alarmManager.canScheduleExactAlarms()
-            } else {
-                true
-            }
-
-            if (canExact) {
+            val canExact = canScheduleExactAlarms(context)
+            if (useAlarmClock && canExact) {
+                val showIntent = if (record.appPath.isNotBlank()) {
+                    val resolvedUrl = ShortcutHelper.resolveLaunchUrl(context, record.appPath, record.appPath)
+                    buildWakeWebAppPendingIntent(
+                        context = context,
+                        notificationId = record.id,
+                        appPath = resolvedUrl,
+                        appTitle = record.appTitle,
+                        actionEventJson = "",
+                        requestCode = 880_000 + (abs(record.id) % 20_000)
+                    )
+                } else {
+                    pi
+                }
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pi)
+            } else if (canExact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
             } else {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)

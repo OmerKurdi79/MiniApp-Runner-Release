@@ -21,7 +21,9 @@ import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.Toast
+import com.example.alarm.AlarmRingService
 import com.example.download.NativeDownloadHelper
+import com.example.download.ResumableDownloadManager
 import com.example.keepalive.MiniAppKeepAliveService
 import com.example.media.MiniAppMediaService
 import com.example.player.ExoPlayerActivity
@@ -34,9 +36,14 @@ import com.example.sniffer.SnifferBrowserController
 import com.example.storage.AppStorageIdentity
 import com.example.storage.MiniAppStorageManager
 import com.example.torrent.TorrServerManager
+import com.example.util.DeviceAuthHelper
+import com.example.util.DeviceSensorHelper
+import com.example.util.NativeTtsHelper
 import com.example.util.NotificationEngine
 import com.example.overlay.FloatingOverlayManager
 import com.example.util.ShortcutHelper
+import com.example.util.TorchHelper
+import com.example.util.WallpaperHelper
 import com.example.widget.MiniAppWidgetProvider
 import com.example.widget.WidgetCanvasEngine
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +87,12 @@ class NativeJsBridge(
     private val onShowOverlay: (String?) -> Boolean = { false },
     private val onRestoreFromOverlay: () -> Boolean = { false },
     private val onHideOverlay: () -> Boolean = { false },
-    private val isOverlayActiveProvider: () -> Boolean = { false }
+    private val isOverlayActiveProvider: () -> Boolean = { false },
+    private val onSetKeepScreenOn: (Boolean) -> Unit = {},
+    private val isDeviceAuthAvailableProvider: () -> Boolean = { false },
+    private val onAuthenticateDevice: (String, String, (Boolean, String, String) -> Unit) -> Unit = { _, _, cb ->
+        cb(false, "none", "Activity unavailable")
+    }
 ) {
     companion object {
         private const val TAG = "NativeJsBridge"
@@ -104,9 +116,17 @@ class NativeJsBridge(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ttsHelper = NativeTtsHelper(context)
+    private val torchHelper = TorchHelper(context)
+    private val sensorHelper = DeviceSensorHelper(context) { cb, json ->
+        dispatchToJs(cb, json)
+    }
 
     fun cleanup() {
         TermuxResultReceiver.unregisterOwnerListeners(this)
+        ttsHelper.cleanup()
+        torchHelper.cleanup()
+        sensorHelper.stopAllSensors()
     }
 
     internal fun resolveCurrentAppDir(): File? {
@@ -984,6 +1004,51 @@ class NativeJsBridge(
     @JavascriptInterface
     fun getScheduledNotifications(): String {
         return NotificationEngine.getScheduledNotificationsJson(context)
+    }
+
+    @JavascriptInterface
+    fun scheduleAlarm(configJson: String): Boolean {
+        return NotificationEngine.scheduleAlarm(
+            context = context,
+            configJson = configJson,
+            defaultAppPath = currentAppPathProvider(),
+            defaultAppTitle = currentAppTitleProvider()
+        )
+    }
+
+    @JavascriptInterface
+    fun cancelAlarm(id: Int): Boolean {
+        return NotificationEngine.cancelAlarm(context, id)
+    }
+
+    @JavascriptInterface
+    fun stopActiveAlarm(): Boolean {
+        return AlarmRingService.stop(context)
+    }
+
+    @JavascriptInterface
+    fun isAlarmRinging(): Boolean {
+        return AlarmRingService.isRinging
+    }
+
+    @JavascriptInterface
+    fun canUseFullScreenIntent(): Boolean {
+        return NotificationEngine.canUseFullScreenIntent(context)
+    }
+
+    @JavascriptInterface
+    fun openFullScreenIntentSettings(): Boolean {
+        return NotificationEngine.openFullScreenIntentSettings(context)
+    }
+
+    @JavascriptInterface
+    fun canScheduleExactAlarms(): Boolean {
+        return NotificationEngine.canScheduleExactAlarms(context)
+    }
+
+    @JavascriptInterface
+    fun openExactAlarmSettings(): Boolean {
+        return NotificationEngine.openExactAlarmSettings(context)
     }
 
     @JavascriptInterface
@@ -2802,6 +2867,97 @@ class NativeJsBridge(
         return true
     }
 
+    // --- Keep Screen On, Biometric/Device Lock, TTS & Torch ---
+
+    @JavascriptInterface
+    fun setKeepScreenOn(enabled: Boolean): Boolean {
+        if (isHeadlessMode) return false
+        mainHandler.post { onSetKeepScreenOn(enabled) }
+        return true
+    }
+
+    @JavascriptInterface
+    fun isDeviceAuthAvailable(): Boolean {
+        if (isHeadlessMode) return false
+        return isDeviceAuthAvailableProvider()
+    }
+
+    @JavascriptInterface
+    fun authenticateDevice(callbackName: String?) {
+        authenticateDevice("", "", callbackName)
+    }
+
+    @JavascriptInterface
+    fun authenticateDevice(title: String?, subtitle: String?, callbackName: String?) {
+        val emitResult: (Boolean, String, String) -> Unit = { ok, method, err ->
+            if (!callbackName.isNullOrBlank()) {
+                dispatchToJs(callbackName, DeviceAuthHelper.buildAuthResultJson(ok, method, err))
+            }
+        }
+        if (isHeadlessMode) {
+            emitResult(false, "none", "Unavailable in headless mode")
+            return
+        }
+        mainHandler.post {
+            onAuthenticateDevice(title.orEmpty(), subtitle.orEmpty(), emitResult)
+        }
+    }
+
+    @JavascriptInterface
+    fun isTtsAvailable(): Boolean = ttsHelper.isTtsAvailable()
+
+    @JavascriptInterface
+    fun speak(text: String): Boolean = ttsHelper.speak(text, null, 1.0f)
+
+    @JavascriptInterface
+    fun speak(text: String, lang: String?): Boolean = ttsHelper.speak(text, lang, 1.0f)
+
+    @JavascriptInterface
+    fun speak(text: String, lang: String?, rate: Double): Boolean {
+        val safeRate = if (rate.isFinite()) rate.toFloat() else 1.0f
+        return ttsHelper.speak(text, lang, safeRate)
+    }
+
+    @JavascriptInterface
+    fun stopSpeaking(): Boolean = ttsHelper.stopSpeaking()
+
+    @JavascriptInterface
+    fun hasTorch(): Boolean = torchHelper.hasTorch()
+
+    @JavascriptInterface
+    fun setTorch(enabled: Boolean): Boolean = torchHelper.setTorch(enabled)
+
+    // --- Set Wallpaper & Lightweight Device Sensors ---
+
+    @JavascriptInterface
+    fun setWallpaper(filePath: String): Boolean = setWallpaper(filePath, "both")
+
+    @JavascriptInterface
+    fun setWallpaper(filePath: String, target: String?): Boolean {
+        return WallpaperHelper.setWallpaper(
+            context = context,
+            rawPath = filePath,
+            target = target,
+            appDir = resolveCurrentAppDir()
+        )
+    }
+
+    @JavascriptInterface
+    fun startSensor(type: String, callbackName: String?): Boolean {
+        if (isHeadlessMode) return false
+        return sensorHelper.startSensor(type, callbackName)
+    }
+
+    @JavascriptInterface
+    fun stopSensor(type: String): Boolean {
+        return sensorHelper.stopSensor(type)
+    }
+
+    @JavascriptInterface
+    fun stopAllSensors(): Boolean {
+        return sensorHelper.stopAllSensors()
+    }
+
     // --- Persistent Offline Video Cache (Media3 SimpleCache) Delegators ---
 
     @JavascriptInterface
@@ -2874,6 +3030,48 @@ class NativeJsBridge(
     @JavascriptInterface
     fun cancelDownload(downloadId: Long): Boolean {
         return NativeDownloadHelper.cancelDownload(context, downloadId)
+    }
+
+    // --- Opt-in Headless Resumable HTTP Range Download Delegators ---
+
+    @JavascriptInterface
+    fun startResumableDownload(url: String): String {
+        return ResumableDownloadManager.startDownload(context, url, null, null)
+    }
+
+    @JavascriptInterface
+    fun startResumableDownload(url: String, fileName: String?): String {
+        return ResumableDownloadManager.startDownload(context, url, fileName, null)
+    }
+
+    @JavascriptInterface
+    fun startResumableDownload(url: String, fileName: String?, headersJson: String?): String {
+        return ResumableDownloadManager.startDownload(context, url, fileName, headersJson)
+    }
+
+    @JavascriptInterface
+    fun pauseDownload(id: String): Boolean {
+        return ResumableDownloadManager.pauseDownload(context, id)
+    }
+
+    @JavascriptInterface
+    fun resumeDownload(id: String): Boolean {
+        return ResumableDownloadManager.resumeDownload(context, id)
+    }
+
+    @JavascriptInterface
+    fun cancelResumableDownload(id: String): Boolean {
+        return ResumableDownloadManager.cancelDownload(context, id)
+    }
+
+    @JavascriptInterface
+    fun getResumableDownloadStatus(id: String): String {
+        return ResumableDownloadManager.getStatusJson(context, id)
+    }
+
+    @JavascriptInterface
+    fun listResumableDownloads(): String {
+        return ResumableDownloadManager.listDownloadsJson(context)
     }
 
     // --- Isolated Embedded TorrServer (libtorrserver.so) Plugin Delegators ---
