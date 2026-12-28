@@ -29,10 +29,9 @@ DAEMON_PID_FILE = os.path.join(APP_DIR, "daemon.pid")
 DAEMON_LOCK_FILE = os.path.join(APP_DIR, "daemon_start.lock")
 DAEMON_LOG_FILE = os.path.join(APP_DIR, "daemon.log")
 DAEMON_URL = "http://127.0.0.1:18923"
-EXPECTED_DAEMON_VERSION = 11
+EXPECTED_DAEMON_VERSION = 13
 WAKE_LOCK_CMD = "command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock"
 WAKE_UNLOCK_CMD = "command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock"
-OPENCODE_HEALTH_URL = "http://127.0.0.1:4096/global/health"
 MODELS_FILE = os.path.join(APP_DIR, "models.json")
 QUOTA_FILE = os.path.join(APP_DIR, "quota.json")
 CHATS_FILE = os.path.join(APP_DIR, "termux_chats.json")
@@ -1004,67 +1003,9 @@ def _run_wake_cmd(cmd, timeout=4.0):
         return False
 
 
-def _opencode_cmdline_active(parts):
-    """True when argv words look like `opencode serve` or `opencode run`."""
-    words = []
-    for part in parts or ():
-        for w in str(part).replace("\x00", " ").split():
-            w = w.strip("\"'`")
-            if w:
-                words.append(w)
-    if not words:
-        return False
-    lows = [w.lower() for w in words]
-    for i, w in enumerate(lows):
-        base = os.path.basename(w)
-        if base in ("opencode", "opencode.exe") or base.startswith("opencode-"):
-            for nxt in lows[i + 1:]:
-                if nxt in ("serve", "run"):
-                    return True
-    return False
-
-
-def _opencode_health_active(timeout=0.25):
-    """Fallback probe: OpenCode local server health endpoint."""
-    try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        req = urllib.request.Request(OPENCODE_HEALTH_URL, headers={"Accept": "application/json"})
-        with opener.open(req, timeout=timeout) as resp:
-            status = int(getattr(resp, "status", 0) or resp.getcode() or 0)
-            return 200 <= status < 300
-    except Exception:
-        return False
-
-
-def opencode_running():
-    """Detect live `opencode serve` / `opencode run` so we never strip its global Termux wake lock."""
-    try:
-        for entry in os.listdir("/proc"):
-            if not entry.isdigit():
-                continue
-            pid = int(entry)
-            if pid == os.getpid():
-                continue
-            try:
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    raw = f.read(4096)
-            except OSError:
-                continue
-            if not raw:
-                continue
-            parts = [p.decode("utf-8", "ignore") for p in raw.split(b"\x00") if p]
-            if _opencode_cmdline_active(parts):
-                return True
-    except OSError:
-        pass
-    return _opencode_health_active()
-
-
 def release_wake_lock_safe():
-    """Run termux-wake-unlock unless OpenCode is alive (the wake lock is global to Termux)."""
-    if opencode_running():
-        return {"unlocked": False, "skipped": "opencode_active"}
-    return {"unlocked": bool(_run_wake_cmd(WAKE_UNLOCK_CMD)), "skipped": ""}
+    """Run termux-wake-unlock quietly."""
+    return {"unlocked": bool(_run_wake_cmd(WAKE_UNLOCK_CMD))}
 
 
 def _daemon_pid():
@@ -1252,10 +1193,9 @@ def daemon_start(quiet=False):
 
 
 def _daemon_start_locked(quiet=False):
-    cur = _daemon_health(1.5)
+    cur = _daemon_health(0.8)
     if cur and cur.get("ok"):
         if cur.get("version") == EXPECTED_DAEMON_VERSION:
-            _run_wake_cmd(WAKE_LOCK_CMD)
             if not quiet:
                 print("__AGY_DAEMON__" + json.dumps(cur, ensure_ascii=False), flush=True)
             return cur
@@ -1265,8 +1205,8 @@ def _daemon_start_locked(quiet=False):
             except Exception:
                 pass
             wait_deadline = time.time() + 4.0
-            while time.time() < wait_deadline and _daemon_health(0.3):
-                time.sleep(0.15)
+            while time.time() < wait_deadline and _daemon_health(0.25):
+                time.sleep(0.1)
 
     # Clean stale pid if any and wait for socket release
     old_pid = _daemon_pid()
@@ -1280,7 +1220,6 @@ def _daemon_start_locked(quiet=False):
 
     python_bin = sys.executable or "python3"
     start_cmd = (
-        f"{WAKE_LOCK_CMD}; "
         f"nohup setsid {shlex.quote(python_bin)} {shlex.quote(DAEMON_SCRIPT)} "
         f"</dev/null >>{shlex.quote(DAEMON_LOG_FILE)} 2>&1 &"
     )
@@ -1303,12 +1242,12 @@ def _daemon_start_locked(quiet=False):
 
     deadline = time.time() + 12.0
     while time.time() < deadline:
-        info = _daemon_health(1.0)
+        info = _daemon_health(0.5)
         if info and info.get("ok"):
             if not quiet:
                 print("__AGY_DAEMON__" + json.dumps(info, ensure_ascii=False), flush=True)
             return info
-        time.sleep(0.25)
+        time.sleep(0.08)
 
     release_wake_lock_safe()
     out = {"ok": False, "error": "Daemon failed to start within 12s"}
@@ -1341,20 +1280,16 @@ def daemon_stop():
     except OSError:
         pass
     if http_ok and not forced_kill:
-        # acp_daemon._stop_server already released the wake lock (respecting OpenCode).
-        oc_active = opencode_running()
-        wake_guard = {"unlocked": not oc_active, "skipped": "opencode_active" if oc_active else ""}
+        # acp_daemon._stop_server already released the wake lock.
+        unlocked = True
     else:
         wake_guard = release_wake_lock_safe()
-    unlocked = bool(wake_guard.get("unlocked"))
-    skipped = wake_guard.get("skipped", "")
+        unlocked = bool(wake_guard.get("unlocked"))
     out = {
         "ok": True,
         "stopped": True,
         "wakeLock": not unlocked,
         "wakeUnlockOk": unlocked,
-        "wakeUnlockSkipped": skipped,
-        "opencodeActive": skipped == "opencode_active",
     }
     print("__AGY_DAEMON__" + json.dumps(out, ensure_ascii=False), flush=True)
 

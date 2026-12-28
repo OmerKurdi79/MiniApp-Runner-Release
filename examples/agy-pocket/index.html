@@ -1622,7 +1622,7 @@
     const bridge = window.Android || window.MiniApp || null;
     const APP_DIR = (bridge && typeof bridge.getAppDir === "function" && bridge.getAppDir()) || "/sdcard/Download/MiniApps/Apps/agy-pocket";
     const DAEMON_URL = "http://127.0.0.1:18923";
-    const EXPECTED_DAEMON_VERSION = 11;
+    const EXPECTED_DAEMON_VERSION = 13;
     const ENV_PREFIX = "export PATH=/data/data/com.termux/files/usr/bin:/data/data/com.termux/files/home/.gemini/antigravity-cli/bin:$PATH PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home TMPDIR=/data/data/com.termux/files/usr/tmp SSL_CERT_FILE=/data/data/com.termux/files/usr/etc/tls/cert.pem TERMUX_VERSION=0.118.3;";
 
     const MODEL_FAMILIES = [
@@ -2692,7 +2692,7 @@
             try {
               const idsParam = netRuns.map(r => r.reqId).join(",");
               const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-              const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1100) : 0;
+              const tmr = ctrl ? setTimeout(() => ctrl.abort(), 2500) : 0;
               const r = await fetch(`${DAEMON_URL}/states?requestIds=${encodeURIComponent(idsParam)}`, {
                 signal: ctrl ? ctrl.signal : undefined
               });
@@ -2732,7 +2732,7 @@
               probeAlive(run.reqId, applyRunSnapshot);
             }
           }
-        }, 260);
+        }, 400);
       }
     }
 
@@ -3296,7 +3296,7 @@
           uploadList.length ? { ...basePayload, attachments: uploadList } : basePayload
         );
         const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : 0;
+        const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : 0;
         fetch(`${DAEMON_URL}/chat`, {
           method: "POST",
           body: daemonPayloadJson,
@@ -4074,20 +4074,16 @@
       return null;
     }
 
-    function daemonStopToastText(stopParsed, stopTimedOut, { toastText = "", opencodeToastText = "" } = {}) {
+    function daemonStopToastText(stopParsed, stopTimedOut, { toastText = "" } = {}) {
       if (stopTimedOut || !stopParsed) {
         return toastText || "Stop sent · Waiting for wake unlock confirmation";
-      }
-      const wakeKept = stopParsed.wakeUnlockSkipped === "opencode_active" || !!stopParsed.opencodeActive;
-      if (wakeKept) {
-        return opencodeToastText || "Daemon stopped · Wake lock kept for OpenCode";
       }
       return toastText || (stopParsed.wakeUnlockOk !== false
         ? "Daemon stopped · Wake lock released"
         : "Daemon stopped · Wake unlock not confirmed");
     }
 
-    async function stopDaemonFromUI({ announce = true, closeApp = false, stopTasks = true, toastText = "", opencodeToastText = "" } = {}) {
+    async function stopDaemonFromUI({ announce = true, closeApp = false, stopTasks = true, toastText = "" } = {}) {
       if (state.daemonAction) return false;
       if (!bridge) {
         if (announce) showToast("Open inside MiniApp Runner");
@@ -4166,7 +4162,7 @@
       renderSettings();
       updateStatusUI();
       if (announce) {
-        showToast(daemonStopToastText(stopParsed, stopTimedOut, { toastText, opencodeToastText }));
+        showToast(daemonStopToastText(stopParsed, stopTimedOut, { toastText }));
       }
       return true;
     }
@@ -4186,16 +4182,13 @@
         await stopDaemonFromUI({
           announce: true,
           stopTasks: true,
-          toastText: "Standard mode · Daemon stopped & wake lock released",
-          opencodeToastText: "Standard mode · Daemon stopped · Wake lock kept for OpenCode"
+          toastText: "Standard mode · Daemon stopped & wake lock released"
         });
       } else if (typeof bridge.runTermuxAsync === "function") {
         try {
           const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`);
           const parsed = parseDaemonMarker(res);
-          const wakeKept = !!(parsed && (parsed.wakeUnlockSkipped === "opencode_active" || parsed.opencodeActive));
-          if (wakeKept) showToast("Standard mode · Wake lock kept for OpenCode");
-          else if (parsed && parsed.wakeUnlockOk === false) showToast("Standard mode · Wake unlock not confirmed");
+          if (parsed && parsed.wakeUnlockOk === false) showToast("Standard mode · Wake unlock not confirmed");
           else showToast("Standard mode · Wake lock released");
         } catch {
           showToast("Standard mode");
@@ -4215,8 +4208,7 @@
         announce: true,
         closeApp: true,
         stopTasks: true,
-        toastText: "Power off · Daemon stopped & wake lock released",
-        opencodeToastText: "Power off · Daemon stopped · Wake lock kept for OpenCode"
+        toastText: "Power off · Daemon stopped & wake lock released"
       });
     }
 

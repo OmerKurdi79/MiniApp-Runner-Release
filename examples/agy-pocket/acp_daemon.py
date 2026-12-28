@@ -22,11 +22,10 @@ ATTACH_LIST_FILE = os.path.join(APP_DIR, "attachments_upload.json")
 ATTACH_DIR = os.path.join(APP_DIR, "attachments")
 DEFAULT_CWD = "/sdcard/Download"
 DAEMON_PORT = 18923
-DAEMON_VERSION = 11
-OPENCODE_HEALTH_URL = "http://127.0.0.1:4096/global/health"
+DAEMON_VERSION = 13
 MAX_WORKERS = 3
-IDLE_SHUTDOWN_SECONDS = None
-EXTRA_SLOT_IDLE_SECONDS = 120
+IDLE_SHUTDOWN_SECONDS = 300
+EXTRA_SLOT_IDLE_SECONDS = 90
 AUTH_TOKEN_PATH = os.path.expanduser("~/.gemini/antigravity-cli/antigravity-oauth-token")
 FILE_TOOLS = {
     "view_file",
@@ -199,62 +198,6 @@ def _run_wake_cmd(acquire):
         return False
 
 
-def _opencode_cmdline_active(parts):
-    """True when argv words look like `opencode serve` or `opencode run`."""
-    words = []
-    for part in parts or ():
-        for w in str(part).replace("\x00", " ").split():
-            w = w.strip("\"'`")
-            if w:
-                words.append(w)
-    if not words:
-        return False
-    lows = [w.lower() for w in words]
-    for i, w in enumerate(lows):
-        base = os.path.basename(w)
-        if base in ("opencode", "opencode.exe") or base.startswith("opencode-"):
-            for nxt in lows[i + 1:]:
-                if nxt in ("serve", "run"):
-                    return True
-    return False
-
-
-def _opencode_health_active(timeout=0.25):
-    """Fallback probe: OpenCode local server health endpoint."""
-    try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        req = urllib.request.Request(OPENCODE_HEALTH_URL, headers={"Accept": "application/json"})
-        with opener.open(req, timeout=timeout) as resp:
-            status = int(getattr(resp, "status", 0) or resp.getcode() or 0)
-            return 200 <= status < 300
-    except Exception:
-        return False
-
-
-def opencode_running():
-    """Detect live `opencode serve` / `opencode run` so stopping the daemon never strips their global wake lock."""
-    try:
-        for entry in os.listdir("/proc"):
-            if not entry.isdigit():
-                continue
-            pid = int(entry)
-            if pid == os.getpid():
-                continue
-            try:
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    raw = f.read(4096)
-            except OSError:
-                continue
-            if not raw:
-                continue
-            parts = [p.decode("utf-8", "ignore") for p in raw.split(b"\x00") if p]
-            if _opencode_cmdline_active(parts):
-                return True
-    except OSError:
-        pass
-    return _opencode_health_active()
-
-
 def acquire_wake_lock():
     """Hold the Termux wake lock for the whole daemon lifetime."""
     global _wake_lock_held
@@ -266,13 +209,9 @@ def acquire_wake_lock():
 
 
 def release_wake_lock():
-    """Release the Termux wake lock on daemon stop; keep it while OpenCode is active."""
+    """Release the Termux wake lock on daemon stop."""
     global _wake_lock_held
     with _wake_lock_guard:
-        if opencode_running():
-            # termux-wake-unlock is global to Termux: unlocking here would freeze OpenCode.
-            print("[wake] termux-wake-unlock skipped: opencode_active", flush=True)
-            return False
         ok = _run_wake_cmd(False)
         if ok:
             _wake_lock_held = False
@@ -304,6 +243,19 @@ class AcpWorker:
         self.busy = False
         self.cancel_requested = False
         self.reader_thread = None
+        self.stderr_thread = None
+        self.stderr_tail = []
+
+    def _stderr_loop(self):
+        try:
+            for raw in self.proc.stderr:
+                line = raw.strip()
+                if line:
+                    self.stderr_tail.append(line[:240])
+                    if len(self.stderr_tail) > 12:
+                        self.stderr_tail.pop(0)
+        except Exception:
+            pass
 
     def ensure_started(self):
         with self.start_lock:
@@ -318,17 +270,20 @@ class AcpWorker:
             self.active_model = ""
             self.active_mode = ""
             self.auth_mtime_ns = cur_mtime
+            self.stderr_tail = []
             self.proc = subprocess.Popen(
                 ["agy", "acp", "--dangerously-skip-permissions"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
                 start_new_session=True,
             )
             self.reader_thread = threading.Thread(target=self._read_loop, daemon=True)
             self.reader_thread.start()
+            self.stderr_thread = threading.Thread(target=self._stderr_loop, daemon=True)
+            self.stderr_thread.start()
             self.call(
                 "initialize",
                 {"protocolVersion": 1, "clientInfo": {"name": f"agy-pocket-s{self.slot_id}", "version": "1.0"}},
@@ -351,11 +306,12 @@ class AcpWorker:
                     ev.set()
                 elif msg.get("method") == "session/update":
                     self._handle_update(msg.get("params") or {})
-        except Exception:
-            pass
+        except Exception as exc:
+            self.stderr_tail.append(f"read_loop: {exc}")
         finally:
+            detail = f" ({self.stderr_tail[-1]})" if self.stderr_tail else ""
             for ev, holder in list(self.pending.values()):
-                holder.setdefault("msg", {"error": {"message": "ACP process exited"}})
+                holder.setdefault("msg", {"error": {"message": f"ACP process exited{detail}"}})
                 ev.set()
 
     def call(self, method, params, timeout=60):
@@ -811,7 +767,7 @@ class AcpWorker:
                             proc.kill()
                         except Exception:
                             pass
-            for pipe in (proc.stdin, proc.stdout):
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
                 if pipe:
                     try:
                         pipe.close()
@@ -1201,10 +1157,6 @@ class QuietHTTPServer(ThreadingHTTPServer):
 
 def main():
     global SERVER
-    cleanup_stale_files()
-    prune_old_attachments()
-    with open(DAEMON_PID_FILE, "w", encoding="utf-8") as f:
-        f.write(str(os.getpid()))
 
     def _sig(_signum, _frame):
         threading.Thread(target=_stop_server, daemon=True).start()
@@ -1212,11 +1164,24 @@ def main():
     signal.signal(signal.SIGTERM, _sig)
     signal.signal(signal.SIGINT, _sig)
 
-    SERVER = QuietHTTPServer(("127.0.0.1", DAEMON_PORT), DaemonHandler)
-    acquire_wake_lock()
-    _set_daemon_notif(True)
+    try:
+        SERVER = QuietHTTPServer(("127.0.0.1", DAEMON_PORT), DaemonHandler)
+    except OSError as exc:
+        if getattr(exc, "errno", None) == 98:
+            # Another daemon instance is already bound to DAEMON_PORT.
+            return
+        raise
+
+    with open(DAEMON_PID_FILE, "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+
     srv_thread = threading.Thread(target=SERVER.serve_forever, daemon=True)
     srv_thread.start()
+
+    # Keep HTTP /health instantaneous: run wake lock, disk cleanup, and ACP warmup in background.
+    threading.Thread(target=acquire_wake_lock, daemon=True).start()
+    threading.Thread(target=lambda: (cleanup_stale_files(), prune_old_attachments()), daemon=True).start()
+    _set_daemon_notif(True)
 
     try:
         with POOL.lock:
