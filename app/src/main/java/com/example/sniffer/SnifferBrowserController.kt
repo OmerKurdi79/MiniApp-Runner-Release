@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -58,6 +60,13 @@ class SnifferBrowserController(
         cb?.onCustomViewHidden()
     },
     private val onExitCustomFullscreen: () -> Unit = {},
+    private val onShowFileChooser: (
+        ValueCallback<Array<Uri>>?,
+        WebChromeClient.FileChooserParams?
+    ) -> Boolean = { callback, _ ->
+        callback?.onReceiveValue(null)
+        true
+    },
     private val shouldKeepAliveInBackgroundProvider: () -> Boolean = { false }
 ) {
     companion object {
@@ -798,6 +807,18 @@ class SnifferBrowserController(
 
                 override fun onHideCustomView() {
                     onExitCustomFullscreen()
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    if (!viewportVisible || tab.id != activeTabId) {
+                        filePathCallback?.onReceiveValue(null)
+                        return true
+                    }
+                    return onShowFileChooser(filePathCallback, fileChooserParams)
                 }
             }
 

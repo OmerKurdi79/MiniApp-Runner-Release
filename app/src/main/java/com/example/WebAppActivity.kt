@@ -306,7 +306,10 @@ class WebAppActivity : ComponentActivity() {
             val data = result.data
             val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
                 ?: data?.clipData?.let { clip ->
-                    Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                    (0 until clip.itemCount)
+                        .mapNotNull { i -> clip.getItemAt(i)?.uri }
+                        .toTypedArray()
+                        .takeIf { it.isNotEmpty() }
                 }
             callback.onReceiveValue(uris)
         } else {
@@ -353,6 +356,9 @@ class WebAppActivity : ComponentActivity() {
             },
             onExitCustomFullscreen = {
                 exitCustomViewFullscreen()
+            },
+            onShowFileChooser = { callback, params ->
+                launchWebFileChooser(callback, params)
             },
             shouldKeepAliveInBackgroundProvider = {
                 shouldKeepAliveInBackground()
@@ -1801,25 +1807,7 @@ class WebAppActivity : ComponentActivity() {
                 override fun onShowFileChooser(
                     filePathCallback: ValueCallback<Array<Uri>>?,
                     fileChooserParams: WebChromeClient.FileChooserParams?
-                ): Boolean {
-                    if (FloatingOverlayManager.isOwnedBy(this@WebAppActivity)) {
-                        filePathCallback?.onReceiveValue(null)
-                        return true
-                    }
-                    this@WebAppActivity.filePathCallback?.onReceiveValue(null)
-                    this@WebAppActivity.filePathCallback = filePathCallback
-                    return try {
-                        val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "*/*"
-                        }
-                        fileChooserLauncher.launch(intent)
-                        true
-                    } catch (_: Exception) {
-                        this@WebAppActivity.filePathCallback = null
-                        false
-                    }
-                }
+                ): Boolean = launchWebFileChooser(filePathCallback, fileChooserParams)
                 override fun trackAndShowDialog(dialog: AlertDialog): AlertDialog =
                     this@WebAppActivity.trackAndShowDialog(dialog)
                 override fun onConsoleLog(
@@ -2184,6 +2172,65 @@ class WebAppActivity : ComponentActivity() {
         destroyWebView()
         super.onDestroy()
     }
+
+    private fun launchWebFileChooser(
+        filePathCallback: ValueCallback<Array<Uri>>?,
+        fileChooserParams: WebChromeClient.FileChooserParams?
+    ): Boolean {
+        if (isFinishing || isDestroyed || FloatingOverlayManager.isOwnedBy(this)) {
+            filePathCallback?.onReceiveValue(null)
+            return true
+        }
+        if (filePathCallback == null) {
+            return false
+        }
+        if (this.filePathCallback !== filePathCallback) {
+            this.filePathCallback?.onReceiveValue(null)
+        }
+        this.filePathCallback = filePathCallback
+
+        val allowMultiple = fileChooserParams?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val primaryIntent = try {
+            fileChooserParams?.createIntent()?.apply {
+                val rawType = type
+                if (rawType.isNullOrBlank() || rawType.contains(',') || !rawType.contains('/')) {
+                    type = "*/*"
+                }
+                if (action == Intent.ACTION_GET_CONTENT || action == Intent.ACTION_OPEN_DOCUMENT) {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }
+                if (allowMultiple) {
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } ?: buildFallbackFileChooserIntent(allowMultiple)
+
+        return try {
+            fileChooserLauncher.launch(primaryIntent)
+            true
+        } catch (_: Exception) {
+            try {
+                fileChooserLauncher.launch(buildFallbackFileChooserIntent(allowMultiple))
+                true
+            } catch (_: Exception) {
+                val pending = this.filePathCallback
+                this.filePathCallback = null
+                pending?.onReceiveValue(null)
+                true
+            }
+        }
+    }
+
+    private fun buildFallbackFileChooserIntent(allowMultiple: Boolean): Intent =
+        Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            if (allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
 
     private fun launchDeviceAuthPrompt(
         title: String,

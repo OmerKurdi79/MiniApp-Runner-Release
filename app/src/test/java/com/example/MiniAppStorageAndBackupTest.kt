@@ -247,5 +247,59 @@ class MiniAppStorageAndBackupTest {
         assertTrue(renamedFile.exists())
         assertTrue(renamedFile.readText().contains("<title>Quick Pad</title>"))
     }
-}
 
+    @Test
+    fun `renameMiniAppOnDisk renames in place inside MiniApps APPs subfolder with spaces and case-only names`() = runBlocking {
+        val miniAppsRoot = File(tempRootDir, "MiniApps").apply { mkdirs() }
+        val appsSub = File(miniAppsRoot, "APPs").apply { mkdirs() }
+        val onyxDir = File(appsSub, "onyx").apply { mkdirs() }
+        File(onyxDir, "index.html").writeText("<!doctype html><html><head><title>Onyx</title></head><body>ok</body></html>")
+        File(onyxDir, "miniapp.json").writeText("""{"fullscreen": true}""")
+
+        val app = DirectoryScanner.scanLocalDirectory(miniAppsRoot).single()
+        assertEquals("onyx", app.folderName)
+        val oldIdentity = MiniAppStorageManager.resolveIdentity(context, app.path, app.title, miniAppsRoot.absolutePath)
+        MiniAppStorageManager.setItem(context, oldIdentity, "mode", "pro")
+
+        // Rename passing MiniApps parent root and a destination name containing spaces
+        val renameRes = MiniAppStorageManager.renameMiniAppOnDisk(
+            context = context,
+            item = app,
+            rootDirPath = miniAppsRoot.absolutePath,
+            newTitleRaw = "Web Manager",
+            newSourceNameRaw = "Web Manager"
+        )
+        assertTrue(renameRes.message, renameRes.success)
+        assertFalse(onyxDir.exists())
+        val movedDir = File(appsSub, "Web Manager")
+        assertTrue("Expected renamed app inside APPs/ subfolder", movedDir.exists())
+        assertFalse("Must not move app out into MiniApps/ root", File(miniAppsRoot, "Web Manager").exists())
+
+        val rescanned = DirectoryScanner.scanLocalDirectory(miniAppsRoot).single()
+        assertEquals("Web Manager", rescanned.title)
+        assertEquals("Web Manager", rescanned.folderName)
+        assertEquals("pro", MiniAppStorageManager.getItem(context, rescanned.storageId, "mode"))
+
+        // Case-only rename stays inside APPs/
+        val caseRes = MiniAppStorageManager.renameMiniAppOnDisk(
+            context = context,
+            item = rescanned,
+            rootDirPath = miniAppsRoot.absolutePath,
+            newTitleRaw = "Web Manager",
+            newSourceNameRaw = "web manager"
+        )
+        assertTrue(caseRes.message, caseRes.success)
+        assertTrue(File(appsSub, "web manager").exists())
+
+        // Verify optional manifest resolves inside APPs/<app> when saved root is MiniApps/
+        context.getSharedPreferences("miniapp_runner_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("selected_dir", miniAppsRoot.absolutePath)
+            .commit()
+        val manifest = com.example.manifest.MiniAppManifestLoader.parseOptionalManifestForApp(
+            context,
+            "file://${File(appsSub, "web manager/index.html").absolutePath}"
+        )
+        assertEquals(true, manifest?.fullscreen)
+    }
+}

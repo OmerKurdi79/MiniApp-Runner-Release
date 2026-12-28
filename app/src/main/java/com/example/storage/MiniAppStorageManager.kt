@@ -2,6 +2,7 @@ package com.example.storage
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -13,6 +14,8 @@ import com.example.scanner.DirectoryScanner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -278,11 +281,7 @@ object MiniAppStorageManager {
         }
 
         val rootDirPath = rootDirOverride ?: getSavedRootDirPath(context)
-        val rootDir = try {
-            File(rootDirPath).canonicalFile
-        } catch (_: Exception) {
-            File(rootDirPath).absoluteFile
-        }
+        val rootDir = resolveEffectiveAppsRoot(rootDirPath)
 
         val rootPrefix = rootDir.path.trimEnd(File.separatorChar) + File.separator
 
@@ -767,10 +766,42 @@ object MiniAppStorageManager {
     // SAFE MINI-APP FOLDER / FILE DELETION
     // =========================================================================
 
+    private fun canonicalOrAbsolute(file: File): File = try {
+        file.canonicalFile
+    } catch (_: Exception) {
+        file.absoluteFile
+    }
+
+    private fun resolveEffectiveAppsRoot(rootDirPath: String): File {
+        val rawRoot = canonicalOrAbsolute(File(rootDirPath))
+        return canonicalOrAbsolute(DirectoryScanner.resolveEffectiveAppsDir(rawRoot))
+    }
+
+    private fun moveEntryOnDisk(source: File, dest: File): String? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                Files.move(source.toPath(), dest.toPath())
+                null
+            } catch (e: IOException) {
+                e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            } catch (e: SecurityException) {
+                e.message?.takeIf { it.isNotBlank() } ?: "SecurityException"
+            } catch (e: Exception) {
+                e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            }
+        } else {
+            try {
+                if (source.renameTo(dest)) null else "renameTo returned false"
+            } catch (e: SecurityException) {
+                e.message?.takeIf { it.isNotBlank() } ?: "SecurityException"
+            }
+        }
+    }
+
     fun resolveDeletableTarget(item: MiniAppItem, rootDirPath: String): File? {
         return try {
-            val rootDir = File(rootDirPath).canonicalFile
-            val entryFile = File(item.id).canonicalFile
+            val rootDir = resolveEffectiveAppsRoot(rootDirPath)
+            val entryFile = canonicalOrAbsolute(File(item.id))
             val rootPrefix = rootDir.path.trimEnd(File.separatorChar) + File.separator
 
             if (!entryFile.path.startsWith(rootPrefix)) {
@@ -943,17 +974,8 @@ object MiniAppStorageManager {
             return RenameMiniAppResult(false, "Source no longer exists on disk")
         }
 
-        val rootDir = try {
-            File(rootDirPath).canonicalFile
-        } catch (_: Exception) {
-            File(rootDirPath).absoluteFile
-        }
-
-        val entryFile = try {
-            File(item.id).canonicalFile
-        } catch (_: Exception) {
-            File(item.id).absoluteFile
-        }
+        val rootDir = resolveEffectiveAppsRoot(rootDirPath)
+        val entryFile = canonicalOrAbsolute(File(item.id))
         if (!entryFile.exists() || !entryFile.isFile) {
             return RenameMiniAppResult(false, "Entry HTML file not found")
         }
@@ -1000,36 +1022,50 @@ object MiniAppStorageManager {
         var finalTarget = target
 
         if (wantsDiskRename) {
-            val destFile = File(rootDir, desiredName)
+            val parentDir = canonicalOrAbsolute(target.parentFile ?: rootDir)
+            val parentPrefix = parentDir.path.trimEnd(File.separatorChar) + File.separator
+            val rootPrefix = rootDir.path.trimEnd(File.separatorChar) + File.separator
+            val destFile = File(parentDir, desiredName)
+            val destCanonical = canonicalOrAbsolute(destFile)
+            if (!destCanonical.path.startsWith(parentPrefix) ||
+                !destCanonical.path.startsWith(rootPrefix) ||
+                destCanonical.parentFile != parentDir
+            ) {
+                return RenameMiniAppResult(false, "Invalid destination path for '$desiredName'")
+            }
+
             val isCaseOnlyRename = target.name.equals(desiredName, ignoreCase = true)
 
             if (!isCaseOnlyRename && destFile.exists()) {
                 return RenameMiniAppResult(false, "'$desiredName' already exists in this folder")
             }
 
-            val renamedOk = try {
-                if (isCaseOnlyRename) {
-                    val tempSibling = File(rootDir, ".rename_tmp_${System.nanoTime()}_${target.name}")
-                    if (!target.renameTo(tempSibling)) {
-                        false
-                    } else if (!tempSibling.renameTo(destFile)) {
-                        tempSibling.renameTo(target)
-                        false
-                    } else {
-                        true
-                    }
+            val moveError = if (isCaseOnlyRename) {
+                val tempSibling = File(parentDir, ".rename_tmp_${System.nanoTime()}_${target.name}")
+                val step1Err = moveEntryOnDisk(target, tempSibling)
+                if (step1Err != null) {
+                    step1Err
                 } else {
-                    target.renameTo(destFile)
+                    val step2Err = moveEntryOnDisk(tempSibling, destCanonical)
+                    if (step2Err != null) {
+                        moveEntryOnDisk(tempSibling, target)
+                        step2Err
+                    } else {
+                        null
+                    }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error renaming ${target.path} -> ${destFile.path}", e)
-                false
+            } else {
+                moveEntryOnDisk(target, destCanonical)
             }
 
-            if (!renamedOk) {
-                return RenameMiniAppResult(false, "Storage denied renaming '${target.name}' to '$desiredName'")
+            if (moveError != null) {
+                Log.e(TAG, "Error renaming ${target.path} -> ${destCanonical.path}: $moveError")
+                return RenameMiniAppResult(
+                    false,
+                    "Storage denied renaming '${target.name}' to '$desiredName': $moveError"
+                )
             }
-            finalTarget = destFile
+            finalTarget = destCanonical
         }
 
         val finalEntryFile = if (item.isFolderApp && relativeEntryPath.isNotBlank()) {
