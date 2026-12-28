@@ -11,7 +11,7 @@
 
 **MiniApp Runner** is an offline-first Android host engine that runs standalone HTML/CSS/JS apps ("MiniApps") from a folder on your device — backed by a deep native Android bridge (`window.Android` / `window.MiniApp`).
 
-No Gradle builds. No 50 MB APKs. No app store gates. No ads. Tap a `.miniapp` / `.zip` package to import it (or drop an `index.html` into `/sdcard/Download/MiniApps/APPs/<name>/`), open it instantly, and tap into Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, floating overlays, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, per-MiniApp permissions, Termux, and Shizuku.
+No Gradle builds. No 50 MB APKs. No app store gates. No ads. Tap a `.miniapp` / `.zip` package to import and run it immediately (no unzipping or HTML editing required), or point any AI coding agent at the included builder skill and documented bridge to create your own without writing a single line of code — powered by Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, floating overlays, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, per-MiniApp permissions, Termux, and Shizuku.
 
 | [RAM Pill (Floating)](examples/ram-pill/) | [RAM Pill (Expanded)](examples/ram-pill/) | [MX Lite](examples/mx-lite/) | [Power Log](examples/power-log/) |
 | :---: | :---: | :---: | :---: |
@@ -87,17 +87,18 @@ MiniApp-Runner-Release/
 
 ## Key Capabilities
 
-- **Instant Local Execution**: Folder-based MiniApps discovered automatically from `/sdcard/Download/MiniApps/APPs/<name>/index.html` with optional `miniapp.json` manifest and `icon.png`.
+- **One-Tap `.miniapp` / `.zip` Import & Share**: Receive a single tiny package, tap to open it with MiniApp Runner, and it imports automatically — no unzipping or manual HTML/folder setup needed. Inspect files with the Export Preview sheet before sharing, and debug with the built-in DevTools Console.
+- **Ready-Made AI Builder Skill (Zero Coding Required)**: Ships a fully documented JavaScript bridge ([`docs/BRIDGE_API.md`](docs/BRIDGE_API.md)) and a plug-and-play AI skill ([`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md)) so any AI coding agent can generate complete native-powered MiniApps for you — no need to write a single line of code.
+- **Instant Local Execution**: Supports direct folder-based MiniApps too — auto-discovered from `/sdcard/Download/MiniApps/APPs/<name>/index.html` with optional `miniapp.json` manifest and `icon.png`.
 - **Native Video & Audio (Media3 ExoPlayer + NextLib FFmpeg)**: Fullscreen and inline/underlay player synced with your custom HTML/CSS UI, EAC3/AC3/DTS/TrueHD software decoding, subtitles, Audio DSP, and persistent offline range caching (`SimpleCache`).
 - **Floating Overlays (Single-WebView)**: Detach any MiniApp into a draggable, edge-snapping `WindowManager` overlay (compact pill ↔ expandable card) without spinning up a second WebView. Manage `Display over other apps` directly in Runner Settings.
 - **Native RAM & Battery APIs**: Read live memory (`getMemoryInfo()`) and sticky battery stats (`getBatteryInfo()`) directly from Android with zero root or Shizuku required.
 - **Embedded TorrServer (arm64-v8a & armeabi-v7a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) bundled in both release APKs.
-- **Android TV & 32-bit Support**: Ships a `LEANBACK_LAUNCHER` entry, TV banner (`320×180`), and `armeabi-v7a` split APK releases for older phones and 32-bit Android TV / Google TV boxes (touch-first UI; remote/D-pad polish is ongoing).
+- **Android TV & 32-bit Support**: Ships a `LEANBACK_LAUNCHER` entry, TV banner (`320×180`), and `armeabi-v7a` split APK releases for older phones and 32-bit Android TV / Google TV boxes (touch-first UI with Android TV support).
 - **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
 - **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
 - **Power-User Hooks (Optional, Per-MiniApp Gated)**: Opt-in `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands — never granted unless you allow them for that MiniApp.
 - **Per-MiniApp Permissions & Hardening**: Unified collapsible permission controls for `Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` (offline-only mode), `Termux`, and `Shizuku`, plus hardened `intent:` URI handling for links and widget shortcuts.
-- **`.miniapp` Import/Export & DevTools Console**: Import `.miniapp` / `.zip` packages directly via Android intents, inspect files with the Export Preview sheet before sharing, and debug with the built-in Console overlay.
 - **Storage & Backup Console**: Built-in cache inspector and scoped per-app storage management.
 
 For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_API.md).
@@ -119,8 +120,8 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 - **GitHub Actions (for forks):** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets, then trigger **Actions → Build Android APK** manually (with optional `include_armv7` split-APK toggle).
 
 ### 2. Run an Example MiniApp
-- **Fastest (Direct Import — No Unzipping):** Open [**examples/README.md**](examples/README.md), tap any 1-tap folder-ZIP download link, then open the downloaded `.zip` (or any `.miniapp` package) with **MiniApp Runner** to import it automatically.
-- **Manual Folder Drop:** If your file manager doesn't offer *"Open with → MiniApp Runner"*, unzip or copy any folder from `examples/` into `/sdcard/Download/MiniApps/APPs/<name>/` (you can skip each example's `README.md` and `screenshots/` folder):
+- **Fastest (Direct Import — No Unzipping):** Open [**examples/README.md**](examples/README.md), tap any 1-tap folder-ZIP download link, then open the downloaded `.zip` (or any `.miniapp` package) with **MiniApp Runner** — or pick it directly from the **Import** option inside MiniApp Runner. It extracts and places the MiniApp automatically, even if your file manager doesn't offer *"Open with → MiniApp Runner"*.
+- **Optional (Manual Folder Drop):** If you prefer managing folders yourself, you can also copy any folder from `examples/` into `/sdcard/Download/MiniApps/APPs/<name>/` (you can skip each example's `README.md` and `screenshots/` folder):
 ```text
 /sdcard/Download/MiniApps/APPs/calculator/index.html
 /sdcard/Download/MiniApps/APPs/quick-notes/index.html
@@ -133,8 +134,8 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 ```
 Open **MiniApp Runner** — imported or copied MiniApps appear immediately.
 
-### 3. Build Your Own With an AI Agent (The Fun Part)
-Point your favorite AI coding agent (Claude Code, Gemini CLI, OpenCode, Codex, Cursor, etc.) at [`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md) and ask:
+### 3. Build Your Own With an AI Agent (Zero Coding Required)
+No need to write HTML, CSS, or JavaScript yourself. Point your favorite AI coding agent (Claude Code, Gemini CLI, OpenCode, Codex, Cursor, etc.) at [`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md) (backed by the complete [`docs/BRIDGE_API.md`](docs/BRIDGE_API.md) reference) and ask:
 
 > *"Read `skills/miniapp-builder/SKILL.md` and build me a clean dark-mode habit tracker MiniApp with rich reminder notifications."*
 

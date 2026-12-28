@@ -9,7 +9,7 @@ Every folder here is a standalone MiniApp you can import straight into **MiniApp
 ## Easiest Way to Install From a Phone (Direct Import)
 
 1. Tap any **Download** link below (powered by `download-directory.github.io`) to grab that single example as a `.zip`.
-2. Open the downloaded `.zip` (or any `.miniapp` package) and choose **Open with → MiniApp Runner**. Runner safely unwraps the folder and imports it into your library automatically — **no unzipping needed!**
+2. Open the downloaded `.zip` (or any `.miniapp` package) and choose **Open with → MiniApp Runner** — or pick it directly from the **Import** option inside MiniApp Runner. Runner safely unwraps the folder and imports it into your library automatically — **no unzipping needed!**
 
 | MiniApp | What It Does | Code Size | Requires | Direct ZIP |
 | :--- | :--- | :---: | :--- | :--- |
@@ -26,9 +26,9 @@ Every folder here is a standalone MiniApp you can import straight into **MiniApp
 
 ---
 
-## Alternative: Manual Folder Install
+## Optional: Manual Folder Install
 
-If your file manager doesn't offer **Open with → MiniApp Runner** (or you want to download **Code → Download ZIP** for all examples at once), unzip the folder and place it under `/sdcard/Download/MiniApps/APPs/`:
+If you prefer managing folders yourself (for example, after downloading **Code → Download ZIP** for all examples at once), unzip the folder and place it under `/sdcard/Download/MiniApps/APPs/`:
 
 ```text
 /sdcard/Download/MiniApps/APPs/
