@@ -93,6 +93,8 @@ MiniApp-Runner-Release/
 - **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
 - **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
 - **Power-User Hooks**: Optional silent `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands.
+- **Per-MiniApp Permissions & Hardening**: Unified collapsible permission controls for `Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` (offline-only mode), `Termux`, and `Shizuku`, plus hardened `intent:` URI handling for links and widget shortcuts.
+- **`.miniapp` Import/Export & DevTools Console**: Import `.miniapp` / `.zip` packages directly via Android intents, inspect files with the Export Preview sheet before sharing, and debug with the built-in Console overlay.
 - **Storage & Backup Console**: Built-in cache inspector and scoped per-app storage management.
 
 For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_API.md).
@@ -138,7 +140,9 @@ In about a minute, you'll have a tailored, ad-free ~100 KB app running natively 
 
 ## Security & Trust Model
 
-MiniApp Runner exposes powerful native bridges (filesystem, network, notifications, and optional Termux/Shizuku execution). **Only run MiniApps you wrote yourself or thoroughly reviewed.** It is designed primarily as a personal software engine rather than a sandbox for untrusted third-party code.
+MiniApp Runner gives you **per-MiniApp permissions** across 9 groups (`Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` offline-only mode, `Termux`, and `Shizuku`), blocks sensitive bridges from remote origins, and runs plain-text HTML/JS files you can inspect anytime.
+
+While these controls are a big step forward, no software is 100% bulletproof — MiniApp Runner is **not** a full security sandbox, and you should still review MiniApps from sources you don't know before granting sensitive permissions. It is provided **as-is** with no warranty or liability.
 
 ---
 

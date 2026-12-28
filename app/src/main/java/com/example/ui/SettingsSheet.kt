@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
@@ -110,8 +111,12 @@ fun SettingsModalSheet(
     isBatteryUnrestricted: Boolean,
     hasOverlayPermission: Boolean,
     canUseFullScreenIntent: Boolean = true,
+    trustLocalByDefault: Boolean = false,
+    developerConsoleEnabled: Boolean = false,
     onDismiss: () -> Unit,
     onUpdateLaunchDisplayConfig: (LaunchDisplayConfig) -> Unit,
+    onSetTrustLocalByDefault: (Boolean) -> Unit = {},
+    onSetDeveloperConsoleEnabled: (Boolean) -> Unit = {},
     onPickFolder: () -> Unit,
     onApplyManualPath: (String) -> Unit,
     onRefreshIntegrations: () -> Unit,
@@ -452,6 +457,50 @@ fun SettingsModalSheet(
                         modifier = Modifier.size(16.dp)
                     )
                 }
+            }
+
+            // Trust Local MiniApps by Default toggle (Remote origins are always blocked)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .craftDeepWell(cornerRadius = 16.dp, borderColor = CraftBorderSubtle)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                DisplayToggleItem(
+                    icon = Icons.Default.Security,
+                    title = "Trust Local MiniApps by Default",
+                    subtitle = if (trustLocalByDefault) {
+                        "Local apps allowed unless denied • Remote blocked"
+                    } else {
+                        "Ask once per app (Files, Media, Clipboard, Camera, Mic, Location, etc.)"
+                    },
+                    checked = trustLocalByDefault,
+                    testTag = "toggle_trust_local_miniapps",
+                    onCheckedChange = onSetTrustLocalByDefault
+                )
+            }
+
+            // Developer Console toggle (default OFF — zero overhead when disabled)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .craftDeepWell(cornerRadius = 16.dp, borderColor = CraftBorderSubtle)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                DisplayToggleItem(
+                    icon = Icons.Default.Code,
+                    title = "Developer Console",
+                    subtitle = if (developerConsoleEnabled) {
+                        "Enabled • Floating JS log drawer in MiniApps"
+                    } else {
+                        "Off • Zero runtime overhead"
+                    },
+                    checked = developerConsoleEnabled,
+                    testTag = "toggle_developer_console",
+                    onCheckedChange = onSetDeveloperConsoleEnabled
+                )
             }
 
             // Termux Bridge Row

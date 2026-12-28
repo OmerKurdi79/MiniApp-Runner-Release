@@ -92,7 +92,10 @@ class NativeJsBridge(
     private val isDeviceAuthAvailableProvider: () -> Boolean = { false },
     private val onAuthenticateDevice: (String, String, (Boolean, String, String) -> Unit) -> Unit = { _, _, cb ->
         cb(false, "none", "Activity unavailable")
-    }
+    },
+    private val hasActiveVirtualOriginMappingProvider: () -> Boolean = { false },
+    private val currentWebViewUrlProvider: (() -> String?)? = null,
+    private val onRequestBridgePermission: ((storageId: String, appTitle: String, group: BridgePermissionGroup, onResult: (Boolean) -> Unit) -> Unit)? = null
 ) {
     companion object {
         private const val TAG = "NativeJsBridge"
@@ -122,11 +125,239 @@ class NativeJsBridge(
         dispatchToJs(cb, json)
     }
 
+    private class InFlightPermissionPrompt {
+        val latch = CountDownLatch(1)
+        @Volatile var granted: Boolean = false
+        val waiters = mutableListOf<(Boolean) -> Unit>()
+        var settled: Boolean = false
+    }
+
+    private val permissionPromptLock = Any()
+    private val inFlightPrompts = mutableMapOf<String, InFlightPermissionPrompt>()
+
     fun cleanup() {
         TermuxResultReceiver.unregisterOwnerListeners(this)
         ttsHelper.cleanup()
         torchHelper.cleanup()
         sensorHelper.stopAllSensors()
+        releasePendingPermissionPrompts()
+    }
+
+    private fun releasePendingPermissionPrompts() {
+        val toRelease = synchronized(permissionPromptLock) {
+            val copy = inFlightPrompts.values.toList()
+            inFlightPrompts.clear()
+            copy
+        }
+        for (prompt in toRelease) {
+            val callbacks = synchronized(prompt) {
+                if (prompt.settled) emptyList() else {
+                    prompt.settled = true
+                    prompt.granted = false
+                    val cbs = prompt.waiters.toList()
+                    prompt.waiters.clear()
+                    cbs
+                }
+            }
+            prompt.latch.countDown()
+            callbacks.forEach { cb -> runCatching { cb(false) } }
+        }
+    }
+
+    private fun readCurrentWebViewUrlSafe(): String? {
+        currentWebViewUrlProvider?.let { return it() }
+        val wv = webViewProvider() ?: return null
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return try {
+                wv.url
+            } catch (_: Exception) {
+                null
+            }
+        }
+        var resolved: String? = null
+        val latch = CountDownLatch(1)
+        mainHandler.post {
+            resolved = try {
+                wv.url
+            } catch (_: Exception) {
+                null
+            }
+            latch.countDown()
+        }
+        return try {
+            if (latch.await(1500, TimeUnit.MILLISECONDS)) resolved else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isLocalBridgeOrigin(rawUrl: String? = readCurrentWebViewUrlSafe()): Boolean {
+        return BridgeSecurityPolicy.isLocalBridgeOrigin(
+            rawWebViewUrl = rawUrl,
+            hasActiveVirtualOriginMapping = hasActiveVirtualOriginMappingProvider()
+        )
+    }
+
+    private fun resolvePermissionIdentity(actualUrl: String?): AppStorageIdentity {
+        val trimmedActual = actualUrl?.trim().orEmpty()
+        val effectivePath = if (trimmedActual.startsWith("file://", ignoreCase = true)) {
+            trimmedActual
+        } else {
+            currentAppPathProvider().ifBlank { trimmedActual }
+        }
+        return MiniAppStorageManager.resolveIdentity(
+            context = context,
+            appPathOrUrl = effectivePath,
+            displayTitle = currentAppTitleProvider()
+        )
+    }
+
+    private fun settlePrompt(key: String, prompt: InFlightPermissionPrompt, allowed: Boolean) {
+        synchronized(permissionPromptLock) {
+            if (inFlightPrompts[key] === prompt) {
+                inFlightPrompts.remove(key)
+            }
+        }
+        val callbacks = synchronized(prompt) {
+            if (prompt.settled) emptyList() else {
+                prompt.settled = true
+                prompt.granted = allowed
+                val cbs = prompt.waiters.toList()
+                prompt.waiters.clear()
+                cbs
+            }
+        }
+        prompt.latch.countDown()
+        callbacks.forEach { cb -> runCatching { cb(allowed) } }
+    }
+
+    private fun getOrStartPrompt(
+        key: String,
+        storageId: String,
+        appTitle: String,
+        group: BridgePermissionGroup,
+        asyncWaiter: ((Boolean) -> Unit)? = null
+    ): InFlightPermissionPrompt {
+        var shouldLaunch = false
+        val prompt = synchronized(permissionPromptLock) {
+            val existing = inFlightPrompts[key]
+            if (existing != null) {
+                if (asyncWaiter != null) {
+                    synchronized(existing) {
+                        if (existing.settled) {
+                            asyncWaiter(existing.granted)
+                        } else {
+                            existing.waiters.add(asyncWaiter)
+                        }
+                    }
+                }
+                existing
+            } else {
+                InFlightPermissionPrompt().also { created ->
+                    if (asyncWaiter != null) {
+                        created.waiters.add(asyncWaiter)
+                    }
+                    inFlightPrompts[key] = created
+                    shouldLaunch = true
+                }
+            }
+        }
+        if (shouldLaunch) {
+            val requester = onRequestBridgePermission
+            if (requester == null) {
+                settlePrompt(key, prompt, false)
+            } else {
+                mainHandler.post {
+                    try {
+                        requester(storageId, appTitle, group) { allowed ->
+                            settlePrompt(key, prompt, allowed)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed showing bridge permission dialog for $group", e)
+                        settlePrompt(key, prompt, false)
+                    }
+                }
+            }
+        }
+        return prompt
+    }
+
+    private fun checkBridgePermissionSync(group: BridgePermissionGroup): Boolean {
+        val actualUrl = readCurrentWebViewUrlSafe()
+        if (!isLocalBridgeOrigin(actualUrl)) {
+            Log.w(TAG, "Blocked remote origin call to ${group.displayName} bridge: $actualUrl")
+            return false
+        }
+        val identity = resolvePermissionIdentity(actualUrl)
+        val decision = BridgePermissionManager.getDecision(context, identity.storageId, group)
+        val trustDefault = BridgePermissionManager.isTrustLocalByDefault(context)
+        return when (BridgeSecurityPolicy.evaluatePermission(true, decision, trustDefault)) {
+            BridgeAccessResult.ALLOW -> true
+            BridgeAccessResult.DENY_REMOTE_ORIGIN,
+            BridgeAccessResult.DENY_EXPLICIT -> false
+            BridgeAccessResult.PROMPT_REQUIRED -> {
+                if (isHeadlessMode || onRequestBridgePermission == null) return false
+                val key = "${identity.storageId}:${group.prefSuffix}"
+                val prompt = getOrStartPrompt(key, identity.storageId, identity.displayName, group)
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    return false
+                }
+                return try {
+                    if (prompt.latch.await(60, TimeUnit.SECONDS)) prompt.granted else false
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+    }
+
+    private fun checkBridgePermissionAsync(
+        group: BridgePermissionGroup,
+        onResult: (allowed: Boolean, denyReason: String?) -> Unit
+    ) {
+        val actualUrl = readCurrentWebViewUrlSafe()
+        if (!isLocalBridgeOrigin(actualUrl)) {
+            Log.w(TAG, "Blocked remote origin call to ${group.displayName} bridge: $actualUrl")
+            onResult(false, "Blocked: ${group.displayName} bridge is unavailable on non-local pages.")
+            return
+        }
+        val identity = resolvePermissionIdentity(actualUrl)
+        val decision = BridgePermissionManager.getDecision(context, identity.storageId, group)
+        val trustDefault = BridgePermissionManager.isTrustLocalByDefault(context)
+        when (BridgeSecurityPolicy.evaluatePermission(true, decision, trustDefault)) {
+            BridgeAccessResult.ALLOW -> onResult(true, null)
+            BridgeAccessResult.DENY_REMOTE_ORIGIN -> {
+                onResult(false, "Blocked: ${group.displayName} bridge is unavailable on non-local pages.")
+            }
+            BridgeAccessResult.DENY_EXPLICIT -> {
+                onResult(false, "Permission denied for ${group.displayName}.")
+            }
+            BridgeAccessResult.PROMPT_REQUIRED -> {
+                if (isHeadlessMode || onRequestBridgePermission == null) {
+                    onResult(false, "Permission required for ${group.displayName}. Allow it in MiniApp settings.")
+                    return
+                }
+                val key = "${identity.storageId}:${group.prefSuffix}"
+                getOrStartPrompt(
+                    key = key,
+                    storageId = identity.storageId,
+                    appTitle = identity.displayName,
+                    group = group
+                ) { allowed ->
+                    if (allowed) onResult(true, null)
+                    else onResult(false, "Permission denied for ${group.displayName}.")
+                }
+            }
+        }
+    }
+
+    private fun deniedJson(message: String): String {
+        return JSONObject().apply {
+            put("ok", false)
+            put("success", false)
+            put("permissionDenied", true)
+            put("error", message)
+        }.toString()
     }
 
     internal fun resolveCurrentAppDir(): File? {
@@ -204,11 +435,13 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun getAppDir(): String {
+        if (!isLocalBridgeOrigin()) return ""
         return resolveCurrentAppDir()?.absolutePath ?: ""
     }
 
     @JavascriptInterface
     fun getDataDir(): String {
+        if (!isLocalBridgeOrigin()) return ""
         val folder = resolveCurrentAppFolder().ifBlank { return "" }
         val appDir = resolveCurrentAppDir()
         val dataRoot = if (appDir != null) {
@@ -229,6 +462,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun isTermuxInstalled(): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         return TermuxBridge.isTermuxInstalled(context)
     }
 
@@ -263,6 +497,11 @@ class NativeJsBridge(
     }
 
     private fun runTermuxInternal(command: String, args: String?, callbackName: String?): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.TERMUX)) {
+            val err = deniedJson("Termux access denied or unavailable on non-local pages.")
+            if (!callbackName.isNullOrBlank()) dispatchToJs(callbackName, err)
+            return err
+        }
         val fullBashCommand: String = if (!args.isNullOrBlank()) {
             val parsedArgs = parseArgs(args)
             if (parsedArgs.isNotEmpty()) {
@@ -295,6 +534,11 @@ class NativeJsBridge(
         background: Boolean,
         callbackName: String?
     ): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.TERMUX)) {
+            val err = deniedJson("Termux access denied or unavailable on non-local pages.")
+            if (!callbackName.isNullOrBlank()) dispatchToJs(callbackName, err)
+            return err
+        }
         val argsList = parseArgs(argsJson)
         return TermuxBridge.executeSilent(
             context = context,
@@ -334,29 +578,46 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun isShizukuAvailable(): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         ShizukuBridge.initListeners(context)
         return ShizukuBridge.isShizukuAvailable()
     }
 
     @JavascriptInterface
     fun isShizukuPermissionGranted(): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         ShizukuBridge.initListeners(context)
         return ShizukuBridge.isPermissionGranted()
     }
 
     @JavascriptInterface
     fun requestShizukuPermission(callbackName: String?) {
-        mainHandler.post {
-            ShizukuBridge.initListeners(context)
-            ShizukuBridge.requestPermission { requestCode, grantResult ->
-                val granted = grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
-                val res = JSONObject().apply {
-                    put("granted", granted)
-                    put("requestCode", requestCode)
-                }.toString()
-
+        checkBridgePermissionAsync(BridgePermissionGroup.SHIZUKU) { allowed, denyReason ->
+            if (!allowed) {
                 if (!callbackName.isNullOrBlank()) {
-                    dispatchToJs(callbackName, res)
+                    dispatchToJs(
+                        callbackName,
+                        JSONObject().apply {
+                            put("granted", false)
+                            put("permissionDenied", true)
+                            put("error", denyReason ?: "Shizuku permission denied")
+                        }.toString()
+                    )
+                }
+                return@checkBridgePermissionAsync
+            }
+            mainHandler.post {
+                ShizukuBridge.initListeners(context)
+                ShizukuBridge.requestPermission { requestCode, grantResult ->
+                    val granted = grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val res = JSONObject().apply {
+                        put("granted", granted)
+                        put("requestCode", requestCode)
+                    }.toString()
+
+                    if (!callbackName.isNullOrBlank()) {
+                        dispatchToJs(callbackName, res)
+                    }
                 }
             }
         }
@@ -364,12 +625,20 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun runShizuku(command: String, callbackName: String? = null) {
-        coroutineScope.launch {
-            ShizukuBridge.initListeners(context)
-            val resultJson = ShizukuBridge.executeCommand(command)
-            if (!callbackName.isNullOrBlank()) {
-                mainHandler.post {
-                    dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.SHIZUKU) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Shizuku permission denied"))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch {
+                ShizukuBridge.initListeners(context)
+                val resultJson = ShizukuBridge.executeCommand(command)
+                if (!callbackName.isNullOrBlank()) {
+                    mainHandler.post {
+                        dispatchToJs(callbackName, resultJson)
+                    }
                 }
             }
         }
@@ -377,15 +646,23 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun runShizuku(command: String, timeoutMs: Int, callbackName: String?) {
-        coroutineScope.launch {
-            ShizukuBridge.initListeners(context)
-            val resultJson = ShizukuBridge.executeCommand(
-                command = command,
-                timeoutMs = timeoutMs.takeIf { it > 0 }?.toLong()
-            )
-            if (!callbackName.isNullOrBlank()) {
-                mainHandler.post {
-                    dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.SHIZUKU) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Shizuku permission denied"))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch {
+                ShizukuBridge.initListeners(context)
+                val resultJson = ShizukuBridge.executeCommand(
+                    command = command,
+                    timeoutMs = timeoutMs.takeIf { it > 0 }?.toLong()
+                )
+                if (!callbackName.isNullOrBlank()) {
+                    mainHandler.post {
+                        dispatchToJs(callbackName, resultJson)
+                    }
                 }
             }
         }
@@ -399,17 +676,25 @@ class NativeJsBridge(
         timeoutMs: Int,
         callbackName: String?
     ) {
-        coroutineScope.launch {
-            ShizukuBridge.initListeners(context)
-            val resultJson = ShizukuBridge.executeCommandFiltered(
-                command = command,
-                regex = regex,
-                tailLines = tailLines,
-                timeoutMs = timeoutMs.takeIf { it > 0 }?.toLong()
-            )
-            if (!callbackName.isNullOrBlank()) {
-                mainHandler.post {
-                    dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.SHIZUKU) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Shizuku permission denied"))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch {
+                ShizukuBridge.initListeners(context)
+                val resultJson = ShizukuBridge.executeCommandFiltered(
+                    command = command,
+                    regex = regex,
+                    tailLines = tailLines,
+                    timeoutMs = timeoutMs.takeIf { it > 0 }?.toLong()
+                )
+                if (!callbackName.isNullOrBlank()) {
+                    mainHandler.post {
+                        dispatchToJs(callbackName, resultJson)
+                    }
                 }
             }
         }
@@ -1262,6 +1547,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun readClipboard(): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.CLIPBOARD)) return ""
         var result = ""
         val readTask = Runnable {
             try {
@@ -1298,6 +1584,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun readFile(filePath: String): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return ""
         return try {
             val file = resolveBridgeFile(filePath)
             if (file.exists() && file.canRead()) {
@@ -1320,6 +1607,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun writeFile(filePath: String, content: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return try {
             val file = resolveBridgeFile(filePath)
             file.parentFile?.mkdirs()
@@ -1336,6 +1624,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun readFileBase64(filePath: String): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return ""
         return try {
             val file = resolveBridgeFile(filePath)
             if (!file.exists() || !file.isFile || !file.canRead()) {
@@ -1355,6 +1644,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun writeFileBase64(filePath: String, base64Data: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return try {
             val trimmed = base64Data.trim()
             if (trimmed.isEmpty()) return false
@@ -1384,6 +1674,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun fileExists(filePath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return try {
             resolveBridgeFile(filePath).exists()
         } catch (e: Exception) {
@@ -1393,6 +1684,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun listFiles(dirPath: String): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return "[]"
         return try {
             val dir = resolveBridgeFile(dirPath)
             val arr = JSONArray()
@@ -1414,44 +1706,60 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun listDirectory(dirPath: String, optionsJson: String?): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) {
+            return deniedJson("Files access denied or unavailable on non-local pages.")
+        }
         return NativeFileManagerBridge.listDirectory(resolveBridgeFile(dirPath), optionsJson).toString()
     }
 
     @JavascriptInterface
     fun getFileInfo(filePath: String): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) {
+            return deniedJson("Files access denied or unavailable on non-local pages.")
+        }
         return NativeFileManagerBridge.getFileInfo(resolveBridgeFile(filePath)).toString()
     }
 
     @JavascriptInterface
     fun getStorageStats(): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) {
+            return deniedJson("Files access denied or unavailable on non-local pages.")
+        }
         return NativeFileManagerBridge.getStorageStats(null).toString()
     }
 
     @JavascriptInterface
     fun getStorageStats(path: String?): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) {
+            return deniedJson("Files access denied or unavailable on non-local pages.")
+        }
         val target = path?.trim()?.takeIf { it.isNotEmpty() }?.let { resolveBridgeFile(it) }
         return NativeFileManagerBridge.getStorageStats(target).toString()
     }
 
     @JavascriptInterface
     fun mkdir(dirPath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return NativeFileManagerBridge.mkdir(resolveBridgeFile(dirPath)).optBoolean("ok", false)
     }
 
     @JavascriptInterface
     fun deleteFile(filePath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return NativeFileManagerBridge.deleteFile(context, resolveBridgeFile(filePath), recursive = false)
             .optBoolean("ok", false)
     }
 
     @JavascriptInterface
     fun deleteRecursive(filePath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return NativeFileManagerBridge.deleteFile(context, resolveBridgeFile(filePath), recursive = true)
             .optBoolean("ok", false)
     }
 
     @JavascriptInterface
     fun renameFile(srcPath: String, destPathOrNewName: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         val src = resolveBridgeFile(srcPath)
         val dest = resolveRenameDestination(src, destPathOrNewName)
         return NativeFileManagerBridge.renameOrMoveFile(context, src, dest).optBoolean("ok", false)
@@ -1459,6 +1767,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun moveFile(srcPath: String, destPath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         val src = resolveBridgeFile(srcPath)
         val dest = resolveBridgeFile(destPath)
         return NativeFileManagerBridge.renameOrMoveFile(context, src, dest).optBoolean("ok", false)
@@ -1466,6 +1775,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun copyFile(srcPath: String, destPath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         val src = resolveBridgeFile(srcPath)
         val dest = resolveBridgeFile(destPath)
         return NativeFileManagerBridge.copyFile(context, src, dest).optBoolean("ok", false)
@@ -1473,6 +1783,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun scanMediaFile(filePath: String): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.FILES)) return false
         return try {
             val f = resolveBridgeFile(filePath)
             NativeFileManagerBridge.scanMediaPaths(context, listOf(f.absolutePath))
@@ -1485,69 +1796,77 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun fileOpNative(opName: String, argsJson: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val result = try {
-                val args = if (!argsJson.isNullOrBlank() && argsJson.trim().startsWith("{")) {
-                    JSONObject(argsJson)
-                } else {
-                    JSONObject()
+        checkBridgePermissionAsync(BridgePermissionGroup.FILES) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Files permission denied"))
                 }
-                when (opName.trim()) {
-                    "listDirectory" -> {
-                        val dirPath = args.optString("path", ".")
-                        val optionsStr = args.optJSONObject("options")?.toString()
-                            ?: args.optString("optionsJson", "").takeIf { it.isNotBlank() }
-                        NativeFileManagerBridge.listDirectory(resolveBridgeFile(dirPath), optionsStr)
-                    }
-                    "getStorageStats" -> {
-                        val p = args.optString("path", "").trim()
-                        val target = if (p.isNotEmpty()) resolveBridgeFile(p) else null
-                        NativeFileManagerBridge.getStorageStats(target)
-                    }
-                    "getFileInfo" -> {
-                        NativeFileManagerBridge.getFileInfo(resolveBridgeFile(args.optString("path", "")))
-                    }
-                    "mkdir" -> {
-                        NativeFileManagerBridge.mkdir(resolveBridgeFile(args.optString("path", "")))
-                    }
-                    "deleteFile" -> {
-                        NativeFileManagerBridge.deleteFile(
-                            context = context,
-                            target = resolveBridgeFile(args.optString("path", "")),
-                            recursive = args.optBoolean("recursive", false)
-                        )
-                    }
-                    "deleteRecursive" -> {
-                        NativeFileManagerBridge.deleteFile(
-                            context = context,
-                            target = resolveBridgeFile(args.optString("path", "")),
-                            recursive = true
-                        )
-                    }
-                    "renameFile" -> {
-                        val src = resolveBridgeFile(args.optString("srcPath", ""))
-                        val dest = resolveRenameDestination(src, args.optString("destPath", ""))
-                        NativeFileManagerBridge.renameOrMoveFile(context, src, dest)
-                    }
-                    "moveFile" -> {
-                        val src = resolveBridgeFile(args.optString("srcPath", ""))
-                        val dest = resolveBridgeFile(args.optString("destPath", ""))
-                        NativeFileManagerBridge.renameOrMoveFile(context, src, dest)
-                    }
-                    "copyFile" -> {
-                        val src = resolveBridgeFile(args.optString("srcPath", ""))
-                        val dest = resolveBridgeFile(args.optString("destPath", ""))
-                        NativeFileManagerBridge.copyFile(context, src, dest)
-                    }
-                    else -> JSONObject().put("ok", false).put("error", "Unknown fileOp: $opName")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "fileOpNative error ($opName)", e)
-                JSONObject().put("ok", false).put("error", e.message ?: "File operation failed")
+                return@checkBridgePermissionAsync
             }
+            coroutineScope.launch(Dispatchers.IO) {
+                val result = try {
+                    val args = if (!argsJson.isNullOrBlank() && argsJson.trim().startsWith("{")) {
+                        JSONObject(argsJson)
+                    } else {
+                        JSONObject()
+                    }
+                    when (opName.trim()) {
+                        "listDirectory" -> {
+                            val dirPath = args.optString("path", ".")
+                            val optionsStr = args.optJSONObject("options")?.toString()
+                                ?: args.optString("optionsJson", "").takeIf { it.isNotBlank() }
+                            NativeFileManagerBridge.listDirectory(resolveBridgeFile(dirPath), optionsStr)
+                        }
+                        "getStorageStats" -> {
+                            val p = args.optString("path", "").trim()
+                            val target = if (p.isNotEmpty()) resolveBridgeFile(p) else null
+                            NativeFileManagerBridge.getStorageStats(target)
+                        }
+                        "getFileInfo" -> {
+                            NativeFileManagerBridge.getFileInfo(resolveBridgeFile(args.optString("path", "")))
+                        }
+                        "mkdir" -> {
+                            NativeFileManagerBridge.mkdir(resolveBridgeFile(args.optString("path", "")))
+                        }
+                        "deleteFile" -> {
+                            NativeFileManagerBridge.deleteFile(
+                                context = context,
+                                target = resolveBridgeFile(args.optString("path", "")),
+                                recursive = args.optBoolean("recursive", false)
+                            )
+                        }
+                        "deleteRecursive" -> {
+                            NativeFileManagerBridge.deleteFile(
+                                context = context,
+                                target = resolveBridgeFile(args.optString("path", "")),
+                                recursive = true
+                            )
+                        }
+                        "renameFile" -> {
+                            val src = resolveBridgeFile(args.optString("srcPath", ""))
+                            val dest = resolveRenameDestination(src, args.optString("destPath", ""))
+                            NativeFileManagerBridge.renameOrMoveFile(context, src, dest)
+                        }
+                        "moveFile" -> {
+                            val src = resolveBridgeFile(args.optString("srcPath", ""))
+                            val dest = resolveBridgeFile(args.optString("destPath", ""))
+                            NativeFileManagerBridge.renameOrMoveFile(context, src, dest)
+                        }
+                        "copyFile" -> {
+                            val src = resolveBridgeFile(args.optString("srcPath", ""))
+                            val dest = resolveBridgeFile(args.optString("destPath", ""))
+                            NativeFileManagerBridge.copyFile(context, src, dest)
+                        }
+                        else -> JSONObject().put("ok", false).put("error", "Unknown fileOp: $opName")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "fileOpNative error ($opName)", e)
+                    JSONObject().put("ok", false).put("error", e.message ?: "File operation failed")
+                }
 
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, result.toString())
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, result.toString())
+                }
             }
         }
     }
@@ -1577,6 +1896,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun openFile(filePath: String, mimeType: String?, optionsJson: String?): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         val opts = parseIntentOptions(optionsJson)
         val intent = try {
             NativeFileManagerBridge.buildOpenFileIntent(
@@ -1698,6 +2018,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun shareFile(filePath: String, mimeType: String?, title: String?): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         val chooser = try {
             NativeFileManagerBridge.buildShareFileIntent(
                 context = context,
@@ -1728,6 +2049,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun shareFiles(pathsJson: String, mimeType: String?, title: String?): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         val paths = try {
             val arr = JSONArray(pathsJson)
             (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotBlank() } }
@@ -1764,14 +2086,43 @@ class NativeJsBridge(
     // 8C. NATIVE MEDIASTORE QUERY, VERSION CHECK & INSTANT THUMBNAILS
     // =========================================================================
 
+    private fun deniedMediaQueryJson(message: String): String = JSONObject()
+        .put("ok", false)
+        .put("items", org.json.JSONArray())
+        .put("totalCount", 0)
+        .put("hasMore", false)
+        .put("error", message)
+        .toString()
+
+    private fun deniedMediaFoldersJson(type: String, message: String): String = JSONObject()
+        .put("ok", false)
+        .put("type", type)
+        .put("folders", org.json.JSONArray())
+        .put("count", 0)
+        .put("error", message)
+        .toString()
+
+    private fun deniedMediaVersionJson(type: String, message: String): String = JSONObject()
+        .put("ok", false)
+        .put("type", type)
+        .put("version", "$type:denied")
+        .put("error", message)
+        .toString()
+
     @JavascriptInterface
     fun queryMedia(optionsJson: String?): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) {
+            return deniedMediaQueryJson("Permission denied for Media Library.")
+        }
         val opts = NativeMediaStoreBridge.parseQueryOptions(optionsJson)
         return NativeMediaStoreBridge.queryMedia(context, opts).toString()
     }
 
     @JavascriptInterface
     fun queryMedia(type: String, limit: Int, offset: Int): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) {
+            return deniedMediaQueryJson("Permission denied for Media Library.")
+        }
         val opts = NativeMediaStoreBridge.MediaQueryOptions(
             type = NativeMediaStoreBridge.normalizeMediaType(type),
             limit = limit.coerceIn(1, 2000),
@@ -1782,51 +2133,94 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun queryMediaNative(optionsJson: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val opts = NativeMediaStoreBridge.parseQueryOptions(optionsJson)
-            val result = NativeMediaStoreBridge.queryMedia(context, opts)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, result.toString())
+        checkBridgePermissionAsync(BridgePermissionGroup.MEDIA) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(
+                        callbackName,
+                        deniedMediaQueryJson(denyReason ?: "Permission denied for Media Library.")
+                    )
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val opts = NativeMediaStoreBridge.parseQueryOptions(optionsJson)
+                val result = NativeMediaStoreBridge.queryMedia(context, opts)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, result.toString())
+                }
             }
         }
     }
 
     @JavascriptInterface
     fun getMediaFolders(): String {
-        return NativeMediaStoreBridge.queryMediaFolders(context, "all").toString()
+        return getMediaFolders("all")
     }
 
     @JavascriptInterface
     fun getMediaFolders(type: String?): String {
-        return NativeMediaStoreBridge.queryMediaFolders(context, type).toString()
+        val normType = NativeMediaStoreBridge.normalizeMediaType(type)
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) {
+            return deniedMediaFoldersJson(normType, "Permission denied for Media Library.")
+        }
+        return NativeMediaStoreBridge.queryMediaFolders(context, normType).toString()
     }
 
     @JavascriptInterface
     fun getMediaFoldersNative(type: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val result = NativeMediaStoreBridge.queryMediaFolders(context, type)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, result.toString())
+        val normType = NativeMediaStoreBridge.normalizeMediaType(type)
+        checkBridgePermissionAsync(BridgePermissionGroup.MEDIA) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(
+                        callbackName,
+                        deniedMediaFoldersJson(normType, denyReason ?: "Permission denied for Media Library.")
+                    )
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val result = NativeMediaStoreBridge.queryMediaFolders(context, normType)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, result.toString())
+                }
             }
         }
     }
 
     @JavascriptInterface
     fun getMediaStoreVersion(): String {
-        return NativeMediaStoreBridge.getMediaStoreVersion(context, "all").toString()
+        return getMediaStoreVersion("all")
     }
 
     @JavascriptInterface
     fun getMediaStoreVersion(type: String?): String {
-        return NativeMediaStoreBridge.getMediaStoreVersion(context, type).toString()
+        val normType = NativeMediaStoreBridge.normalizeMediaType(type)
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) {
+            return deniedMediaVersionJson(normType, "Permission denied for Media Library.")
+        }
+        return NativeMediaStoreBridge.getMediaStoreVersion(context, normType).toString()
     }
 
     @JavascriptInterface
     fun getMediaStoreVersionNative(type: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val result = NativeMediaStoreBridge.getMediaStoreVersion(context, type)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, result.toString())
+        val normType = NativeMediaStoreBridge.normalizeMediaType(type)
+        checkBridgePermissionAsync(BridgePermissionGroup.MEDIA) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(
+                        callbackName,
+                        deniedMediaVersionJson(normType, denyReason ?: "Permission denied for Media Library.")
+                    )
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val result = NativeMediaStoreBridge.getMediaStoreVersion(context, normType)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, result.toString())
+                }
             }
         }
     }
@@ -1843,6 +2237,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun getThumbnailUrl(pathOrUri: String, size: Int, mediaType: String?, dateModifiedMs: Long): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) return ""
         val trimmed = pathOrUri.trim()
         if (trimmed.isBlank()) return ""
         val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
@@ -1860,6 +2255,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun getMediaStreamUrl(pathOrUri: String): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) return ""
         val trimmed = pathOrUri.trim()
         if (trimmed.isBlank()) return ""
         val builder = Uri.parse("${com.example.WebAppActivity.VIRTUAL_ORIGIN}/__media__").buildUpon()
@@ -1878,6 +2274,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun getThumbnailBase64(pathOrUri: String, size: Int): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.MEDIA)) return ""
         val trimmed = pathOrUri.trim()
         if (trimmed.isBlank()) return ""
         val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
@@ -1890,36 +2287,49 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun getThumbnailNative(pathOrUri: String, size: Int, mediaType: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val out = JSONObject()
-            try {
-                val trimmed = pathOrUri.trim()
-                val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
-                    trimmed
-                } else {
-                    resolveBridgeFile(trimmed).absolutePath
+        checkBridgePermissionAsync(BridgePermissionGroup.MEDIA) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    val denied = JSONObject()
+                        .put("ok", false)
+                        .put("dataUrl", "")
+                        .put("thumbnailUrl", "")
+                        .put("error", denyReason ?: "Permission denied for Media Library.")
+                    dispatchToJs(callbackName, denied.toString())
                 }
-                val dataUrl = NativeMediaStoreBridge.getThumbnailDataUrl(
-                    context = context,
-                    pathOrUri = resolvedArg,
-                    size = size,
-                    mediaTypeHint = mediaType.orEmpty()
-                )
-                val thumbUrl = NativeMediaStoreBridge.buildThumbnailUrl(
-                    contentUriOrPath = resolvedArg,
-                    size = size,
-                    mediaType = mediaType.orEmpty()
-                )
-                out.put("ok", dataUrl.isNotEmpty())
-                out.put("dataUrl", dataUrl)
-                out.put("thumbnailUrl", thumbUrl)
-            } catch (e: Exception) {
-                out.put("ok", false)
-                out.put("dataUrl", "")
-                out.put("error", e.message ?: "Thumbnail generation failed")
+                return@checkBridgePermissionAsync
             }
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, out.toString())
+            coroutineScope.launch(Dispatchers.IO) {
+                val out = JSONObject()
+                try {
+                    val trimmed = pathOrUri.trim()
+                    val resolvedArg = if (trimmed.startsWith("content://", ignoreCase = true)) {
+                        trimmed
+                    } else {
+                        resolveBridgeFile(trimmed).absolutePath
+                    }
+                    val dataUrl = NativeMediaStoreBridge.getThumbnailDataUrl(
+                        context = context,
+                        pathOrUri = resolvedArg,
+                        size = size,
+                        mediaTypeHint = mediaType.orEmpty()
+                    )
+                    val thumbUrl = NativeMediaStoreBridge.buildThumbnailUrl(
+                        contentUriOrPath = resolvedArg,
+                        size = size,
+                        mediaType = mediaType.orEmpty()
+                    )
+                    out.put("ok", dataUrl.isNotEmpty())
+                    out.put("dataUrl", dataUrl)
+                    out.put("thumbnailUrl", thumbUrl)
+                } catch (e: Exception) {
+                    out.put("ok", false)
+                    out.put("dataUrl", "")
+                    out.put("error", e.message ?: "Thumbnail generation failed")
+                }
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, out.toString())
+                }
             }
         }
     }
@@ -1983,32 +2393,17 @@ class NativeJsBridge(
     }
 
     @JavascriptInterface
-    fun openExternalUrl(url: String) {
-        openExternalUrl(url, null)
+    fun openExternalUrl(url: String): Boolean {
+        return openExternalUrl(url, null)
     }
 
     @JavascriptInterface
     fun openExternalUrl(url: String, optionsJson: String?): Boolean {
-        val trimmed = url.trim()
-        if (trimmed.isEmpty()) return false
-        val uri = try {
-            Uri.parse(trimmed)
-        } catch (e: Exception) {
-            Log.e(TAG, "openExternalUrl invalid URI: $url", e)
-            return false
-        }
-        // Raw file:// URIs trigger FileUriExposedException on modern Android; callers must use openFile().
-        if (uri.scheme.equals("file", ignoreCase = true)) {
-            Log.w(TAG, "openExternalUrl blocked raw file:// URI; use openFile() instead: $url")
-            return false
-        }
         val opts = parseIntentOptions(optionsJson)
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (opts.packageName != null) {
-                setPackage(opts.packageName)
-            }
-        }
+        val intent = com.example.util.ExternalIntentHelper.buildExternalIntent(
+            rawUrl = url,
+            explicitPackage = opts.packageName
+        ) ?: return false
         mainHandler.post {
             launchViewIntent(
                 intent = intent,
@@ -2024,28 +2419,31 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun isTermuxReady(): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         return TermuxBridge.isReady(context)
     }
 
     @JavascriptInterface
     fun isTermuxPermissionGranted(): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         return TermuxBridge.isPermissionGranted(context)
     }
 
     @JavascriptInterface
     fun getDeviceInfo(): String {
+        val isLocal = isLocalBridgeOrigin()
         return JSONObject().apply {
             put("manufacturer", Build.MANUFACTURER)
             put("model", Build.MODEL)
             put("androidVersion", Build.VERSION.RELEASE)
             put("sdkInt", Build.VERSION.SDK_INT)
-            put("termuxInstalled", isTermuxInstalled())
-            put("termuxPermissionGranted", isTermuxPermissionGranted())
-            put("termuxReady", isTermuxReady())
-            put("shizukuAvailable", isShizukuAvailable())
-            put("shizukuPermissionGranted", isShizukuPermissionGranted())
+            put("termuxInstalled", if (isLocal) isTermuxInstalled() else false)
+            put("termuxPermissionGranted", if (isLocal) isTermuxPermissionGranted() else false)
+            put("termuxReady", if (isLocal) isTermuxReady() else false)
+            put("shizukuAvailable", if (isLocal) isShizukuAvailable() else false)
+            put("shizukuPermissionGranted", if (isLocal) isShizukuPermissionGranted() else false)
             put("hasWidget", hasWidget())
-            put("widgetConfigPath", MiniAppWidgetProvider.DEFAULT_CONFIG_FILE.absolutePath)
+            put("widgetConfigPath", if (isLocal) MiniAppWidgetProvider.DEFAULT_CONFIG_FILE.absolutePath else "")
             put("widgetBroadcastAction", MiniAppWidgetProvider.ACTION_UPDATE_WIDGET)
             put("browserSlotSupported", !isHeadlessMode)
         }.toString()
@@ -2643,6 +3041,7 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun getCookies(url: String): String {
+        if (!isLocalBridgeOrigin()) return ""
         return MediaSnifferEngine.getCookieForUrl(url)
     }
 

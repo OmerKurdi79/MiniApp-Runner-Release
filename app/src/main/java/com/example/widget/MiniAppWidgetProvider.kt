@@ -1449,6 +1449,27 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
             val effectiveTargetApp = hotspot.targetApp.ifBlank { config.targetApp }
             val effectiveTitle = config.targetTitle.ifBlank { config.title }
 
+            if (hotspot.mode == "intent" || hotspot.mode == "url") {
+                val externalIntent = com.example.util.ExternalIntentHelper.buildExternalIntent(hotspot.intentUri)
+                if (externalIntent != null) {
+                    return PendingIntent.getActivity(
+                        context,
+                        reqCode,
+                        externalIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                }
+                return createLaunchPendingIntent(
+                    context = context,
+                    requestCode = reqCode,
+                    targetApp = effectiveTargetApp,
+                    targetTitle = effectiveTitle,
+                    widgetId = appWidgetId,
+                    actionId = hotspot.id,
+                    dataJson = hotspot.dataJson
+                )
+            }
+
             if (hotspot.mode == "open") {
                 return createLaunchPendingIntent(
                     context = context,

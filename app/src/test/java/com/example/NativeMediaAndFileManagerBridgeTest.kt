@@ -6,10 +6,14 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgePermissionManager
 import com.example.bridge.MiniAppWebScripts
 import com.example.bridge.NativeFileManagerBridge
 import com.example.bridge.NativeJsBridge
 import com.example.bridge.NativeMediaStoreBridge
+import com.example.storage.MiniAppStorageManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,11 +49,27 @@ class NativeMediaAndFileManagerBridgeTest {
         tempRoot = File(context.cacheDir, "media_fm_test_${System.nanoTime()}").apply { mkdirs() }
         val appDir = File(tempRoot, "gallery_app").apply { mkdirs() }
         val indexFile = File(appDir, "index.html").apply { writeText("<html></html>") }
+        val appUrl = "file://${indexFile.absolutePath}"
+        val identity = MiniAppStorageManager.resolveIdentity(context, appUrl, "Gallery")
+        BridgePermissionManager.setDecision(
+            context,
+            identity.storageId,
+            BridgePermissionGroup.FILES,
+            BridgePermissionDecision.ALLOW
+        )
+        BridgePermissionManager.setDecision(
+            context,
+            identity.storageId,
+            BridgePermissionGroup.MEDIA,
+            BridgePermissionDecision.ALLOW
+        )
         bridge = NativeJsBridge(
             context = context,
             webViewProvider = { null },
             coroutineScope = scope,
-            currentAppPathProvider = { "file://${indexFile.absolutePath}" }
+            currentAppPathProvider = { appUrl },
+            currentAppTitleProvider = { "Gallery" },
+            currentWebViewUrlProvider = { appUrl }
         )
         NativeMediaStoreBridge.clearThumbnailCache(context)
     }

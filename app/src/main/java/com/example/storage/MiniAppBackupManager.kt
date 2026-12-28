@@ -1,9 +1,12 @@
 package com.example.storage
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
+import com.example.bridge.NativeFileManagerBridge
+import com.example.manifest.MiniAppManifestLoader
 import com.example.model.MiniAppItem
 import com.example.scanner.DirectoryScanner
 import org.json.JSONArray
@@ -42,6 +45,32 @@ object MiniAppBackupManager {
     private const val CONFIG_FILE_NAME = "backup_config.json"
     private const val DATA_MIRROR_DIR = "Data_Mirror"
     private const val STREAM_BUFFER_BYTES = 64 * 1024
+    const val SHARE_EXPORT_DIR_NAME = "miniapp_exports"
+    private const val STALE_EXPORT_MAX_AGE_MS = 60L * 60L * 1000L
+    private const val MAX_CACHED_EXPORTS = 5
+    const val MINIAPP_SHARE_MIME_TYPE = "application/zip"
+
+    data class SharePackageResult(
+        val success: Boolean,
+        val message: String,
+        val outputFile: File? = null,
+        val shareIntent: Intent? = null
+    )
+
+    data class ExportPreview(
+        val item: MiniAppItem,
+        val targetExists: Boolean,
+        val isSingleFile: Boolean,
+        val files: List<ExportFileCandidate>,
+        val groups: List<ExportGroupRow>,
+        val errorMessage: String? = null
+    ) {
+        val defaultSelectedPaths: Set<String>
+            get() = files.filter { it.defaultSelected }.map { it.relativePath }.toSet()
+
+        val skippedSensitiveCount: Int
+            get() = files.count { !it.defaultSelected && it.isSensitive }
+    }
 
     private val SLUG_INVALID_REGEX = Regex("[^a-z0-9_-]")
     private val MULTI_UNDERSCORE_REGEX = Regex("_+")
@@ -544,56 +573,314 @@ object MiniAppBackupManager {
         }
     }
 
+    fun cleanupStaleShareExports(
+        cacheDir: File,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = STALE_EXPORT_MAX_AGE_MS,
+        maxKeep: Int = MAX_CACHED_EXPORTS
+    ) {
+        try {
+            val exportDir = File(cacheDir, SHARE_EXPORT_DIR_NAME)
+            if (!exportDir.exists() || !exportDir.isDirectory) return
+            val files = exportDir.listFiles()?.filter { it.isFile }.orEmpty()
+            val remaining = mutableListOf<File>()
+            for (file in files) {
+                if (nowMs - file.lastModified() > maxAgeMs) {
+                    file.delete()
+                } else {
+                    remaining.add(file)
+                }
+            }
+            if (remaining.size > maxKeep) {
+                remaining.sortedByDescending { it.lastModified() }
+                    .drop(maxKeep)
+                    .forEach { it.delete() }
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Skipping stale .miniapp export cleanup: ${e.message}")
+        }
+    }
+
+    /**
+     * Scans a MiniApp's files and builds the preview list using safe allowlist defaults
+     * plus optional `exportInclude` / `exportExclude` patterns from `miniapp.json`.
+     */
+    fun buildShareExportPreview(
+        context: Context,
+        item: MiniAppItem,
+        rootDirPath: String
+    ): ExportPreview {
+        return try {
+            val effectiveAppsRoot = DirectoryScanner.resolveEffectiveAppsDir(File(rootDirPath)).absolutePath
+            val target = MiniAppStorageManager.resolveDeletableTarget(item, effectiveAppsRoot)
+            if (target == null || !target.exists()) {
+                return ExportPreview(
+                    item = item,
+                    targetExists = false,
+                    isSingleFile = !item.isFolderApp,
+                    files = emptyList(),
+                    groups = emptyList(),
+                    errorMessage = "App files not found on storage"
+                )
+            }
+
+            if (target.isFile) {
+                val single = ExportFileCandidate(
+                    relativePath = "index.html",
+                    fileName = "index.html",
+                    sizeBytes = target.length(),
+                    defaultSelected = true,
+                    isSensitive = false,
+                    warningReason = null
+                )
+                return ExportPreview(
+                    item = item,
+                    targetExists = true,
+                    isSingleFile = true,
+                    files = listOf(single),
+                    groups = MiniAppExportRules.buildGroupRows(listOf(single))
+                )
+            }
+
+            val manifest = MiniAppManifestLoader.parseOptionalManifestForApp(context, item.path)
+            val includePatterns = manifest?.exportInclude.orEmpty()
+            val excludePatterns = manifest?.exportExclude.orEmpty()
+            val baseCanonical = target.canonicalPath.trimEnd(File.separatorChar) + File.separator
+            val candidates = mutableListOf<ExportFileCandidate>()
+
+            target.walkTopDown()
+                .onEnter { subDir ->
+                    if (subDir == target) true
+                    else {
+                        val name = subDir.name
+                        name != ".git" && name != "__pycache__"
+                    }
+                }
+                .forEach { f ->
+                    if (f.isFile && f.canRead() && MiniAppZipImportRules.isSafeChildPath(target, f)) {
+                        val rel = f.canonicalPath.removePrefix(baseCanonical).replace(File.separatorChar, '/')
+                        if (rel.isNotBlank()) {
+                            candidates.add(
+                                MiniAppExportRules.evaluateFile(
+                                    relativePath = rel,
+                                    sizeBytes = f.length(),
+                                    exportInclude = includePatterns,
+                                    exportExclude = excludePatterns
+                                )
+                            )
+                        }
+                    }
+                }
+
+            val sortedFiles = candidates.sortedBy { it.relativePath.lowercase(Locale.US) }
+            ExportPreview(
+                item = item,
+                targetExists = true,
+                isSingleFile = false,
+                files = sortedFiles,
+                groups = MiniAppExportRules.buildGroupRows(sortedFiles)
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "buildShareExportPreview failed", e)
+            ExportPreview(
+                item = item,
+                targetExists = false,
+                isSingleFile = !item.isFolderApp,
+                files = emptyList(),
+                groups = emptyList(),
+                errorMessage = "Could not inspect app files: ${e.message}"
+            )
+        }
+    }
+
+    /**
+     * Packages a MiniApp as a shareable `.miniapp` archive in app cache and prepares a
+     * FileProvider `ACTION_SEND` chooser Intent.
+     * Safety default: [includeUserData] is false so localStorage/cookies/tokens/meta are excluded,
+     * and when [selectedRelativePaths] is null only safe allowlisted files are packaged.
+     */
+    fun exportMiniAppSharePackage(
+        context: Context,
+        item: MiniAppItem,
+        rootDirPath: String,
+        includeUserData: Boolean = false,
+        selectedRelativePaths: Set<String>? = null
+    ): SharePackageResult {
+        return try {
+            val effectiveSelection: Set<String>? = if (!includeUserData) {
+                val chosen = selectedRelativePaths
+                    ?.map { MiniAppExportRules.normalizeRelativePath(it) }
+                    ?.filter { it.isNotBlank() }
+                    ?.toSet()
+                    ?: buildShareExportPreview(context, item, rootDirPath).let { preview ->
+                        if (!preview.targetExists) {
+                            return SharePackageResult(
+                                success = false,
+                                message = preview.errorMessage ?: "App files not found on storage"
+                            )
+                        }
+                        preview.defaultSelectedPaths
+                    }
+                if (chosen.isEmpty()) {
+                    return SharePackageResult(
+                        success = false,
+                        message = "Select at least one file to export"
+                    )
+                }
+                chosen
+            } else {
+                selectedRelativePaths
+            }
+
+            cleanupStaleShareExports(context.cacheDir)
+            val exportDir = File(context.cacheDir, SHARE_EXPORT_DIR_NAME).apply { mkdirs() }
+            val safeBaseName = MiniAppZipImportRules.sanitizeFolderName(item.title)
+                .replace(' ', '_')
+                .ifBlank { "miniapp" }
+            val outFile = File(exportDir, "$safeBaseName.miniapp")
+            if (outFile.exists()) {
+                outFile.delete()
+            }
+
+            val packResult = FileOutputStream(outFile).use { fos ->
+                exportSingleAppBackup(
+                    context = context,
+                    item = item,
+                    rootDirPath = rootDirPath,
+                    includeAppFiles = true,
+                    outputStream = fos,
+                    includeUserData = includeUserData,
+                    shareablePackageLayout = !includeUserData,
+                    selectedRelativePaths = effectiveSelection
+                )
+            }
+            if (!packResult.success || !outFile.exists() || outFile.length() == 0L) {
+                outFile.delete()
+                return SharePackageResult(
+                    success = false,
+                    message = packResult.message.ifBlank { "Could not create .miniapp package" }
+                )
+            }
+
+            val shareIntent = NativeFileManagerBridge.buildShareFileIntent(
+                context = context,
+                fileOrUriPath = outFile.absolutePath,
+                mimeTypeOverride = MINIAPP_SHARE_MIME_TYPE,
+                chooserTitle = "Share ${outFile.name}",
+                fileResolver = { File(it) }
+            ) ?: run {
+                outFile.delete()
+                return SharePackageResult(
+                    success = false,
+                    message = "Could not prepare share link for ${outFile.name}"
+                )
+            }
+
+            SharePackageResult(
+                success = true,
+                message = "Ready to share ${outFile.name}",
+                outputFile = outFile,
+                shareIntent = shareIntent
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "exportMiniAppSharePackage failed", e)
+            SharePackageResult(false, "Export failed: ${e.message}")
+        }
+    }
+
     fun exportSingleAppBackup(
         context: Context,
         item: MiniAppItem,
         rootDirPath: String,
         includeAppFiles: Boolean,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        includeUserData: Boolean = true,
+        shareablePackageLayout: Boolean = false,
+        selectedRelativePaths: Set<String>? = null
     ): BackupResult {
         return try {
-            val storageId = item.storageId.ifBlank {
-                MiniAppStorageManager.resolveIdentity(context, item.path, item.title, rootDirPath).storageId
-            }
-            val lsJson = MiniAppStorageManager.loadLocalStorageJson(context, storageId)
-            val usage = MiniAppStorageManager.getUsageForApp(context, item, storageId)
             val effectiveAppsRoot = DirectoryScanner.resolveEffectiveAppsDir(File(rootDirPath)).absolutePath
             val targetFolderOrFile = MiniAppStorageManager.resolveDeletableTarget(item, effectiveAppsRoot)
 
-            val manifest = JSONObject().apply {
-                put("formatVersion", FORMAT_VERSION)
-                put("type", "single_app")
-                put("createdAt", System.currentTimeMillis())
-                put("appTitle", item.title)
-                put("folderName", if (item.isFolderApp) (targetFolderOrFile?.name ?: item.folderName) else item.folderName)
-                put("entryFileName", File(item.id).name)
-                put("storageId", storageId)
-                put("isFolderApp", item.isFolderApp)
-                put("includesAppFiles", includeAppFiles)
-                put("localStorageKeyCount", usage.localStorageKeyCount)
-                put("localStorageBytes", usage.localStorageBytes)
+            if (shareablePackageLayout && (targetFolderOrFile == null || !targetFolderOrFile.exists())) {
+                return BackupResult(false, "App files not found on storage")
             }
 
+            val normalizedAllowlist = selectedRelativePaths
+                ?.map { MiniAppExportRules.normalizeRelativePath(it) }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+
+            var exportedFileCount = 0
             val copyBuffer = ByteArray(STREAM_BUFFER_BYTES)
             ZipOutputStream(BufferedOutputStream(outputStream, STREAM_BUFFER_BYTES)).use { zos ->
-                writeStringEntry(zos, MANIFEST_ENTRY, manifest.toString(2))
-                writeStringEntry(zos, "storage/local_storage.json", lsJson)
+                if (includeUserData) {
+                    val storageId = item.storageId.ifBlank {
+                        MiniAppStorageManager.resolveIdentity(context, item.path, item.title, rootDirPath).storageId
+                    }
+                    val lsJson = MiniAppStorageManager.loadLocalStorageJson(context, storageId)
+                    val usage = MiniAppStorageManager.getUsageForApp(context, item, storageId)
+                    val manifest = JSONObject().apply {
+                        put("formatVersion", FORMAT_VERSION)
+                        put("type", "single_app")
+                        put("createdAt", System.currentTimeMillis())
+                        put("appTitle", item.title)
+                        put("folderName", if (item.isFolderApp) (targetFolderOrFile?.name ?: item.folderName) else item.folderName)
+                        put("entryFileName", File(item.id).name)
+                        put("storageId", storageId)
+                        put("isFolderApp", item.isFolderApp)
+                        put("includesAppFiles", includeAppFiles)
+                        put("localStorageKeyCount", usage.localStorageKeyCount)
+                        put("localStorageBytes", usage.localStorageBytes)
+                    }
+                    writeStringEntry(zos, MANIFEST_ENTRY, manifest.toString(2))
+                    writeStringEntry(zos, "storage/local_storage.json", lsJson)
 
-                val metaFile = MiniAppStorageManager.getMetaFile(context, storageId)
-                if (metaFile.exists() && metaFile.canRead()) {
-                    writeBytesEntry(zos, "storage/meta.json", metaFile.readBytes())
+                    val metaFile = MiniAppStorageManager.getMetaFile(context, storageId)
+                    if (metaFile.exists() && metaFile.canRead()) {
+                        writeBytesEntry(zos, "storage/meta.json", metaFile.readBytes())
+                    }
                 }
 
                 if (includeAppFiles && targetFolderOrFile != null && targetFolderOrFile.exists()) {
-                    if (targetFolderOrFile.isDirectory) {
-                        addDirectoryToZip(zos, targetFolderOrFile, "app_files/${targetFolderOrFile.name}", copyBuffer)
-                    } else if (targetFolderOrFile.isFile) {
-                        addFileToZip(zos, targetFolderOrFile, "app_files/${targetFolderOrFile.name}", copyBuffer)
+                    if (shareablePackageLayout) {
+                        val safeFolder = MiniAppZipImportRules.sanitizeFolderName(
+                            if (targetFolderOrFile.isDirectory) targetFolderOrFile.name else item.title
+                        )
+                        if (targetFolderOrFile.isDirectory) {
+                            exportedFileCount = addFilteredDirectoryToZip(
+                                zos = zos,
+                                dir = targetFolderOrFile,
+                                basePath = safeFolder,
+                                buffer = copyBuffer,
+                                allowedRelativePaths = normalizedAllowlist
+                            )
+                        } else if (targetFolderOrFile.isFile) {
+                            if (normalizedAllowlist == null || "index.html" in normalizedAllowlist) {
+                                addFileToZip(zos, targetFolderOrFile, "$safeFolder/index.html", copyBuffer)
+                                exportedFileCount = 1
+                            }
+                        }
+                    } else {
+                        if (targetFolderOrFile.isDirectory) {
+                            addDirectoryToZip(zos, targetFolderOrFile, "app_files/${targetFolderOrFile.name}", copyBuffer)
+                        } else if (targetFolderOrFile.isFile) {
+                            addFileToZip(zos, targetFolderOrFile, "app_files/${targetFolderOrFile.name}", copyBuffer)
+                        }
                     }
                 }
             }
 
-            val label = if (includeAppFiles) "app + data" else "saved data"
+            if (shareablePackageLayout && exportedFileCount == 0) {
+                return BackupResult(false, "No selected files found to export")
+            }
+
+            val label = when {
+                shareablePackageLayout -> "$exportedFileCount app file${if (exportedFileCount == 1) "" else "s"}"
+                includeAppFiles && includeUserData -> "app + data"
+                includeAppFiles -> "app files"
+                else -> "saved data"
+            }
             BackupResult(
                 success = true,
                 message = "Backed up '${item.title}' ($label)",
@@ -1335,6 +1622,32 @@ object MiniAppBackupManager {
                     }
                 }
             }
+    }
+
+    private fun addFilteredDirectoryToZip(
+        zos: ZipOutputStream,
+        dir: File,
+        basePath: String,
+        buffer: ByteArray,
+        allowedRelativePaths: Set<String>?
+    ): Int {
+        val baseCanonical = dir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        var added = 0
+        dir.walkTopDown()
+            .onEnter { subDir ->
+                subDir == dir || (subDir.name != ".git" && subDir.name != "__pycache__")
+            }
+            .forEach { f ->
+                if (f.isFile && f.canRead() && MiniAppZipImportRules.isSafeChildPath(dir, f)) {
+                    val rel = f.canonicalPath.removePrefix(baseCanonical).replace(File.separatorChar, '/')
+                    val normalized = MiniAppExportRules.normalizeRelativePath(rel)
+                    if (normalized.isNotBlank() && (allowedRelativePaths == null || normalized in allowedRelativePaths)) {
+                        addFileToZip(zos, f, "$basePath/$normalized", buffer)
+                        added++
+                    }
+                }
+            }
+        return added
     }
 
     private fun readEntryBytes(input: InputStream): ByteArray {

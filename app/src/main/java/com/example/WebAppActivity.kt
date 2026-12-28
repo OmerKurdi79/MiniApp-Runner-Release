@@ -28,6 +28,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceResponse
@@ -49,6 +50,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgePermissionManager
 import com.example.bridge.LiveMiniAppHostRegistry
 import com.example.bridge.MiniAppWebScripts
 import com.example.bridge.NativeJsBridge
@@ -65,6 +69,8 @@ import com.example.runner.RunnerChromeHelper
 import com.example.runner.RunnerChromeHelper.ChromeApplyState
 import com.example.runner.RunnerLaunchHelper
 import com.example.runner.RunnerUiHelpers
+import com.example.runner.DevToolsConsoleBuffer
+import com.example.runner.DevToolsConsoleOverlay
 import com.example.runner.RunnerWebClients
 import com.example.runner.VirtualOriginHelper
 import com.example.runner.VirtualOriginHelper.VirtualOriginMapping
@@ -214,6 +220,7 @@ class WebAppActivity : ComponentActivity() {
     @Volatile private var hasUndeliveredAction: Boolean = false
     private val isTvDevice: Boolean by lazy { isAndroidTv(this) }
     private val activeDialogs = mutableSetOf<AlertDialog>()
+    private val activeBridgePermissionDialogs = mutableMapOf<String, AlertDialog>()
     private lateinit var nativeBridge: NativeJsBridge
     private lateinit var snifferBrowserController: SnifferBrowserController
     private lateinit var inlineExoPlayerController: InlineExoPlayerController
@@ -222,6 +229,7 @@ class WebAppActivity : ComponentActivity() {
     private lateinit var contentLinearLayout: LinearLayout
     private lateinit var inlinePlayerContainer: FrameLayout
     private lateinit var browserSlotContainer: FrameLayout
+    private lateinit var webViewStageContainer: FrameLayout
     private lateinit var customViewContainer: FrameLayout
     private lateinit var statusBarSpacer: View
     private lateinit var navigationBarSpacer: View
@@ -254,6 +262,8 @@ class WebAppActivity : ComponentActivity() {
     private var isToolbarDisabledByManifest = false
     private var isToolbarTemporarilyRevealed = false
     private var appliedChromeState: ChromeApplyState? = null
+    private var developerConsoleEnabled = false
+    private var devToolsConsoleOverlay: DevToolsConsoleOverlay? = null
     private var lastConfigOrientation: Int = Configuration.ORIENTATION_UNDEFINED
     private var lastScreenWidthDp: Int = 0
     private var lastScreenHeightDp: Int = 0
@@ -470,6 +480,10 @@ class WebAppActivity : ComponentActivity() {
             isDeviceAuthAvailableProvider = { DeviceAuthHelper.isDeviceAuthAvailable(this) },
             onAuthenticateDevice = { title, subtitle, callback ->
                 launchDeviceAuthPrompt(title, subtitle, callback)
+            },
+            hasActiveVirtualOriginMappingProvider = { activeVirtualMapping != null },
+            onRequestBridgePermission = { storageId, appTitle, group, onResult ->
+                showBridgePermissionDialog(storageId, appTitle, group, onResult)
             }
         )
 
@@ -685,6 +699,77 @@ class WebAppActivity : ComponentActivity() {
         return dialog
     }
 
+    private fun showBridgePermissionDialog(
+        storageId: String,
+        appTitle: String,
+        group: BridgePermissionGroup,
+        onResult: (Boolean) -> Unit
+    ) {
+        if (isFinishing || isDestroyed) {
+            onResult(false)
+            return
+        }
+        val key = "$storageId:${group.prefSuffix}"
+        if (activeBridgePermissionDialogs.containsKey(key)) {
+            return
+        }
+        var responded = false
+        fun finishChoice(allowed: Boolean, persist: Boolean) {
+            if (responded) return
+            responded = true
+            activeBridgePermissionDialogs.remove(key)
+            if (persist) {
+                BridgePermissionManager.setDecision(
+                    context = this,
+                    storageId = storageId,
+                    group = group,
+                    decision = if (allowed) BridgePermissionDecision.ALLOW else BridgePermissionDecision.DENY
+                )
+            }
+            onResult(allowed)
+        }
+
+        val label = appTitle.trim().ifBlank { initialTitle.ifBlank { "This MiniApp" } }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Allow ${group.displayName} access?")
+            .setMessage("Allow \"$label\" to use ${group.displayName}?\n\n${group.shortDescription}.\n\nYour choice will be remembered. You can change it anytime in Manage Data & Folder.")
+            .setPositiveButton("Allow") { _, _ -> finishChoice(allowed = true, persist = true) }
+            .setNegativeButton("Deny") { _, _ -> finishChoice(allowed = false, persist = true) }
+            .setOnCancelListener { finishChoice(allowed = false, persist = false) }
+            .create()
+
+        activeBridgePermissionDialogs[key] = dialog
+        activeDialogs.add(dialog)
+        dialog.setOnDismissListener {
+            activeDialogs.remove(dialog)
+            activeBridgePermissionDialogs.remove(key)
+            if (!responded) {
+                responded = true
+                onResult(false)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun syncDevToolsConsoleState() {
+        val enabled = DevToolsConsoleBuffer.isEnabled(this)
+        developerConsoleEnabled = enabled
+        if (!::webViewStageContainer.isInitialized) return
+        if (enabled) {
+            if (devToolsConsoleOverlay == null) {
+                devToolsConsoleOverlay = DevToolsConsoleOverlay(
+                    activity = this,
+                    parentContainer = webViewStageContainer,
+                    onReloadRequested = { webView?.reload() }
+                ).also { it.attach() }
+            }
+            devToolsConsoleOverlay?.setChromeHidden(inPipMode || customView != null)
+        } else {
+            devToolsConsoleOverlay?.destroy()
+            devToolsConsoleOverlay = null
+        }
+    }
+
     private fun applyLaunchFullscreenPref() {
         val manifest = getOrLoadManifest(appPath)
         if (manifest?.keepAlive == true && !keepAliveEnabled) {
@@ -886,6 +971,7 @@ class WebAppActivity : ComponentActivity() {
                 applyCurrentChromeState(force = false)
             }
         }
+        syncDevToolsConsoleState()
     }
 
     private fun armResumeVisualSync() {
@@ -1090,6 +1176,7 @@ class WebAppActivity : ComponentActivity() {
             )
             setBackgroundColor(Color.parseColor("#000000"))
         }
+        webViewStageContainer = webViewStage
 
         inlinePlayerContainer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -1142,6 +1229,7 @@ class WebAppActivity : ComponentActivity() {
         rootContainer.addView(customViewContainer)
 
         launchDisplayConfig = LaunchDisplayConfig.load(this)
+        syncDevToolsConsoleState()
 
         // WindowInsets handling:
         // - In explicit immersive/video fullscreen or PiP: remove ALL spacers and side cutout paddings
@@ -1455,6 +1543,7 @@ class WebAppActivity : ComponentActivity() {
         if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
             ViewCompat.requestApplyInsets(rootContainer)
         }
+        devToolsConsoleOverlay?.setChromeHidden(inPipMode || customView != null)
     }
 
     private fun toggleFullscreen(enabled: Boolean) {
@@ -1733,6 +1822,51 @@ class WebAppActivity : ComponentActivity() {
                 }
                 override fun trackAndShowDialog(dialog: AlertDialog): AlertDialog =
                     this@WebAppActivity.trackAndShowDialog(dialog)
+                override fun onConsoleLog(
+                    level: ConsoleMessage.MessageLevel?,
+                    message: String?,
+                    sourceId: String?,
+                    lineNumber: Int
+                ) {
+                    if (developerConsoleEnabled) {
+                        devToolsConsoleOverlay?.record(level, message, sourceId, lineNumber)
+                    }
+                }
+                override fun checkOrRequestBridgePermission(
+                    view: WebView?,
+                    group: BridgePermissionGroup,
+                    onResult: (Boolean) -> Unit
+                ) {
+                    val actualUrl = (view ?: webView)?.url ?: currentUrlSnapshot
+                    val isLocal = com.example.bridge.BridgeSecurityPolicy.isLocalBridgeOrigin(
+                        rawWebViewUrl = actualUrl,
+                        hasActiveVirtualOriginMapping = activeVirtualMapping != null
+                    )
+                    if (!isLocal) {
+                        onResult(false)
+                        return
+                    }
+                    val identity = MiniAppStorageManager.resolveIdentity(
+                        context = this@WebAppActivity,
+                        appPathOrUrl = currentUrlSnapshot.ifBlank { appPath },
+                        displayTitle = currentTitleSnapshot.ifBlank { initialTitle }
+                    )
+                    val decision = BridgePermissionManager.getDecision(this@WebAppActivity, identity.storageId, group)
+                    val trustDefault = BridgePermissionManager.isTrustLocalByDefault(this@WebAppActivity)
+                    when (com.example.bridge.BridgeSecurityPolicy.evaluatePermission(
+                        isLocalOrigin = true,
+                        storedDecision = decision,
+                        trustLocalByDefault = trustDefault,
+                        defaultAllowWhenUnset = group.defaultAllowWhenUnset
+                    )) {
+                        com.example.bridge.BridgeAccessResult.ALLOW -> onResult(true)
+                        com.example.bridge.BridgeAccessResult.DENY_REMOTE_ORIGIN,
+                        com.example.bridge.BridgeAccessResult.DENY_EXPLICIT -> onResult(false)
+                        com.example.bridge.BridgeAccessResult.PROMPT_REQUIRED -> {
+                            showBridgePermissionDialog(identity.storageId, identity.displayName, group, onResult)
+                        }
+                    }
+                }
             })
 
             webViewClient = RunnerWebClients.createViewClient(object : RunnerWebClients.ViewClientHost {
@@ -1772,6 +1906,34 @@ class WebAppActivity : ComponentActivity() {
                     this@WebAppActivity.buildYouTubeEmbedResponse(uri)
                 override fun showCrashRecoveryUi(title: String, subtitle: String) {
                     this@WebAppActivity.showCrashRecoveryUi(title, subtitle)
+                }
+                override fun isBridgePermissionAllowedNoPrompt(group: BridgePermissionGroup): Boolean {
+                    val realUrl = currentUrlSnapshot.ifBlank { appPath }
+                    val isLocal = com.example.bridge.BridgeSecurityPolicy.isLocalBridgeOrigin(
+                        rawWebViewUrl = realUrl,
+                        hasActiveVirtualOriginMapping = activeVirtualMapping != null
+                    )
+                    if (!isLocal) return false
+                    val identity = MiniAppStorageManager.resolveIdentity(
+                        context = this@WebAppActivity,
+                        appPathOrUrl = realUrl,
+                        displayTitle = currentTitleSnapshot.ifBlank { initialTitle }
+                    )
+                    val decision = BridgePermissionManager.getDecision(this@WebAppActivity, identity.storageId, group)
+                    val trustDefault = BridgePermissionManager.isTrustLocalByDefault(this@WebAppActivity)
+                    return com.example.bridge.BridgeSecurityPolicy.isEffectivelyAllowed(decision, trustDefault, group)
+                }
+                override fun getNetworkPermissionDecision(): BridgePermissionDecision {
+                    val identity = MiniAppStorageManager.resolveIdentity(
+                        context = this@WebAppActivity,
+                        appPathOrUrl = currentUrlSnapshot.ifBlank { appPath },
+                        displayTitle = currentTitleSnapshot.ifBlank { initialTitle }
+                    )
+                    return BridgePermissionManager.getDecision(
+                        this@WebAppActivity,
+                        identity.storageId,
+                        BridgePermissionGroup.NETWORK
+                    )
                 }
                 override fun onWebViewProcessGone(view: WebView?, didCrash: Boolean) {
                     if (view === webView) {
@@ -1986,6 +2148,9 @@ class WebAppActivity : ComponentActivity() {
             runCatching { if (dlg.isShowing) dlg.dismiss() }
         }
         activeDialogs.clear()
+        activeBridgePermissionDialogs.clear()
+        devToolsConsoleOverlay?.destroy()
+        devToolsConsoleOverlay = null
         exitCustomViewFullscreen(forDestroy = true)
         keepAliveListener?.let { MiniAppKeepAliveService.removeStateListener(it) }
         keepAliveListener = null

@@ -22,7 +22,9 @@ data class MiniAppManifestConfig(
     val requireAuth: Boolean? = null,
     val keepScreenOn: Boolean? = null,
     val torrServer: Boolean? = null,
-    val torrServerOptionsJson: String? = null
+    val torrServerOptionsJson: String? = null,
+    val exportInclude: List<String> = emptyList(),
+    val exportExclude: List<String> = emptyList()
 )
 
 object MiniAppManifestLoader {
@@ -44,6 +46,18 @@ object MiniAppManifestLoader {
         val target = canonicalOrAbsolute(File(decoded))
         val dir = if (target.isDirectory) target else target.parentFile ?: return null
         return dir.takeIf { it.exists() && it.isDirectory }
+    }
+
+    private fun parseOptionalStringList(json: JSONObject, key: String): List<String> {
+        val array = json.optJSONArray(key) ?: return emptyList()
+        val result = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optString(i, "").trim()
+            if (item.isNotEmpty()) {
+                result.add(item)
+            }
+        }
+        return result
     }
 
     fun parseOptionalManifestForApp(
@@ -102,7 +116,9 @@ object MiniAppManifestLoader {
                 requireAuth = if (json.has("requireAuth")) json.optBoolean("requireAuth", false) else null,
                 keepScreenOn = if (json.has("keepScreenOn")) json.optBoolean("keepScreenOn", false) else null,
                 torrServer = torrEnabled,
-                torrServerOptionsJson = torrObj?.toString()
+                torrServerOptionsJson = torrObj?.toString(),
+                exportInclude = parseOptionalStringList(json, "exportInclude"),
+                exportExclude = parseOptionalStringList(json, "exportExclude")
             )
         } catch (e: Exception) {
             Log.w(TAG, "Ignoring invalid miniapp.json in ${appDir.path}", e)

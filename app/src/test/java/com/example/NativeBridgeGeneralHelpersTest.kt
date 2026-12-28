@@ -3,9 +3,13 @@ package com.example
 import android.content.Context
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgePermissionManager
 import com.example.bridge.NativeFileManagerBridge
 import com.example.bridge.NativeJsBridge
 import com.example.bridge.ShizukuBridge
+import com.example.storage.MiniAppStorageManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,10 +40,23 @@ class NativeBridgeGeneralHelpersTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         tempDir = File(context.cacheDir, "bridge_helpers_test_${System.nanoTime()}").apply { mkdirs() }
+        val appDir = File(tempDir, "helpers_app").apply { mkdirs() }
+        val indexFile = File(appDir, "index.html").apply { writeText("<html></html>") }
+        val appUrl = "file://${indexFile.absolutePath}"
+        val identity = MiniAppStorageManager.resolveIdentity(context, appUrl, "Bridge Helpers")
+        BridgePermissionManager.setDecision(
+            context,
+            identity.storageId,
+            BridgePermissionGroup.FILES,
+            BridgePermissionDecision.ALLOW
+        )
         bridge = NativeJsBridge(
             context = context,
             webViewProvider = { null },
-            coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            currentAppPathProvider = { appUrl },
+            currentAppTitleProvider = { "Bridge Helpers" },
+            currentWebViewUrlProvider = { appUrl }
         )
     }
 

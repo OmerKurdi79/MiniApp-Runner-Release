@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgePermissionManager
 import com.example.bridge.NativeJsBridge
 import com.example.bridge.TermuxBridge
 import com.example.bridge.TermuxResultReceiver
@@ -148,11 +151,21 @@ class MiniAppTargetedUpgradesTest {
         val indexFile = File(appDir, "index.html").apply { writeText("<html></html>") }
         val absoluteOutside = File(tempRoot, "shared_abs.txt")
 
+        val appUrl = "file://${indexFile.absolutePath}?tab=1#top"
+        val identity = MiniAppStorageManager.resolveIdentity(context, appUrl, "Weather")
+        BridgePermissionManager.setDecision(
+            context,
+            identity.storageId,
+            BridgePermissionGroup.FILES,
+            BridgePermissionDecision.ALLOW
+        )
         val bridge = NativeJsBridge(
             context = context,
             webViewProvider = { null },
             coroutineScope = scope,
-            currentAppPathProvider = { "file://${indexFile.absolutePath}?tab=1#top" }
+            currentAppPathProvider = { appUrl },
+            currentAppTitleProvider = { "Weather" },
+            currentWebViewUrlProvider = { appUrl }
         )
 
         // Relative write / exists / read

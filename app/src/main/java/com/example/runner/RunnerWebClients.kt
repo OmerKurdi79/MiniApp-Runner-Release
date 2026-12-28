@@ -24,10 +24,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.Toast
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgeSecurityPolicy
 import com.example.bridge.LiveMiniAppHostRegistry
 import com.example.bridge.MiniAppWebScripts
 import com.example.bridge.NativeMediaStoreBridge
 import com.example.overlay.FloatingOverlayManager
+import com.example.util.ExternalIntentHelper
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Locale
@@ -51,6 +55,19 @@ object RunnerWebClients {
             fileChooserParams: WebChromeClient.FileChooserParams?
         ): Boolean
         fun trackAndShowDialog(dialog: AlertDialog): AlertDialog
+        fun onConsoleLog(
+            level: ConsoleMessage.MessageLevel?,
+            message: String?,
+            sourceId: String?,
+            lineNumber: Int
+        ) {}
+        fun checkOrRequestBridgePermission(
+            view: WebView?,
+            group: BridgePermissionGroup,
+            onResult: (Boolean) -> Unit
+        ) {
+            onResult(false)
+        }
     }
 
     interface ViewClientHost {
@@ -69,6 +86,8 @@ object RunnerWebClients {
         fun buildYouTubeEmbedResponse(uri: Uri): WebResourceResponse
         fun showCrashRecoveryUi(title: String = "MiniApp Suspended", subtitle: String = "Tap below to reload.")
         fun onWebViewProcessGone(view: WebView?, didCrash: Boolean)
+        fun isBridgePermissionAllowedNoPrompt(group: BridgePermissionGroup): Boolean = false
+        fun getNetworkPermissionDecision(): BridgePermissionDecision = BridgePermissionDecision.UNSET
     }
 
     fun createChromeClient(host: ChromeClientHost): WebChromeClient = object : WebChromeClient() {
@@ -97,20 +116,55 @@ object RunnerWebClients {
         }
 
         override fun onPermissionRequest(request: PermissionRequest?) {
-            request?.let {
-                try {
-                    it.grant(it.resources)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed granting WebView PermissionRequest", e)
+            val req = request ?: return
+            val act = host.activity
+            if (act.isFinishing || act.isDestroyed || FloatingOverlayManager.isOwnedBy(act)) {
+                runCatching { req.deny() }
+                return
+            }
+            val requested = req.resources ?: emptyArray()
+            if (requested.isEmpty()) {
+                runCatching { req.deny() }
+                return
+            }
+            val allowed = mutableListOf<String>()
+
+            fun checkNext(index: Int) {
+                if (index >= requested.size) {
+                    try {
+                        if (allowed.isNotEmpty()) req.grant(allowed.toTypedArray()) else req.deny()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed settling WebView PermissionRequest", e)
+                    }
+                    return
+                }
+                val res = requested[index]
+                val group = BridgeSecurityPolicy.mapWebPermissionResource(res)
+                if (group == null) {
+                    checkNext(index + 1)
+                    return
+                }
+                host.checkOrRequestBridgePermission(null, group) { granted ->
+                    if (granted) allowed.add(res)
+                    checkNext(index + 1)
                 }
             }
+            checkNext(0)
         }
 
         override fun onGeolocationPermissionsShowPrompt(
             origin: String?,
             callback: GeolocationPermissions.Callback?
         ) {
-            callback?.invoke(origin, true, false)
+            val cb = callback ?: return
+            val act = host.activity
+            if (act.isFinishing || act.isDestroyed || FloatingOverlayManager.isOwnedBy(act)) {
+                cb.invoke(origin, false, false)
+                return
+            }
+            host.checkOrRequestBridgePermission(null, BridgePermissionGroup.LOCATION) { granted ->
+                cb.invoke(origin, granted, false)
+            }
         }
 
         override fun onShowFileChooser(
@@ -124,6 +178,14 @@ object RunnerWebClients {
                 "MiniAppConsole",
                 "[${consoleMessage?.messageLevel()}] ${consoleMessage?.message()} (${consoleMessage?.lineNumber()})"
             )
+            if (consoleMessage != null) {
+                host.onConsoleLog(
+                    level = consoleMessage.messageLevel(),
+                    message = consoleMessage.message(),
+                    sourceId = consoleMessage.sourceId(),
+                    lineNumber = consoleMessage.lineNumber()
+                )
+            }
             return true
         }
 
@@ -201,6 +263,24 @@ object RunnerWebClients {
             val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
             val urlStr = uri.toString()
 
+            val networkDecision = host.getNetworkPermissionDecision()
+            if (BridgeSecurityPolicy.shouldBlockExternalNetworkRequest(
+                    scheme = uri.scheme,
+                    host = uri.host,
+                    networkDecision = networkDecision,
+                    localVirtualHost = VirtualOriginHelper.VIRTUAL_HOST
+                )
+            ) {
+                return WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    403,
+                    "Offline Mode",
+                    mapOf("Cache-Control" to "no-store"),
+                    ByteArrayInputStream("Blocked by MiniApp offline mode".toByteArray(Charsets.UTF_8))
+                )
+            }
+
             // Built-in YouTube IFrame embed wrapper on AndroidX's recognized HTTPS domain
             // Eliminates Error 153 / null-origin blocks for file:// MiniApps with zero IndexedDB migration!
             if (uri.scheme.equals("https", ignoreCase = true) &&
@@ -231,10 +311,30 @@ object RunnerWebClients {
                 }
 
                 if (uri.path == NativeMediaStoreBridge.THUMBNAIL_PATH) {
+                    if (!host.isBridgePermissionAllowedNoPrompt(BridgePermissionGroup.MEDIA)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            403,
+                            "Forbidden",
+                            mapOf("Cache-Control" to "no-store"),
+                            ByteArrayInputStream("Media Library permission required".toByteArray(Charsets.UTF_8))
+                        )
+                    }
                     return NativeMediaStoreBridge.handleThumbnailRequest(host.activity, uri)
                 }
 
                 if (uri.path == "/__media__") {
+                    if (!host.isBridgePermissionAllowedNoPrompt(BridgePermissionGroup.MEDIA)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            403,
+                            "Forbidden",
+                            mapOf("Cache-Control" to "no-store"),
+                            ByteArrayInputStream("Media Library permission required".toByteArray(Charsets.UTF_8))
+                        )
+                    }
                     val rawMediaPath = uri.getQueryParameter("path").orEmpty().trim()
                     val rawMediaUri = uri.getQueryParameter("uri").orEmpty().trim()
                     val rangeHeader = request.requestHeaders?.entries
@@ -363,17 +463,12 @@ object RunnerWebClients {
             if (scheme in setOf("http", "https", "file", "about", "data", "blob", "javascript")) {
                 return false
             }
+            val intent = ExternalIntentHelper.buildExternalIntent(uri.toString())
+            if (intent == null) {
+                Toast.makeText(host.activity, "Blocked unsafe $scheme link", Toast.LENGTH_SHORT).show()
+                return true
+            }
             return try {
-                val intent = if (scheme == "intent") {
-                    Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
-                        addCategory(Intent.CATEGORY_BROWSABLE)
-                        component = null
-                        selector = null
-                    }
-                } else {
-                    Intent(Intent.ACTION_VIEW, uri)
-                }
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 host.activity.startActivity(intent)
                 true
             } catch (e: Exception) {

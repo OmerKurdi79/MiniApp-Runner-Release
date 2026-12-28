@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -121,8 +122,20 @@ import com.example.ui.theme.StealthBlueTint
 import java.io.File
 
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgeSecurityPolicy
 import com.example.storage.CachedVideoItemInfo
 import com.example.storage.OrphanedHeavyDataDir
 import com.example.util.rememberIsAndroidTv
@@ -1714,11 +1727,16 @@ fun AppDataManageSheet(
     onClearAppData: () -> Unit,
     onQuickBackup: (includeAppFiles: Boolean) -> Unit,
     onExportBackupPicker: (includeAppFiles: Boolean) -> Unit,
+    onExportShareMiniApp: () -> Unit = {},
     onRestoreBackup: () -> Unit,
-    onDeleteMiniApp: (alsoClearSavedData: Boolean) -> Unit
+    onDeleteMiniApp: (alsoClearSavedData: Boolean) -> Unit,
+    trustLocalByDefault: Boolean = false,
+    bridgePermissions: Map<BridgePermissionGroup, BridgePermissionDecision> = emptyMap(),
+    onSetBridgePermission: (BridgePermissionGroup, BridgePermissionDecision) -> Unit = { _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showKeysInspector by remember { mutableStateOf(false) }
+    var showPermissions by remember(app.storageId) { mutableStateOf(false) }
     var showBackupOptions by remember { mutableStateOf(false) }
     var askClearInline by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -2037,6 +2055,200 @@ fun AppDataManageSheet(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Collapsible Per-MiniApp Bridge & WebView Permissions (collapsed by default)
+            val allowedPermCount = remember(bridgePermissions, trustLocalByDefault) {
+                BridgePermissionGroup.entries.count { group ->
+                    val decision = bridgePermissions[group] ?: BridgePermissionDecision.UNSET
+                    BridgeSecurityPolicy.isEffectivelyAllowed(decision, trustLocalByDefault, group)
+                }
+            }
+            val blockedPermCount = remember(bridgePermissions) {
+                BridgePermissionGroup.entries.count { group ->
+                    bridgePermissions[group] == BridgePermissionDecision.DENY
+                }
+            }
+            val permSummary = if (blockedPermCount > 0) {
+                "$allowedPermCount allowed • $blockedPermCount blocked"
+            } else {
+                "$allowedPermCount / ${BridgePermissionGroup.entries.size} allowed"
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .craftDeepWell(cornerRadius = 18.dp, borderColor = CraftBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPermissions = !showPermissions }
+                        .padding(14.dp)
+                        .testTag("toggle_permissions_section"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = if (blockedPermCount > 0) BurntAmber else MutedSage,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "PERMISSIONS",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = MutedSage
+                            )
+                            Text(
+                                text = permSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (blockedPermCount > 0) BurntAmber else CraftTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = if (showPermissions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = "Toggle Permissions",
+                        tint = CraftTextSecondary
+                    )
+                }
+
+                AnimatedVisibility(visible = showPermissions) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .padding(bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BridgePermissionGroup.entries.forEach { group ->
+                            val decision = bridgePermissions[group] ?: BridgePermissionDecision.UNSET
+                            val checked = BridgeSecurityPolicy.isEffectivelyAllowed(decision, trustLocalByDefault, group)
+                            val statusLabel = BridgeSecurityPolicy.formatPermissionStatusLabel(decision, trustLocalByDefault, group)
+                            val icon = when (group) {
+                                BridgePermissionGroup.FILES -> Icons.Default.Key
+                                BridgePermissionGroup.MEDIA -> Icons.Default.PhotoLibrary
+                                BridgePermissionGroup.CLIPBOARD -> Icons.Default.ContentPaste
+                                BridgePermissionGroup.CAMERA -> Icons.Default.Videocam
+                                BridgePermissionGroup.MICROPHONE -> Icons.Default.Mic
+                                BridgePermissionGroup.LOCATION -> Icons.Default.LocationOn
+                                BridgePermissionGroup.NETWORK -> if (checked) Icons.Default.Wifi else Icons.Default.WifiOff
+                                BridgePermissionGroup.TERMUX -> Icons.Default.Terminal
+                                BridgePermissionGroup.SHIZUKU -> Icons.Default.Security
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .tvFocusHighlight(cornerRadius = 12.dp)
+                                    .clickable {
+                                        val next = if (checked) BridgePermissionDecision.DENY else BridgePermissionDecision.ALLOW
+                                        onSetBridgePermission(group, next)
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                                    .testTag("perm_toggle_${group.prefSuffix}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (checked) MutedSage else CraftTextSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = group.displayName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = CraftTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (decision) {
+                                            BridgePermissionDecision.DENY -> MatteCrimson
+                                            BridgePermissionDecision.ALLOW -> MutedSage
+                                            BridgePermissionDecision.UNSET -> {
+                                                if (trustLocalByDefault || group.defaultAllowWhenUnset) MutedSage
+                                                else CraftTextMuted
+                                            }
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Switch(
+                                    checked = checked,
+                                    onCheckedChange = { allow ->
+                                        val next = if (allow) BridgePermissionDecision.ALLOW else BridgePermissionDecision.DENY
+                                        onSetBridgePermission(group, next)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MutedSageInk,
+                                        checkedTrackColor = MutedSage,
+                                        uncheckedThumbColor = CraftTextSecondary,
+                                        uncheckedTrackColor = CraftSurfaceElevated,
+                                        uncheckedBorderColor = CraftBorder
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // One-tap Export / Share as .miniapp (app files only — excludes private user data)
+            CraftUtilityButton(
+                onClick = onExportShareMiniApp,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("app_export_miniapp_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        tint = MutedSage,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Export / Share (.miniapp)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = CraftTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "App files only • excludes saved data & tokens",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CraftTextSecondary,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

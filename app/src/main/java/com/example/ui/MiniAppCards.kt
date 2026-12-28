@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -118,6 +119,7 @@ fun MainHeader(
     isScanning: Boolean,
     rootFolderName: String,
     refreshFocusRequester: FocusRequester? = null,
+    onImportZip: (() -> Unit)? = null,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -179,6 +181,20 @@ fun MainHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onImportZip != null) {
+                CraftIconAction(
+                    onClick = onImportZip,
+                    modifier = Modifier.testTag("header_import_zip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileUpload,
+                        contentDescription = "Import ZIP",
+                        tint = CraftTextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
             CraftIconAction(
                 onClick = onRefresh,
                 modifier = Modifier
@@ -768,6 +784,7 @@ fun ReorderableMiniAppRow(
 fun EmptyLocalAppsCard(
     isFiltered: Boolean = false,
     onOpenSettings: () -> Unit,
+    onImportZip: (() -> Unit)? = null,
     onClearFilter: () -> Unit = {}
 ) {
     Column(
@@ -800,16 +817,37 @@ fun EmptyLocalAppsCard(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        CraftSatinButton(
-            onClick = if (isFiltered) onClearFilter else onOpenSettings,
-            modifier = Modifier.height(42.dp)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (isFiltered) "Clear Filter" else "Open Directory Settings",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = MutedSage,
-                modifier = Modifier.padding(horizontal = 18.dp)
-            )
+            if (!isFiltered && onImportZip != null) {
+                CraftSatinButton(
+                    onClick = onImportZip,
+                    modifier = Modifier
+                        .height(42.dp)
+                        .testTag("empty_import_zip_button")
+                ) {
+                    Text(
+                        text = "Import ZIP",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MutedSage,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
+            CraftSatinButton(
+                onClick = if (isFiltered) onClearFilter else onOpenSettings,
+                modifier = Modifier.height(42.dp)
+            ) {
+                Text(
+                    text = if (isFiltered) "Clear Filter" else "Open Directory Settings",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (!isFiltered && onImportZip != null) CraftTextPrimary else MutedSage,
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                )
+            }
         }
     }
 }

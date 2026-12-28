@@ -51,7 +51,8 @@ data class WidgetHotspot(
     val termuxCommand: String = "",
     val shizukuCommand: String = "",
     val targetApp: String = "",
-    val dataJson: String = ""
+    val dataJson: String = "",
+    val intentUri: String = ""
 )
 
 object WidgetCanvasEngine {
@@ -151,9 +152,14 @@ object WidgetCanvasEngine {
 
                 val termuxCmd = obj.optString("termuxCommand", obj.optString("termux", ""))
                 val shizukuCmd = obj.optString("shizukuCommand", obj.optString("shizuku", ""))
+                val intentUri = obj.optString(
+                    "intent",
+                    obj.optString("intentUri", obj.optString("url", obj.optString("uri", "")))
+                ).trim()
                 val rawMode = obj.optString("mode", "").trim().lowercase(Locale.ROOT)
                 val mode = when {
                     rawMode.isNotBlank() -> rawMode
+                    intentUri.isNotBlank() -> "intent"
                     termuxCmd.isNotBlank() -> "termux"
                     shizukuCmd.isNotBlank() -> "shizuku"
                     else -> "headless"
@@ -179,7 +185,8 @@ object WidgetCanvasEngine {
                         termuxCommand = termuxCmd,
                         shizukuCommand = shizukuCmd,
                         targetApp = targetApp,
-                        dataJson = dataJson
+                        dataJson = dataJson,
+                        intentUri = intentUri
                     )
                 )
             }

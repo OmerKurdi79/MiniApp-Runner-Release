@@ -49,10 +49,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,9 +89,12 @@ import com.example.model.MiniAppItem
 import com.example.overlay.FloatingOverlayManager
 import com.example.scanner.DirectoryScanner
 import com.example.storage.MiniAppBackupManager
+import com.example.storage.MiniAppZipImportRules
+import com.example.storage.MiniAppZipImporter
 import com.example.ui.AppDataManageSheet
 import com.example.ui.CraftSatinButton
 import com.example.ui.EmptyLocalAppsCard
+import com.example.ui.ExportMiniAppPreviewSheet
 import com.example.ui.HeroSubMetricsRow
 import com.example.ui.MainHeader
 import com.example.ui.MiniAppCard
@@ -131,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
     private var sharedTextState by mutableStateOf<String?>(null)
     private var sharedSubjectState by mutableStateOf<String?>(null)
+    private var incomingZipUriState by mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,7 +147,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
         )
-        extractIncomingShareIntent(intent)
+        extractIncomingIntent(intent)
         scheduleWebViewPrewarm()
 
         setContent {
@@ -149,9 +155,13 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     incomingSharedText = sharedTextState,
                     incomingSharedSubject = sharedSubjectState,
+                    incomingZipUri = incomingZipUriState,
                     onConsumeSharedText = {
                         sharedTextState = null
                         sharedSubjectState = null
+                    },
+                    onConsumeZipUri = {
+                        incomingZipUriState = null
                     }
                 )
             }
@@ -161,7 +171,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractIncomingShareIntent(intent)
+        extractIncomingIntent(intent)
     }
 
     private fun scheduleWebViewPrewarm() {
@@ -178,16 +188,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun extractIncomingShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND) {
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?: intent.clipData?.let { clip ->
-                    if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
+    private fun extractIncomingIntent(intent: Intent?) {
+        when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    ?: intent.clipData?.let { clip ->
+                        if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
+                    }
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                if (!text.isNullOrBlank()) {
+                    sharedTextState = text
+                    sharedSubjectState = subject
                 }
-            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-            if (!text.isNullOrBlank()) {
-                sharedTextState = text
-                sharedSubjectState = subject
+            }
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+                if (scheme != "content" && scheme != "file") return
+                val displayName = MiniAppZipImporter.resolveDisplayName(this, uri)
+                if (MiniAppZipImportRules.shouldHandleViewIntent(intent.type, displayName) ||
+                    MiniAppZipImportRules.shouldHandleViewIntent(contentResolver.getType(uri), uri.path)
+                ) {
+                    incomingZipUriState = uri
+                }
             }
         }
     }
@@ -198,7 +221,9 @@ fun MainScreen(
     viewModel: MainViewModel = viewModel(),
     incomingSharedText: String? = null,
     incomingSharedSubject: String? = null,
-    onConsumeSharedText: () -> Unit = {}
+    incomingZipUri: Uri? = null,
+    onConsumeSharedText: () -> Unit = {},
+    onConsumeZipUri: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -207,6 +232,9 @@ fun MainScreen(
 
     val selectedFolderPath by viewModel.selectedFolderPath.collectAsStateWithLifecycle()
     val launchDisplayConfig by viewModel.launchDisplayConfig.collectAsStateWithLifecycle()
+    val trustLocalByDefault by viewModel.trustLocalByDefault.collectAsStateWithLifecycle()
+    val bridgePermissionsVersion by viewModel.bridgePermissionsVersion.collectAsStateWithLifecycle()
+    val developerConsoleEnabled by viewModel.developerConsoleEnabled.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val localApps by viewModel.filteredLocalApps.collectAsStateWithLifecycle()
     val allLocalApps by viewModel.localApps.collectAsStateWithLifecycle()
@@ -227,6 +255,7 @@ fun MainScreen(
     var activeMode by remember { mutableStateOf(RunnerTopMode.APPS) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var appPendingManage by remember { mutableStateOf<MiniAppItem?>(null) }
+    var exportPreview by remember { mutableStateOf<MiniAppBackupManager.ExportPreview?>(null) }
     var appPendingRename by remember { mutableStateOf<MiniAppItem?>(null) }
     var appPendingShortcutPin by remember { mutableStateOf<MiniAppItem?>(null) }
     var pendingSingleBackup by remember { mutableStateOf<Pair<MiniAppItem, Boolean>?>(null) }
@@ -342,6 +371,26 @@ fun MainScreen(
         }
     }
 
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.importMiniAppZip(uri)
+        }
+    }
+
+    var pendingConfirmZipUri by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(incomingZipUri) {
+        val uri = incomingZipUri ?: return@LaunchedEffect
+        onConsumeZipUri()
+        if (!viewModel.hasConfiguredRootDir()) {
+            pendingConfirmZipUri = uri
+        } else {
+            viewModel.importMiniAppZip(uri)
+        }
+    }
+
     LaunchedEffect(statusMessage) {
         statusMessage?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
@@ -415,6 +464,19 @@ fun MainScreen(
                         isScanning = isScanning,
                         rootFolderName = rootFolderName,
                         refreshFocusRequester = if (isTv) tvHeaderRefreshFocusRequester else null,
+                        onImportZip = {
+                            runCatching {
+                                importZipLauncher.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                        "application/octet-stream"
+                                    )
+                                )
+                            }.onFailure {
+                                Toast.makeText(context, "No document picker available on this device", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onRefresh = { viewModel.scanCurrentDirectory() },
                         onOpenSettings = {
                             commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
@@ -521,6 +583,19 @@ fun MainScreen(
                                         commonPermissionsGrantedCount = countGrantedCommonPermissions(context)
                                         viewModel.refreshIntegrationStatus()
                                         showSettingsSheet = true
+                                    },
+                                    onImportZip = {
+                                        runCatching {
+                                            importZipLauncher.launch(
+                                                arrayOf(
+                                                    "application/zip",
+                                                    "application/x-zip-compressed",
+                                                    "application/octet-stream"
+                                                )
+                                            )
+                                        }.onFailure {
+                                            Toast.makeText(context, "No document picker available on this device", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                     onClearFilter = { viewModel.updateSearchQuery("") }
                                 )
@@ -850,14 +925,22 @@ fun MainScreen(
         }
     }
 
-    // Per-MiniApp Data Inspector, Clear, Backup/Restore, Source Rename & Folder Delete Sheet
+    // Per-MiniApp Data Inspector, Clear, Backup/Restore, Permissions, Source Rename & Folder Delete Sheet
     appPendingManage?.let { targetApp ->
         val freshApp = allLocalApps.find { it.id == targetApp.id } ?: targetApp
+        val bridgePermissions = remember(freshApp.storageId, bridgePermissionsVersion) {
+            viewModel.getBridgePermissions(freshApp.storageId)
+        }
         AppDataManageSheet(
             app = freshApp,
             usage = storageOverview.perAppUsage[freshApp.storageId],
             keys = inspectedAppKeys,
             isBusy = isStorageBusy,
+            trustLocalByDefault = trustLocalByDefault,
+            bridgePermissions = bridgePermissions,
+            onSetBridgePermission = { group, decision ->
+                viewModel.setBridgePermission(freshApp.storageId, group, decision)
+            },
             onDismiss = { appPendingManage = null },
             onRenameApp = {
                 appPendingManage = null
@@ -874,6 +957,11 @@ fun MainScreen(
                     MiniAppBackupManager.suggestSingleAppBackupFilename(freshApp, includeFiles)
                 )
             },
+            onExportShareMiniApp = {
+                viewModel.loadExportPreview(freshApp) { preview ->
+                    exportPreview = preview
+                }
+            },
             onRestoreBackup = {
                 pendingRestoreTargetApp = freshApp
                 restoreBackupLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
@@ -881,6 +969,64 @@ fun MainScreen(
             onDeleteMiniApp = { alsoClearData ->
                 viewModel.deleteMiniApp(freshApp, alsoClearData) {
                     appPendingManage = null
+                }
+            }
+        )
+    }
+
+    exportPreview?.let { preview ->
+        ExportMiniAppPreviewSheet(
+            preview = preview,
+            isBusy = isStorageBusy,
+            onDismiss = { exportPreview = null },
+            onConfirmShare = { selectedPaths ->
+                exportPreview = null
+                viewModel.exportMiniAppForShare(preview.item, selectedPaths) { shareIntent ->
+                    runCatching {
+                        context.startActivity(shareIntent)
+                    }.onFailure {
+                        Toast.makeText(context, "No app available to share .miniapp file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    pendingConfirmZipUri?.let { zipUri ->
+        val zipDisplayName = remember(zipUri) { MiniAppZipImporter.resolveDisplayName(context, zipUri) }
+        AlertDialog(
+            onDismissRequest = { pendingConfirmZipUri = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(25.dp),
+            titleContentColor = CraftTextPrimary,
+            textContentColor = CraftTextSecondary,
+            title = { Text("Import MiniApp?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "No MiniApps directory is set up yet. Import \"$zipDisplayName\" into:\n$selectedFolderPath",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CraftTextSecondary
+                )
+            },
+            confirmButton = {
+                CraftSatinButton(
+                    onClick = {
+                        pendingConfirmZipUri = null
+                        viewModel.importMiniAppZip(zipUri)
+                    },
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Text(
+                        text = "Import",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MutedSage,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConfirmZipUri = null }) {
+                    Text("Cancel", color = CraftTextSecondary)
                 }
             }
         )
@@ -952,8 +1098,12 @@ fun MainScreen(
             isBatteryUnrestricted = isBatteryUnrestricted,
             hasOverlayPermission = hasOverlayPermission,
             canUseFullScreenIntent = canUseFullScreenIntent,
+            trustLocalByDefault = trustLocalByDefault,
+            developerConsoleEnabled = developerConsoleEnabled,
             onDismiss = { showSettingsSheet = false },
             onUpdateLaunchDisplayConfig = { viewModel.updateLaunchDisplayConfig(it) },
+            onSetTrustLocalByDefault = { viewModel.setTrustLocalByDefault(it) },
+            onSetDeveloperConsoleEnabled = { viewModel.setDeveloperConsoleEnabled(it) },
             onPickFolder = { folderPickerLauncher.launch(null) },
             onApplyManualPath = { viewModel.setDirectoryPath(it) },
             onRefreshIntegrations = {

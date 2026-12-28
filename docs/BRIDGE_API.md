@@ -1,4 +1,4 @@
-> **⚠️ MANDATORY AI RULE: Whenever you add, modify, or remove any Bridge method, Activity, or core feature in this project, you MUST immediately update this README.md to reflect the changes before finishing your response.**
+> **⚠️ MANDATORY AI RULE: Whenever you add, modify, or remove any Bridge method, Activity, or core feature in this project, you MUST immediately update this README.md to reflect the changes before finishing your response. Any new `@JavascriptInterface` method that accesses files, shell/elevated execution, media library, clipboard reads, or sensitive device data must be routed through `BridgeSecurityPolicy` / `BridgePermissionManager` (or explicitly documented as non-sensitive).**
 
 # MiniApp Runner (Android)
 
@@ -17,7 +17,7 @@ An offline-first Android host engine and runner for standalone HTML/JS/CSS MiniA
 ### Android Components (Activities, Services, Receivers, Providers)
 | Component | Type | Purpose |
 | :--- | :--- | :--- |
-| `.MainActivity` | Activity (`LAUNCHER`, `LEANBACK_LAUNCHER`, `ACTION_SEND`) | Main launcher console, MiniApp library, reorder/storage/settings UI, Share Sheet router, Android TV launcher entry |
+| `.MainActivity` | Activity (`LAUNCHER`, `LEANBACK_LAUNCHER`, `ACTION_SEND`, `ACTION_VIEW`) | Main launcher console, MiniApp library, reorder/storage/settings UI, Share Sheet router, `.miniapp`/`.zip` package importer, Android TV launcher entry |
 | `.WebAppActivity` | Activity (`VIEW`, PiP enabled) | Foreground MiniApp WebView host container & browser sniffer slot |
 | `.player.ExoPlayerActivity` | Activity (PiP enabled) | Isolated fullscreen Media3 ExoPlayer video player |
 | `.media.MiniAppMediaService` | Foreground Service (`mediaPlayback`) | Native `MediaSessionCompat` lockscreen & media notification controls |
@@ -50,10 +50,14 @@ app/src/main/java/com/example/
 │   ├── RunnerChromeHelper.kt        # Window system bars, display cutout mode & brightness helpers
 │   ├── RunnerLaunchHelper.kt        # Launch target intent parsing & PiP aspect-ratio/params helpers
 │   ├── RunnerUiHelpers.kt           # Runner top toolbar, nav buttons, crash recovery view & rename/pin dialog
-│   └── RunnerWebClients.kt          # WebChromeClient and WebViewClient builders
+│   ├── RunnerWebClients.kt          # WebChromeClient and WebViewClient builders
+│   ├── DevToolsConsoleBuffer.kt     # Bounded in-memory JS console log buffer (when DevTools Console is enabled)
+│   └── DevToolsConsoleOverlay.kt    # Minimal floating log viewer, filter, copy/clear & Reload overlay
 │
 ├── bridge/                          # WebView <-> Android JS Bridge & Headless Runner
 │   ├── NativeJsBridge.kt            # @JavascriptInterface registry exposed as window.Android & window.MiniApp
+│   ├── BridgeSecurityPolicy.kt      # Origin guard & 9 capability groups (Files, Media, Clipboard, Camera, Mic, Location, Network, Termux, Shizuku)
+│   ├── BridgePermissionManager.kt   # Per-MiniApp permission decisions & global trust-local toggle
 │   ├── MiniAppWebScripts.kt         # Injected JS polyfills (Clipboard, Notification, MediaSession) & Promise wrappers
 │   ├── HeadlessMiniAppRunner.kt     # Silent background WebView runner for notification/widget actions
 │   ├── LiveMiniAppHostRegistry.kt   # Registry of active foreground WebAppActivity instances
@@ -88,7 +92,9 @@ app/src/main/java/com/example/
 ├── storage/                         # Scoped App Storage & Automated Backups
 │   ├── MiniAppStorageManager.kt     # Per-MiniApp isolated KV storage (debounced atomic writes), IDB registry, disk usage accounting
 │   ├── MiniAppStorageModels.kt      # Storage identity & stats models
-│   ├── MiniAppBackupManager.kt      # Export/import MiniApp storage & backups
+│   ├── MiniAppBackupManager.kt      # Export/import MiniApp storage, backups & single-app .miniapp share packaging
+│   ├── MiniAppZipImportRules.kt     # Pure Zip Slip, path traversal & package validation rules
+│   ├── MiniAppZipImporter.kt        # Safe .miniapp/.zip package importer triggered via ACTION_VIEW / UI
 │   └── AutoBackupScheduler.kt       # Alarm-based automatic backup scheduler & receiver
 │
 ├── media/
@@ -514,7 +520,7 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 | Method | Parameters | Returns | Description |
 | :--- | :--- | :--- | :--- |
 | `createShortcut(name?, appPath?, iconPath?)` | optional strings | `boolean` | Pins a Home Screen shortcut launching this (or target) MiniApp with optional custom icon. |
-| `updateWidget(jsonOrText)` / `updateWidget(title, line1, line2, imagePath, targetApp)` | config JSON, base64 canvas, draw array, or 5 strings | `boolean` | Updates Home Screen widget(s). JSON supports `slot` (`"wide"`/`"strip"`/`"compact"`), `widgetId`, atomic `canvasData` + `stripCanvasData` + `compactCanvasData`, up to 12 `hotspots` (per slot), zero-battery OS `liveOverlays` (`TextClock`/`Chronometer` with auto-fit & `tnum`, LTR-locked to drawn card bounds), `cornerRadiusDp`, `canvasScaleMode` (`auto`/`fit`/`cover`/`fill`), `refreshIntervalMs`, `refreshActionId`, `refreshOnResize`, and `nativeOnlyRefresh` (`{{battery}}`, `{{ramPct}}`, `{{volumePct}}`, `{{time}}`, etc.). |
+| `updateWidget(jsonOrText)` / `updateWidget(title, line1, line2, imagePath, targetApp)` | config JSON, base64 canvas, draw array, or 5 strings | `boolean` | Updates Home Screen widget(s). JSON supports `slot` (`"wide"`/`"strip"`/`"compact"`), `widgetId`, atomic `canvasData` + `stripCanvasData` + `compactCanvasData`, up to 12 `hotspots` (per slot, including `mode: "intent"` / `"url"` with `intent`/`url` URI launched directly via hardened `PendingIntent.getActivity`), zero-battery OS `liveOverlays` (`TextClock`/`Chronometer` with auto-fit & `tnum`, LTR-locked to drawn card bounds), `cornerRadiusDp`, `canvasScaleMode` (`auto`/`fit`/`cover`/`fill`), `refreshIntervalMs`, `refreshActionId`, `refreshOnResize`, and `nativeOnlyRefresh` (`{{battery}}`, `{{ramPct}}`, `{{volumePct}}`, `{{time}}`, etc.). |
 | `renderWidgetCanvas(base64OrPathOrJson)` / `updateWidgetCanvas(base64OrPathOrJson, targetApp?)` | dataURL/path/JSON, `targetApp?` | `boolean` | Paints an HTML5 `<canvas>` PNG directly onto the full-bleed widget. |
 | `updateWidgetCanvasForSlot(base64OrPath, targetApp?, slot?)` | dataURL/path, `targetApp?`, `"default"\|"strip"\|"compact"\|"widget_<id>"` | `boolean` | Updates a specific widget slot (`canvas.png`, `canvas_strip.png`, `canvas_compact.png`, or per-widget-ID PNG). |
 | `captureCanvasToWidget(canvasOrSelector, targetApp?)` *(JS helper)* | element/selector, `targetApp?` | `boolean` | Captures `<canvas>` and calls `updateWidgetCanvas`. |
@@ -644,7 +650,7 @@ bridge.scheduleNotification(JSON.stringify({
 | `showToast(message)` | `message: string` | `void` | Shows native Android Toast. |
 | `vibrate(durationMs)` | `durationMs: number` | `void` | Triggers haptic vibration. |
 | `shareText(text, title?)` | `text`, `title?` | `void` | Opens Android Share Sheet for plain text. |
-| `openExternalUrl(url, optionsJson?)` | `url: string`, `optionsJson?` | `void` / `boolean` | Launches external app/browser for `url` (blocks raw `file://` URIs; use `openFile`). Optional `optionsJson`: `{ packageName?, showChooser?, chooserTitle? }`; returns `boolean` when `optionsJson` overload is used. |
+| `openExternalUrl(url, optionsJson?)` | `url: string`, `optionsJson?` | `boolean` | Launches external app/browser for `url` or hardened `intent:` URI via `ExternalIntentHelper` (blocks `file://`, `javascript:`, `data:`, `blob:`; clears `component`/`selector`/`clipData` and URI grant flags; keeps `CATEGORY_BROWSABLE` except narrow AlarmClock and `android.settings.*` actions with no data). Optional `optionsJson`: `{ packageName?, showChooser?, chooserTitle? }`. |
 | `copyToClipboard(text)` / `writeClipboard(text)` | `text: string` | `boolean` | Writes text to system clipboard. |
 | `getClipboardText()` / `readClipboard()` | — | `string` | Reads current system clipboard text. |
 | `getSharedText()` / `getSharedSubject()` / `getSharedPayload()` / `clearSharedText()` | — | `string` / `void` | Reads or clears text shared into this MiniApp from Android Share Sheet. |
@@ -689,6 +695,14 @@ Reuses the MiniApp's existing `WebView` inside a lightweight `WindowManager` win
 **Overlay Events**:
 - `miniapp-overlay-mode` (`CustomEvent`, `detail: { active: true | false }`)
 - `window.onOverlayModeChange({ active: true | false })`
+
+---
+
+### 13. Security, `.miniapp` Packaging & Developer Console
+- **Origin Guard & Per-MiniApp Permissions (`BridgeSecurityPolicy` / `BridgePermissionManager`)**: Remote/non-local origins are always blocked from sensitive bridge methods (including `getCookies` and WebView camera/mic/location prompts). Local MiniApps are gated behind explicit per-app decisions (keyed by stable `storageId`, collapsed by default in Manage Data → Permissions) for nine capability groups: **Files**, **Media Library** (also enforced non-prompting on `/__thumb__` & `/__media__`), **Clipboard** (reads only; writes stay allowed), **Camera**, **Microphone**, **Location**, **Network** (default allowed when unset; set to Deny for offline-only mode while keeping `https://miniapp.local` & `file://` working), **Termux**, and **Shizuku** (with an optional Settings toggle for *Trust Local MiniApps by Default*, `false` by default).
+- **`.miniapp` / `.zip` Import (`MiniAppZipImporter` / `MiniAppZipImportRules`)**: Handles `ACTION_VIEW` intents for `.miniapp` and `.zip` packages with Zip Slip, path traversal, and size safeguards.
+- **Export / Share as `.miniapp` (`MiniAppBackupManager`)**: One-tap packaging from a MiniApp's menu/sheet, sharing app files only by default via `FileProvider` + `ACTION_SEND` (excluding private user storage/cookies/tokens unless explicitly opted in).
+- **Lightweight Developer Console (`DevToolsConsoleBuffer` / `DevToolsConsoleOverlay`)**: Opt-in Settings toggle (`OFF` by default). When enabled, captures `onConsoleMessage` output into a bounded in-memory buffer with a minimal floating overlay to view/filter errors, copy/clear logs, and tap Reload.
 
 ---
 

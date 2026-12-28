@@ -2,9 +2,13 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.bridge.BridgePermissionDecision
+import com.example.bridge.BridgePermissionGroup
+import com.example.bridge.BridgePermissionManager
 import com.example.bridge.ShizukuBridge
 import com.example.bridge.TermuxBridge
 import com.example.model.MiniAppItem
@@ -12,8 +16,10 @@ import com.example.scanner.DirectoryScanner
 import com.example.storage.AutoBackupScheduler
 import com.example.storage.MiniAppBackupManager
 import com.example.storage.MiniAppStorageManager
+import com.example.storage.MiniAppZipImporter
 import com.example.storage.StorageKeyEntry
 import com.example.storage.StorageOverview
+import com.example.storage.ZipImportResult
 import com.example.util.LaunchDisplayConfig
 import com.example.util.ShortcutHelper
 import com.example.widget.MiniAppWidgetProvider
@@ -51,6 +57,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _launchDisplayConfig = MutableStateFlow(LaunchDisplayConfig.load(prefs))
     val launchDisplayConfig: StateFlow<LaunchDisplayConfig> = _launchDisplayConfig.asStateFlow()
+
+    private val _trustLocalByDefault = MutableStateFlow(BridgePermissionManager.isTrustLocalByDefault(prefs))
+    val trustLocalByDefault: StateFlow<Boolean> = _trustLocalByDefault.asStateFlow()
+
+    private val _bridgePermissionsVersion = MutableStateFlow(0)
+    val bridgePermissionsVersion: StateFlow<Int> = _bridgePermissionsVersion.asStateFlow()
+
+    private val _developerConsoleEnabled = MutableStateFlow(
+        com.example.runner.DevToolsConsoleBuffer.isEnabled(prefs)
+    )
+    val developerConsoleEnabled: StateFlow<Boolean> = _developerConsoleEnabled.asStateFlow()
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
@@ -620,6 +637,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (ok) {
+                    if (alsoClearSavedData) {
+                        BridgePermissionManager.clearDecisions(app, item.storageId)
+                        _bridgePermissionsVersion.value = _bridgePermissionsVersion.value + 1
+                    }
                     scanJob?.cancel()
                     if (item.isFolderApp && item.folderName.isNotBlank()) {
                         WidgetCanvasEngine.invalidateCachesForApp(item.folderName)
@@ -897,6 +918,134 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateLaunchDisplayConfig(config: LaunchDisplayConfig) {
         LaunchDisplayConfig.save(prefs, config)
         _launchDisplayConfig.value = config
+    }
+
+    fun setTrustLocalByDefault(enabled: Boolean) {
+        BridgePermissionManager.setTrustLocalByDefault(getApplication(), enabled)
+        _trustLocalByDefault.value = enabled
+        _bridgePermissionsVersion.value = _bridgePermissionsVersion.value + 1
+    }
+
+    fun getBridgePermissions(storageId: String): Map<BridgePermissionGroup, BridgePermissionDecision> {
+        return BridgePermissionManager.getAllDecisions(getApplication(), storageId)
+    }
+
+    fun setBridgePermission(
+        storageId: String,
+        group: BridgePermissionGroup,
+        decision: BridgePermissionDecision
+    ) {
+        BridgePermissionManager.setDecision(getApplication(), storageId, group, decision)
+        _bridgePermissionsVersion.value = _bridgePermissionsVersion.value + 1
+    }
+
+    fun hasConfiguredRootDir(): Boolean {
+        val saved = prefs.getString("selected_dir", null)?.trim()
+        if (!saved.isNullOrBlank()) return File(saved).exists()
+        return DirectoryScanner.DEFAULT_DIR.exists()
+    }
+
+    fun importMiniAppZip(
+        uri: Uri,
+        onComplete: ((ZipImportResult) -> Unit)? = null
+    ) {
+        val app = getApplication<Application>()
+        val rootPath = _selectedFolderPath.value
+        viewModelScope.launch {
+            _isStorageBusy.value = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    MiniAppZipImporter.importFromUri(app, uri, rootPath)
+                }
+                if (result.success) {
+                    invalidateMiniAppIconCache()
+                    val found = withContext(Dispatchers.IO) {
+                        val dir = File(rootPath)
+                        val scanned = DirectoryScanner.scanLocalDirectory(dir)
+                        val ordered = applySavedOrder(scanned, rootPath)
+                        MiniAppWidgetProvider.updateAllWidgets(app, null)
+                        ordered
+                    }
+                    _localApps.value = found
+                    lastScanCompletedAtMs = android.os.SystemClock.uptimeMillis()
+                    refreshStorageOverview()
+                }
+                _statusMessage.value = result.message
+                onComplete?.invoke(result)
+            } catch (e: Exception) {
+                val fallback = ZipImportResult(false, message = "Import failed: ${e.message ?: "Unknown error"}")
+                _statusMessage.value = fallback.message
+                onComplete?.invoke(fallback)
+            } finally {
+                _isStorageBusy.value = false
+            }
+        }
+    }
+
+    fun setDeveloperConsoleEnabled(enabled: Boolean) {
+        com.example.runner.DevToolsConsoleBuffer.setEnabled(getApplication(), enabled)
+        _developerConsoleEnabled.value = enabled
+    }
+
+    fun loadExportPreview(
+        item: MiniAppItem,
+        onLoaded: (MiniAppBackupManager.ExportPreview) -> Unit
+    ) {
+        val app = getApplication<Application>()
+        val rootPath = _selectedFolderPath.value
+        viewModelScope.launch {
+            _isStorageBusy.value = true
+            try {
+                val preview = withContext(Dispatchers.IO) {
+                    MiniAppBackupManager.buildShareExportPreview(
+                        context = app,
+                        item = item,
+                        rootDirPath = rootPath
+                    )
+                }
+                if (preview.targetExists) {
+                    onLoaded(preview)
+                } else {
+                    _statusMessage.value = preview.errorMessage ?: "MiniApp source files not found"
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Could not inspect files: ${e.message ?: "Unknown error"}"
+            } finally {
+                _isStorageBusy.value = false
+            }
+        }
+    }
+
+    fun exportMiniAppForShare(
+        item: MiniAppItem,
+        selectedRelativePaths: Set<String>? = null,
+        onShareReady: (Intent) -> Unit
+    ) {
+        val app = getApplication<Application>()
+        val rootPath = _selectedFolderPath.value
+        viewModelScope.launch {
+            _isStorageBusy.value = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    MiniAppBackupManager.exportMiniAppSharePackage(
+                        context = app,
+                        item = item,
+                        rootDirPath = rootPath,
+                        includeUserData = false,
+                        selectedRelativePaths = selectedRelativePaths
+                    )
+                }
+                if (result.success && result.shareIntent != null) {
+                    onShareReady(result.shareIntent)
+                } else {
+                    _statusMessage.value = result.message
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Export failed: ${e.message ?: "Unknown error"}"
+            } finally {
+                _isStorageBusy.value = false
+            }
+        }
     }
 
     fun refreshHomeWidgets(context: Context) {
