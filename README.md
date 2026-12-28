@@ -27,9 +27,6 @@ No Gradle builds. No 50 MB APKs. No app store gates. No ads. Tap a `.miniapp` / 
 
 </details>
 
-> **Status & Philosophy:**
-> This started as a personal project and is open-sourced **as-is**, maintained at my own pace. Bug reports, ideas, PRs, forks, redesigns, and co-maintainers are all warmly welcome — I just can't promise quick replies on every request.
-
 ---
 
 ## Why MiniApp Runner?
@@ -94,11 +91,11 @@ MiniApp-Runner-Release/
 - **Native Video & Audio (Media3 ExoPlayer + NextLib FFmpeg)**: Fullscreen and inline/underlay player synced with your custom HTML/CSS UI, EAC3/AC3/DTS/TrueHD software decoding, subtitles, Audio DSP, and persistent offline range caching (`SimpleCache`).
 - **Floating Overlays (Single-WebView)**: Detach any MiniApp into a draggable, edge-snapping `WindowManager` overlay (compact pill ↔ expandable card) without spinning up a second WebView. Manage `Display over other apps` directly in Runner Settings.
 - **Native RAM & Battery APIs**: Read live memory (`getMemoryInfo()`) and sticky battery stats (`getBatteryInfo()`) directly from Android with zero root or Shizuku required.
-- **Embedded TorrServer (arm64-v8a / optional armeabi-v7a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) fetched automatically during Release CI builds.
-- **Android TV & 32-bit Support**: Ships a `LEANBACK_LAUNCHER` entry and banner (`320×180`) alongside opt-in `armeabi-v7a` split APK releases for older phones and 32-bit Android TV / Google TV boxes (touch-first UI; remote/D-pad polish is ongoing).
+- **Embedded TorrServer (arm64-v8a & armeabi-v7a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) bundled in both release APKs.
+- **Android TV & 32-bit Support**: Ships a `LEANBACK_LAUNCHER` entry, TV banner (`320×180`), and `armeabi-v7a` split APK releases for older phones and 32-bit Android TV / Google TV boxes (touch-first UI; remote/D-pad polish is ongoing).
 - **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
 - **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
-- **Power-User Hooks**: Optional silent `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands.
+- **Power-User Hooks (Optional, Per-MiniApp Gated)**: Opt-in `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands — never granted unless you allow them for that MiniApp.
 - **Per-MiniApp Permissions & Hardening**: Unified collapsible permission controls for `Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` (offline-only mode), `Termux`, and `Shizuku`, plus hardened `intent:` URI handling for links and widget shortcuts.
 - **`.miniapp` Import/Export & DevTools Console**: Import `.miniapp` / `.zip` packages directly via Android intents, inspect files with the Export Preview sheet before sharing, and debug with the built-in Console overlay.
 - **Storage & Backup Console**: Built-in cache inspector and scoped per-app storage management.
@@ -162,4 +159,4 @@ You are free to use, study, modify, and share it, as long as derivative works st
 
 ## Contributing / Forks
 
-As noted above, this project is shared **as-is**. See [CONTRIBUTING.md](CONTRIBUTING.md) if you want to submit clean PRs, build a community fork, or step up as a co-maintainer!
+Bug reports, ideas, PRs, forks, and co-maintainers are all warmly welcome! This is an actively developed independent project maintained in the open — see [CONTRIBUTING.md](CONTRIBUTING.md) if you'd like to contribute a fix, docs improvement, or clean example MiniApp.
