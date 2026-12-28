@@ -89,6 +89,7 @@ MiniApp-Runner-Release/
 
 - **One-Tap `.miniapp` / `.zip` Import & Share**: Receive a single tiny package, tap to open it with MiniApp Runner, and it imports automatically — no unzipping or manual HTML/folder setup needed. Inspect files with the Export Preview sheet before sharing, and debug with the built-in DevTools Console.
 - **Ready-Made AI Builder Skill (Zero Coding Required)**: Ships a fully documented JavaScript bridge ([`docs/BRIDGE_API.md`](docs/BRIDGE_API.md)) and a plug-and-play AI skill ([`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md)) so any AI coding agent can generate complete native-powered MiniApps for you — no need to write a single line of code.
+- **Built for Web Games (HTML5 / Canvas / Three.js)**: Run browser games offline, fullscreen, and ad-free — with hardware-accelerated WebGL support, persistent local saves (`localStorage`) protected by Storage & Backup, zero tab clutter, and instant AI tweak-and-reload.
 - **Instant Local Execution**: Supports direct folder-based MiniApps too — auto-discovered from `/sdcard/Download/MiniApps/APPs/<name>/index.html` with optional `miniapp.json` manifest and `icon.png`.
 - **Native Video & Audio (Media3 ExoPlayer + NextLib FFmpeg)**: Fullscreen and inline/underlay player synced with your custom HTML/CSS UI, EAC3/AC3/DTS/TrueHD software decoding, subtitles, Audio DSP, and persistent offline range caching (`SimpleCache`).
 - **Floating Overlays (Single-WebView)**: Detach any MiniApp into a draggable, edge-snapping `WindowManager` overlay (compact pill ↔ expandable card) without spinning up a second WebView. Manage `Display over other apps` directly in Runner Settings.
@@ -98,7 +99,7 @@ MiniApp-Runner-Release/
 - **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
 - **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
 - **Power-User Hooks (Optional, Per-MiniApp Gated)**: Opt-in `Termux` and `Shizuku` bridges for CLI tools (`ffmpeg`, `yt-dlp`, local AI CLIs) and privileged Android commands — never granted unless you allow them for that MiniApp.
-- **Per-MiniApp Permissions & Hardening**: Unified collapsible permission controls for `Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` (offline-only mode), `Termux`, and `Shizuku`, plus hardened `intent:` URI handling for links and widget shortcuts.
+- **Per-MiniApp Permissions & Hardening**: Unified collapsible permission controls for `Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` (allowed by default; switch to deny anytime for strict offline-only mode), `Termux`, and `Shizuku`, plus hardened `intent:` URI handling for links and widget shortcuts.
 - **Storage & Backup Console**: Built-in cache inspector and scoped per-app storage management.
 
 For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_API.md).
