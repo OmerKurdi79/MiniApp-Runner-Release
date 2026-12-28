@@ -46,6 +46,7 @@ Unlike the offline examples (`calculator`, `quick-notes`), **AGY Pocket** is a p
      ```
      *(Run `termux-reload-settings` afterwards.)*
    - *(Optional, recommended for background tasks)* **Termux:API** app + `pkg install termux-api` so `termux-wake-lock` keeps the CPU awake during long runs.
+   - *(Optional, for instant Power Off cleanup)* **Shizuku** — when Shizuku is running and granted to MiniApp Runner, tapping **Power Off** (`/off`) runs `am force-stop com.termux` to stop the daemon, clear the stuck Termux background service/notification, and close all Termux sessions immediately. Without Shizuku, Power Off falls back to the normal `/shutdown` request (leaving other Termux sessions untouched).
 
 ---
 

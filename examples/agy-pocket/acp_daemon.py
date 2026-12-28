@@ -22,10 +22,11 @@ ATTACH_LIST_FILE = os.path.join(APP_DIR, "attachments_upload.json")
 ATTACH_DIR = os.path.join(APP_DIR, "attachments")
 DEFAULT_CWD = "/sdcard/Download"
 DAEMON_PORT = 18923
-DAEMON_VERSION = 13
+DAEMON_VERSION = 18
 MAX_WORKERS = 3
 IDLE_SHUTDOWN_SECONDS = 300
 EXTRA_SLOT_IDLE_SECONDS = 90
+PROMPT_IDLE_TIMEOUT_SECONDS = 180
 AUTH_TOKEN_PATH = os.path.expanduser("~/.gemini/antigravity-cli/antigravity-oauth-token")
 FILE_TOOLS = {
     "view_file",
@@ -238,6 +239,7 @@ class AcpWorker:
         self.turn_state = None
         self.turn_started = 0.0
         self.last_flush = 0.0
+        self.last_update_ts = time.time()
         self.last_activity = time.time()
         self.auth_mtime_ns = 0
         self.busy = False
@@ -336,6 +338,36 @@ class AcpWorker:
             raise RuntimeError(msg["error"].get("message") or str(msg["error"]))
         return msg.get("result") or {}
 
+    def call_with_idle_timeout(self, method, params, idle_timeout=PROMPT_IDLE_TIMEOUT_SECONDS):
+        with self.rpc_lock:
+            self.rpc_id += 1
+            rid = self.rpc_id
+            ev = threading.Event()
+            holder = {}
+            self.pending[rid] = (ev, holder)
+            self.last_update_ts = time.time()
+            try:
+                self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n")
+                self.proc.stdin.flush()
+            except Exception as exc:
+                self.pending.pop(rid, None)
+                raise RuntimeError(f"ACP write failed: {exc}")
+        while not ev.wait(2.0):
+            if self.cancel_requested:
+                break
+            if idle_timeout and (time.time() - self.last_update_ts) > idle_timeout:
+                self.pending.pop(rid, None)
+                if self.active_session_id and self.proc and self.proc.poll() is None:
+                    self.notify("session/cancel", {"sessionId": self.active_session_id})
+                raise TimeoutError(
+                    f"Turn stalled with no updates for {int(idle_timeout)}s. Tap Retry."
+                )
+        self.pending.pop(rid, None)
+        msg = holder.get("msg") or {}
+        if "error" in msg and msg["error"]:
+            raise RuntimeError(msg["error"].get("message") or str(msg["error"]))
+        return msg.get("result") or {}
+
     def notify(self, method, params):
         if not self.proc or self.proc.poll() is not None:
             return
@@ -385,6 +417,7 @@ class AcpWorker:
             return st
 
     def _handle_update(self, params):
+        self.last_update_ts = time.time()
         upd = params.get("update") or {}
         kind = upd.get("sessionUpdate", "")
 
@@ -618,71 +651,116 @@ class AcpWorker:
                 self.turn_state["agyPid"] = self.proc.pid
 
             req_cid = str(req.get("conversationId") or "").strip()
-            if req_cid and (req_cid != self.active_session_id or cwd != self.active_cwd):
-                last_resume_err = None
-                resumed = False
-                for attempt in range(2):
-                    if self.cancel_requested:
-                        break
-                    try:
-                        self.ensure_started()
-                        with self.state_lock:
-                            self.turn_state["agyPid"] = self.proc.pid
-                            self.turn_state["phase"] = "Resuming chat..." if attempt == 0 else "Retrying resume..."
-                        self._flush_state(force=True)
-                        self.call("session/resume", {"sessionId": req_cid, "cwd": cwd, "mcpServers": []}, timeout=60)
-                        self.active_session_id = req_cid
-                        resumed = True
-                        break
-                    except Exception as exc:
-                        last_resume_err = exc
-                        err_low = str(exc).lower()
-                        if attempt == 0 and ("timeout" in err_low or "exited" in err_low or "broken pipe" in err_low or "write failed" in err_low):
-                            self.shutdown()
-                            time.sleep(1.0)
-                            continue
-                        break
-                if not resumed and not self.cancel_requested:
-                    raise RuntimeError(
-                        f"Could not resume chat {req_cid[:8]} ({last_resume_err}). "
-                        "Kept your existing chat — tap Retry when connection stabilizes."
-                    )
-                self.active_cwd = cwd
-                self.active_model = ""
-                self.active_mode = ""
-            elif not req_cid and (not self.active_session_id or cwd != self.active_cwd or req_cid != self.active_session_id):
-                res_new = self.call("session/new", {"cwd": cwd, "mcpServers": []}, timeout=45)
-                self.active_session_id = res_new.get("sessionId") or ""
-                self.active_cwd = cwd
-                self.active_model = ""
-                self.active_mode = ""
-
-            sid = self.active_session_id
-            with self.state_lock:
-                self.turn_state["conversationId"] = sid
-
             model_id = str(req.get("model") or "").strip()
-            if model_id and model_id != self.active_model:
-                self.call("session/set_model", {"sessionId": sid, "modelId": model_id}, timeout=10)
-                self.active_model = model_id
+            res_prompt = None
 
-            if self.cancel_requested:
+            for turn_attempt in range(2):
+                if self.cancel_requested:
+                    break
+                if req_cid and (req_cid != self.active_session_id or cwd != self.active_cwd):
+                    last_resume_err = None
+                    resumed = False
+                    for attempt in range(2):
+                        if self.cancel_requested:
+                            break
+                        try:
+                            self.ensure_started()
+                            with self.state_lock:
+                                self.turn_state["agyPid"] = self.proc.pid
+                                self.turn_state["phase"] = (
+                                    "Restarting ACP..." if turn_attempt > 0
+                                    else ("Resuming chat..." if attempt == 0 else "Retrying resume...")
+                                )
+                            self._flush_state(force=True)
+                            self.call("session/resume", {"sessionId": req_cid, "cwd": cwd, "mcpServers": []}, timeout=60)
+                            self.active_session_id = req_cid
+                            resumed = True
+                            break
+                        except Exception as exc:
+                            last_resume_err = exc
+                            err_low = str(exc).lower()
+                            if attempt == 0 and ("timeout" in err_low or "exited" in err_low or "broken pipe" in err_low or "write failed" in err_low):
+                                self.shutdown()
+                                time.sleep(1.0)
+                                continue
+                            break
+                    if not resumed and not self.cancel_requested:
+                        raise RuntimeError(
+                            f"Could not resume chat {req_cid[:8]} ({last_resume_err}). "
+                            "Kept your existing chat — tap Retry when connection stabilizes."
+                        )
+                    self.active_cwd = cwd
+                    self.active_model = ""
+                    self.active_mode = ""
+                elif not req_cid and (not self.active_session_id or cwd != self.active_cwd or req_cid != self.active_session_id):
+                    self.ensure_started()
+                    res_new = self.call("session/new", {"cwd": cwd, "mcpServers": []}, timeout=45)
+                    self.active_session_id = res_new.get("sessionId") or ""
+                    self.active_cwd = cwd
+                    self.active_model = ""
+                    self.active_mode = ""
+
+                sid = self.active_session_id
+                with self.state_lock:
+                    self.turn_state["conversationId"] = sid
+
+                if model_id and model_id != self.active_model:
+                    try:
+                        self.call("session/set_model", {"sessionId": sid, "modelId": model_id}, timeout=10)
+                        self.active_model = model_id
+                    except Exception as exc:
+                        err_low = str(exc).lower()
+                        if turn_attempt == 0 and ("unknown model" in err_low or "model not found" in err_low):
+                            # Stale/broken agy acp model registry: kill and restart worker once.
+                            with self.state_lock:
+                                self.turn_state["phase"] = "Refreshing model list..."
+                            self._flush_state(force=True)
+                            self.shutdown()
+                            time.sleep(0.5)
+                            continue
+                        raise
+
+                if self.cancel_requested:
+                    break
+
+                with self.state_lock:
+                    self.turn_state["phase"] = "Thinking..."
+                self._flush_state(force=True)
+
+                res_prompt = self.call_with_idle_timeout(
+                    "session/prompt",
+                    {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]},
+                    idle_timeout=PROMPT_IDLE_TIMEOUT_SECONDS,
+                )
+
+                with self.state_lock:
+                    cur_txt = (self.turn_state.get("text") or "").lower()
+                stale_model_output = (
+                    "failed to construct executor" in cur_txt
+                    and ("unknown model key" in cur_txt or "model not found" in cur_txt)
+                )
+                if stale_model_output and turn_attempt == 0 and not self.cancel_requested:
+                    # agy acp returned executor model error as assistant text — recycle worker and retry once.
+                    with self.state_lock:
+                        self.turn_state["text"] = ""
+                        self.turn_state["thoughts"] = ""
+                        self.turn_state["trace"] = []
+                        self.turn_state["phase"] = "Restarting ACP..."
+                    self._flush_state(force=True)
+                    self.shutdown()
+                    time.sleep(0.5)
+                    continue
+                if stale_model_output:
+                    self.shutdown()
+                break
+
+            if self.cancel_requested or res_prompt is None:
                 with self.state_lock:
                     self.turn_state["status"] = "stopped"
                     self.turn_state["phase"] = "Stopped"
                     self.turn_state["duration"] = round(time.time() - self.turn_started, 2)
                 self._flush_state(force=True)
                 return self.get_state_snapshot()
-
-            with self.state_lock:
-                self.turn_state["phase"] = "Thinking..."
-            self._flush_state(force=True)
-
-            res_prompt = self.call(
-                "session/prompt",
-                {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]},
-                timeout=None,
-            )
 
             stop_reason = res_prompt.get("stopReason") or "end_turn"
             usage = res_prompt.get("usage") or {}
@@ -725,7 +803,11 @@ class AcpWorker:
                 self.turn_state["error"] = "" if self.cancel_requested else str(exc)
                 self.turn_state["duration"] = round(time.time() - self.turn_started, 2)
             self._flush_state(force=True)
-            if not self.cancel_requested and ("broken pipe" in str(exc).lower() or "exited" in str(exc).lower()):
+            if not self.cancel_requested and (
+                "broken pipe" in str(exc).lower()
+                or "exited" in str(exc).lower()
+                or "stalled with no updates" in str(exc).lower()
+            ):
                 self.shutdown()
             return self.get_state_snapshot()
         finally:
