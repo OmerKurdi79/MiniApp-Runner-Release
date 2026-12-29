@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -212,8 +213,32 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_PINNED = "com.omer.miniapprunner.WIDGET_PINNED"
         const val EXTRA_MANUAL_REFRESH = "extra_manual_refresh"
         const val MIN_AUTO_REFRESH_MS = 60_000L
+        internal const val CATCH_UP_RETRY_MS = 5 * 60_000L
         private const val KEY_AUTO_REFRESH_APPS = "widget_auto_refresh_apps"
         private const val KEY_AUTO_REFRESH_INTERVAL_PREFIX = "widget_auto_refresh_ms_"
+        private const val KEY_AUTO_REFRESH_LAST_AT_PREFIX = "widget_auto_refresh_last_at_"
+        private const val KEY_AUTO_REFRESH_SKIPPED_PREFIX = "widget_auto_refresh_skipped_"
+        private val autoRefreshLock = Any()
+
+        internal fun computeNextAutoRefreshDelayMs(
+            intervalMs: Long,
+            skippedWhileScreenOff: Boolean
+        ): Long {
+            val safeInterval = intervalMs.coerceAtLeast(MIN_AUTO_REFRESH_MS)
+            return if (skippedWhileScreenOff) minOf(safeInterval, CATCH_UP_RETRY_MS) else safeInterval
+        }
+
+        internal fun shouldRunCatchUpRefresh(
+            nowMs: Long,
+            lastAutoRefreshAtMs: Long,
+            intervalMs: Long,
+            skippedWhileScreenOff: Boolean
+        ): Boolean {
+            if (intervalMs < MIN_AUTO_REFRESH_MS) return false
+            if (skippedWhileScreenOff) return true
+            if (lastAutoRefreshAtMs <= 0L) return false
+            return (nowMs - lastAutoRefreshAtMs) >= intervalMs
+        }
 
         const val KEY_PENDING_PIN_APP = "pending_pinned_app"
         const val KEY_PENDING_PIN_CONFIG = "pending_pinned_config"
@@ -927,23 +952,46 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
             val clean = appFolder.trim()
             if (clean.isBlank()) return
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val apps = prefs.getStringSet(KEY_AUTO_REFRESH_APPS, emptySet())?.toMutableSet() ?: mutableSetOf()
-            if (intervalMs <= 0L) {
-                apps.remove(clean)
-                prefs.edit()
+            synchronized(autoRefreshLock) {
+                val apps = prefs.getStringSet(KEY_AUTO_REFRESH_APPS, emptySet())?.toMutableSet() ?: mutableSetOf()
+                if (intervalMs <= 0L) {
+                    apps.remove(clean)
+                    prefs.edit()
+                        .putStringSet(KEY_AUTO_REFRESH_APPS, apps)
+                        .remove("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$clean")
+                        .remove("$KEY_AUTO_REFRESH_LAST_AT_PREFIX$clean")
+                        .remove("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$clean")
+                        .apply()
+                    cancelAutoRefreshAlarm(context, clean)
+                    return
+                }
+                val safeInterval = intervalMs.coerceAtLeast(MIN_AUTO_REFRESH_MS)
+                apps.add(clean)
+                val editor = prefs.edit()
                     .putStringSet(KEY_AUTO_REFRESH_APPS, apps)
-                    .remove("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$clean")
-                    .apply()
-                cancelAutoRefreshAlarm(context, clean)
-                return
+                    .putLong("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$clean", safeInterval)
+                    .putBoolean("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$clean", false)
+                if (prefs.getLong("$KEY_AUTO_REFRESH_LAST_AT_PREFIX$clean", 0L) <= 0L) {
+                    editor.putLong("$KEY_AUTO_REFRESH_LAST_AT_PREFIX$clean", System.currentTimeMillis())
+                }
+                editor.apply()
+                scheduleNextAutoRefreshAlarm(context, clean, safeInterval)
             }
+        }
+
+        fun ensureAutoRefreshScheduled(context: Context, appFolder: String, intervalMs: Long) {
+            val clean = appFolder.trim()
+            if (clean.isBlank() || intervalMs < MIN_AUTO_REFRESH_MS) return
             val safeInterval = intervalMs.coerceAtLeast(MIN_AUTO_REFRESH_MS)
-            apps.add(clean)
-            prefs.edit()
-                .putStringSet(KEY_AUTO_REFRESH_APPS, apps)
-                .putLong("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$clean", safeInterval)
-                .apply()
-            scheduleNextAutoRefreshAlarm(context, clean, safeInterval)
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val alreadySynced = synchronized(autoRefreshLock) {
+                val apps = prefs.getStringSet(KEY_AUTO_REFRESH_APPS, emptySet()).orEmpty()
+                val storedInterval = prefs.getLong("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$clean", 0L)
+                apps.contains(clean) && storedInterval == safeInterval
+            }
+            if (!alreadySynced) {
+                syncAutoRefreshSchedule(context, clean, safeInterval)
+            }
         }
 
         fun rescheduleAllAutoRefreshes(context: Context) {
@@ -953,14 +1001,178 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
                 for (folder in apps) {
                     val interval = prefs.getLong("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$folder", 0L)
                     if (interval >= MIN_AUTO_REFRESH_MS && countPinnedWidgetsForApp(context, folder) > 0) {
-                        scheduleNextAutoRefreshAlarm(context, folder, interval)
+                        val skipped = prefs.getBoolean("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$folder", false)
+                        scheduleNextAutoRefreshAlarm(
+                            context,
+                            folder,
+                            computeNextAutoRefreshDelayMs(interval, skipped)
+                        )
                     } else {
-                        cancelAutoRefreshAlarm(context, folder)
+                        syncAutoRefreshSchedule(context, folder, 0L)
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "rescheduleAllAutoRefreshes failed", e)
             }
+        }
+
+        fun runCatchUpAutoRefreshesIfDueAsync(context: Context) {
+            val appCtx = context.applicationContext
+            Thread({
+                runCatchUpAutoRefreshesIfDue(appCtx)
+            }, "widget-auto-refresh-catchup").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        fun runCatchUpAutoRefreshesIfDue(
+            context: Context,
+            onlyApps: Set<String>? = null,
+            pendingResultProvider: (() -> BroadcastReceiver.PendingResult)? = null
+        ) {
+            try {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null && !pm.isInteractive) return
+
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val candidates = (onlyApps?.toList()
+                    ?: prefs.getStringSet(KEY_AUTO_REFRESH_APPS, emptySet())?.toList().orEmpty())
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (candidates.isEmpty()) return
+
+                val now = System.currentTimeMillis()
+                val dueApps = mutableListOf<Pair<String, Long>>()
+
+                for (folder in candidates) {
+                    val pinnedCount = countPinnedWidgetsForApp(context, folder)
+                    val interval = prefs.getLong("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$folder", 0L)
+                    if (interval < MIN_AUTO_REFRESH_MS || pinnedCount == 0) {
+                        if (interval > 0L && pinnedCount == 0) {
+                            syncAutoRefreshSchedule(context, folder, 0L)
+                        }
+                        continue
+                    }
+                    val claimed = synchronized(autoRefreshLock) {
+                        val currentInterval = prefs.getLong("$KEY_AUTO_REFRESH_INTERVAL_PREFIX$folder", 0L)
+                        val lastAt = prefs.getLong("$KEY_AUTO_REFRESH_LAST_AT_PREFIX$folder", 0L)
+                        val skipped = prefs.getBoolean("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$folder", false)
+                        if (shouldRunCatchUpRefresh(now, lastAt, currentInterval, skipped)) {
+                            prefs.edit()
+                                .putLong("$KEY_AUTO_REFRESH_LAST_AT_PREFIX$folder", now)
+                                .putBoolean("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$folder", false)
+                                .apply()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (claimed) {
+                        dueApps.add(folder to interval)
+                    }
+                }
+
+                if (dueApps.isEmpty()) return
+
+                val headlessPayloads = mutableListOf<MiniAppActionPayload>()
+                for ((folder, interval) in dueApps) {
+                    scheduleNextAutoRefreshAlarm(context, folder, computeNextAutoRefreshDelayMs(interval, false))
+                    val payload = runFastAutoRefreshOrBuildHeadlessPayload(context, folder)
+                    if (payload != null) {
+                        headlessPayloads.add(payload)
+                    }
+                }
+
+                if (headlessPayloads.isEmpty()) return
+                val pendingResult = pendingResultProvider?.invoke()
+                val remaining = java.util.concurrent.atomic.AtomicInteger(headlessPayloads.size)
+                for (payload in headlessPayloads) {
+                    HeadlessMiniAppRunner.runAction(
+                        context = context,
+                        payload = payload,
+                        timeoutMs = HeadlessMiniAppRunner.DEFAULT_TIMEOUT_MS,
+                        onComplete = {
+                            if (remaining.decrementAndGet() == 0) {
+                                try { pendingResult?.finish() } catch (_: Exception) {}
+                            }
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "runCatchUpAutoRefreshesIfDue failed", e)
+            }
+        }
+
+        private fun runFastAutoRefreshOrBuildHeadlessPayload(
+            context: Context,
+            appFolder: String
+        ): MiniAppActionPayload? {
+            val cfg = getConfigForAppFolder(context, appFolder, null)
+            // Zero-WebView native fast path (~5ms, 0 MB WebView RAM, virtually 0% battery!)
+            val hasNativeTokens = cfg.elementsJson.contains("{{") ||
+                cfg.title.contains("{{") || cfg.line1.contains("{{") ||
+                cfg.line2.contains("{{") || cfg.line3.contains("{{") ||
+                cfg.status.contains("{{")
+            if (cfg.nativeOnlyRefresh || (hasNativeTokens && cfg.canvasPath.isBlank() && cfg.canvasData.isBlank())) {
+                WidgetCanvasEngine.invalidateCachesForApp(appFolder)
+                updateAllWidgets(context, null, onlyAppFolder = appFolder)
+                return null
+            }
+
+            val resolvedTarget = resolveTargetAppUrl(context, cfg.targetApp.ifBlank { appFolder }).orEmpty()
+            if (resolvedTarget.isBlank()) return null
+
+            val payload = MiniAppActionPayload(
+                actionId = cfg.refreshActionId.ifBlank { "refresh" },
+                replyText = "",
+                notificationId = -1,
+                widgetId = -1,
+                source = "widget_auto",
+                dataJson = "",
+                appPath = resolvedTarget,
+                appTitle = cfg.targetTitle.ifBlank { cfg.title }
+            )
+
+            // Fast path if WebView is already live
+            if (LiveMiniAppHostRegistry.dispatchActionToLiveWebView(resolvedTarget, payload.toEventJsonString())) {
+                return null
+            }
+            return payload
+        }
+
+        private fun extractExplicitRefreshIntervalMs(intent: Intent): Long? {
+            if (intent.hasExtra("refreshIntervalMs")) {
+                val raw = try {
+                    @Suppress("DEPRECATION")
+                    intent.extras?.get("refreshIntervalMs")
+                } catch (_: Exception) {
+                    null
+                }
+                val parsed = when (raw) {
+                    is Long -> raw
+                    is Int -> raw.toLong()
+                    is Number -> raw.toLong()
+                    is String -> raw.trim().toLongOrNull()
+                    else -> null
+                }
+                return parsed?.takeIf { it > 0L }
+            }
+            val jsonStr = intent.getStringExtra("json")?.trim().orEmpty()
+            if (jsonStr.startsWith("{")) {
+                return try {
+                    val obj = JSONObject(jsonStr)
+                    if (obj.has("refreshIntervalMs")) {
+                        obj.optLong("refreshIntervalMs", -1L).takeIf { it > 0L }
+                    } else {
+                        null
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            return null
         }
 
         private fun buildAutoRefreshPendingIntent(context: Context, appFolder: String): PendingIntent {
@@ -979,10 +1191,10 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun scheduleNextAutoRefreshAlarm(context: Context, appFolder: String, intervalMs: Long) {
+        private fun scheduleNextAutoRefreshAlarm(context: Context, appFolder: String, delayMs: Long) {
             try {
                 val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-                val triggerAt = System.currentTimeMillis() + intervalMs.coerceAtLeast(MIN_AUTO_REFRESH_MS)
+                val triggerAt = System.currentTimeMillis() + delayMs.coerceAtLeast(MIN_AUTO_REFRESH_MS)
                 val pi = buildAutoRefreshPendingIntent(context, appFolder)
                 am.set(AlarmManager.RTC, triggerAt, pi)
             } catch (e: Exception) {
@@ -1593,6 +1805,7 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
         val pendingTime = prefs.getLong(KEY_PENDING_PIN_TIME, 0L)
         val now = System.currentTimeMillis()
 
+        val checkedApps = mutableSetOf<String>()
         for (appWidgetId in appWidgetIds) {
             val hasBoundApp = prefs.contains("widget_app_$appWidgetId")
             if (!hasBoundApp && !pendingApp.isNullOrBlank() && (now - pendingTime < 60_000L)) {
@@ -1614,6 +1827,20 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
                 options = options,
                 forceCompact = this is MiniAppCompactWidgetProvider,
                 forceStrip = this is MiniAppStripWidgetProvider
+            )
+            val boundApp = prefs.getString("widget_app_$appWidgetId", null).orEmpty().trim()
+            if (boundApp.isNotBlank()) {
+                checkedApps.add(boundApp)
+                if (config.refreshIntervalMs >= MIN_AUTO_REFRESH_MS) {
+                    ensureAutoRefreshScheduled(context, boundApp, config.refreshIntervalMs)
+                }
+            }
+        }
+        if (checkedApps.isNotEmpty()) {
+            runCatchUpAutoRefreshesIfDue(
+                context = context,
+                onlyApps = checkedApps,
+                pendingResultProvider = { goAsync() }
             )
         }
     }
@@ -1714,6 +1941,10 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
                 val targetApp = intent.getStringExtra("targetApp")
                     ?: intent.getStringExtra("appFolder")
                     ?: intent.getStringExtra("appName")
+                val explicitIntervalMs = extractExplicitRefreshIntervalMs(intent)
+                if (!targetApp.isNullOrBlank() && explicitIntervalMs != null && explicitIntervalMs >= MIN_AUTO_REFRESH_MS) {
+                    ensureAutoRefreshScheduled(context, targetApp, explicitIntervalMs)
+                }
                 WidgetCanvasEngine.invalidateCachesForApp(targetApp)
                 updateAllWidgets(context, intent)
                 if (intent.getBooleanExtra(EXTRA_MANUAL_REFRESH, false)) {
@@ -1734,43 +1965,39 @@ open class MiniAppWidgetProvider : AppWidgetProvider() {
                     syncAutoRefreshSchedule(context, appFolder, 0L)
                     return
                 }
-                // Always schedule next tick first so the loop never stalls
-                scheduleNextAutoRefreshAlarm(context, appFolder, intervalMs)
 
-                // Battery-safe: skip waking JS when the screen is OFF
+                // Battery-safe: skip waking JS when the screen is OFF, mark catch-up pending,
+                // and schedule a short non-wakeup RTC retry instead of waiting a full interval.
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                if (pm != null && !pm.isInteractive) return
-
-                val cfg = getConfigForAppFolder(context, appFolder, null)
-                // Zero-WebView native fast path (~5ms, 0 MB WebView RAM, virtually 0% battery!)
-                val hasNativeTokens = cfg.elementsJson.contains("{{") ||
-                    cfg.title.contains("{{") || cfg.line1.contains("{{") ||
-                    cfg.line2.contains("{{") || cfg.line3.contains("{{") ||
-                    cfg.status.contains("{{")
-                if (cfg.nativeOnlyRefresh || (hasNativeTokens && cfg.canvasPath.isBlank() && cfg.canvasData.isBlank())) {
-                    WidgetCanvasEngine.invalidateCachesForApp(appFolder)
-                    updateAllWidgets(context, null, onlyAppFolder = appFolder)
+                if (pm != null && !pm.isInteractive) {
+                    synchronized(autoRefreshLock) {
+                        prefs.edit()
+                            .putBoolean("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$appFolder", true)
+                            .apply()
+                    }
+                    scheduleNextAutoRefreshAlarm(
+                        context,
+                        appFolder,
+                        computeNextAutoRefreshDelayMs(intervalMs, skippedWhileScreenOff = true)
+                    )
                     return
                 }
 
-                val resolvedTarget = resolveTargetAppUrl(context, cfg.targetApp.ifBlank { appFolder }).orEmpty()
-                if (resolvedTarget.isBlank()) return
-
-                val payload = MiniAppActionPayload(
-                    actionId = cfg.refreshActionId.ifBlank { "refresh" },
-                    replyText = "",
-                    notificationId = -1,
-                    widgetId = -1,
-                    source = "widget_auto",
-                    dataJson = "",
-                    appPath = resolvedTarget,
-                    appTitle = cfg.targetTitle.ifBlank { cfg.title }
+                val now = System.currentTimeMillis()
+                synchronized(autoRefreshLock) {
+                    prefs.edit()
+                        .putLong("$KEY_AUTO_REFRESH_LAST_AT_PREFIX$appFolder", now)
+                        .putBoolean("$KEY_AUTO_REFRESH_SKIPPED_PREFIX$appFolder", false)
+                        .apply()
+                }
+                // Always schedule next tick first so the loop never stalls
+                scheduleNextAutoRefreshAlarm(
+                    context,
+                    appFolder,
+                    computeNextAutoRefreshDelayMs(intervalMs, skippedWhileScreenOff = false)
                 )
 
-                // Fast path if WebView is already live
-                if (LiveMiniAppHostRegistry.dispatchActionToLiveWebView(resolvedTarget, payload.toEventJsonString())) {
-                    return
-                }
+                val payload = runFastAutoRefreshOrBuildHeadlessPayload(context, appFolder) ?: return
 
                 val pendingResult = goAsync()
                 HeadlessMiniAppRunner.runAction(

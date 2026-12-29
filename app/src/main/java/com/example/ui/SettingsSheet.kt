@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Layers
@@ -106,6 +107,8 @@ fun SettingsModalSheet(
     isShizukuInstalled: Boolean,
     isShizukuAvailable: Boolean,
     isShizukuPermissionGranted: Boolean,
+    pluginCount: Int = 0,
+    pluginAttentionCount: Int = 0,
     commonPermissionsGrantedCount: Int,
     totalCommonPermissions: Int,
     isBatteryUnrestricted: Boolean,
@@ -122,6 +125,7 @@ fun SettingsModalSheet(
     onRefreshIntegrations: () -> Unit,
     onGrantTermux: () -> Unit,
     onRequestShizuku: () -> Unit,
+    onOpenPlugins: () -> Unit = {},
     onRefreshWidgets: () -> Unit,
     onOpenStorageTab: () -> Unit,
     onRequestCommonPermissions: () -> Unit,
@@ -591,6 +595,48 @@ fun SettingsModalSheet(
                             contentDescription = null,
                             tint = CraftTextMuted,
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+
+            // Headless Plugins Row
+            val pluginsAccent = when {
+                pluginAttentionCount > 0 -> BurntAmber
+                pluginCount > 0 -> MutedSage
+                else -> CraftTextSecondary
+            }
+            SettingsIntegrationRow(
+                icon = Icons.Default.Extension,
+                iconTint = pluginsAccent,
+                title = "Headless Plugins",
+                subtitle = when {
+                    pluginCount == 0 -> "None installed • Manage plugin APKs"
+                    pluginAttentionCount > 0 -> "$pluginCount installed • $pluginAttentionCount need approval"
+                    else -> "$pluginCount installed • Manage trust & status"
+                },
+                subtitleColor = pluginsAccent,
+                onClick = {
+                    onDismiss()
+                    onOpenPlugins()
+                },
+                trailing = {
+                    CraftUtilityButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenPlugins()
+                        },
+                        cornerRadius = 9.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
+                            .testTag("open_plugins_sheet_button")
+                    ) {
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = pluginsAccent,
+                            modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     }
                 }

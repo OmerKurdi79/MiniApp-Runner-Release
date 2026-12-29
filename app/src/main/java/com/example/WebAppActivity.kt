@@ -978,6 +978,7 @@ class WebAppActivity : ComponentActivity() {
             }
         }
         syncDevToolsConsoleState()
+        com.example.widget.MiniAppWidgetProvider.runCatchUpAutoRefreshesIfDueAsync(this)
     }
 
     private fun armResumeVisualSync() {

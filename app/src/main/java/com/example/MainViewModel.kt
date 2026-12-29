@@ -12,7 +12,11 @@ import com.example.bridge.BridgePermissionManager
 import com.example.bridge.ShizukuBridge
 import com.example.bridge.TermuxBridge
 import com.example.model.MiniAppItem
+import com.example.plugin.PluginInfo
+import com.example.plugin.PluginManager
+import com.example.plugin.PluginTrustStatus
 import com.example.scanner.DirectoryScanner
+import com.example.torrent.TorrServerManager
 import com.example.storage.AutoBackupScheduler
 import com.example.storage.MiniAppBackupManager
 import com.example.storage.MiniAppStorageManager
@@ -44,6 +48,14 @@ enum class MiniAppSortMode {
     RECENTLY_ADDED,
     CUSTOM
 }
+
+data class PluginUiItem(
+    val info: PluginInfo,
+    val trustStatus: PluginTrustStatus,
+    val isActiveForId: Boolean,
+    val hasMultipleForId: Boolean,
+    val isRunning: Boolean
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -112,6 +124,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isShizukuPermissionGranted = MutableStateFlow(false)
     val isShizukuPermissionGranted: StateFlow<Boolean> = _isShizukuPermissionGranted.asStateFlow()
+
+    private val _plugins = MutableStateFlow<List<PluginUiItem>>(emptyList())
+    val plugins: StateFlow<List<PluginUiItem>> = _plugins.asStateFlow()
 
     private var scanJob: Job? = null
     private var storageOverviewJob: Job? = null
@@ -448,6 +463,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isShizukuInstalled.value = ShizukuBridge.isShizukuInstalled(app)
         _isShizukuAvailable.value = ShizukuBridge.isShizukuAvailable()
         _isShizukuPermissionGranted.value = ShizukuBridge.isPermissionGranted()
+        refreshPlugins()
+    }
+
+    fun refreshPlugins() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val all = PluginManager.discoverPlugins(app)
+            val grouped = all.groupBy { it.id.lowercase(java.util.Locale.US) }
+            val items = all.map { info ->
+                val idKey = info.id.lowercase(java.util.Locale.US)
+                val sameId = grouped[idKey].orEmpty()
+                val active = PluginManager.selectPluginForId(app, info.id, all)
+                val trust = PluginManager.evaluateTrust(app, info)
+                val isRunning = info.id.equals("torrserver", ignoreCase = true) &&
+                    TorrServerManager.isPluginPackageRunning(info.packageName)
+                PluginUiItem(
+                    info = info,
+                    trustStatus = trust,
+                    isActiveForId = active?.packageName == info.packageName,
+                    hasMultipleForId = sameId.size > 1,
+                    isRunning = isRunning
+                )
+            }
+            _plugins.value = items
+        }
+    }
+
+    fun approvePlugin(item: PluginUiItem) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = PluginManager.approvePlugin(app, item.info)
+            if (ok) {
+                _statusMessage.value = "Approved ${item.info.name}"
+            } else {
+                _statusMessage.value = "Could not verify signing certificate for ${item.info.packageName}"
+            }
+            refreshPlugins()
+        }
+    }
+
+    fun revokePlugin(item: PluginUiItem) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            PluginManager.revokePlugin(app, item.info.packageName)
+            val stopped = if (item.info.id.equals("torrserver", ignoreCase = true)) {
+                TorrServerManager.stopIfPackageRunning(item.info.packageName)
+            } else {
+                false
+            }
+            _statusMessage.value = if (stopped) {
+                "Revoked and stopped ${item.info.name}"
+            } else {
+                "Revoked approval for ${item.info.name}"
+            }
+            refreshPlugins()
+        }
+    }
+
+    fun stopPlugin(item: PluginUiItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stopped = if (item.info.id.equals("torrserver", ignoreCase = true)) {
+                TorrServerManager.stopIfPackageRunning(item.info.packageName)
+            } else {
+                false
+            }
+            if (stopped) {
+                _statusMessage.value = "Stopped ${item.info.name}"
+            }
+            refreshPlugins()
+        }
+    }
+
+    fun setActivePlugin(id: String, packageName: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            PluginManager.setActivePlugin(app, id, packageName)
+            refreshPlugins()
+        }
     }
 
     fun grantTermuxPermission() {

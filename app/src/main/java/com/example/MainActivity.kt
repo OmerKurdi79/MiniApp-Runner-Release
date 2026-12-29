@@ -99,6 +99,7 @@ import com.example.ui.HeroSubMetricsRow
 import com.example.ui.MainHeader
 import com.example.ui.MiniAppCard
 import com.example.ui.PermissionNoticeBanner
+import com.example.ui.PluginsModalSheet
 import com.example.ui.RenameMiniAppDialog
 import com.example.ui.RenameShortcutDialog
 import com.example.ui.ReorderableMiniAppRow
@@ -247,6 +248,7 @@ fun MainScreen(
     val isShizukuInstalled by viewModel.isShizukuInstalled.collectAsStateWithLifecycle()
     val isShizukuAvailable by viewModel.isShizukuAvailable.collectAsStateWithLifecycle()
     val isShizukuPermissionGranted by viewModel.isShizukuPermissionGranted.collectAsStateWithLifecycle()
+    val plugins by viewModel.plugins.collectAsStateWithLifecycle()
 
     val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
     val isStorageBusy by viewModel.isStorageBusy.collectAsStateWithLifecycle()
@@ -254,6 +256,7 @@ fun MainScreen(
 
     var activeMode by remember { mutableStateOf(RunnerTopMode.APPS) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showPluginsSheet by remember { mutableStateOf(false) }
     var appPendingManage by remember { mutableStateOf<MiniAppItem?>(null) }
     var exportPreview by remember { mutableStateOf<MiniAppBackupManager.ExportPreview?>(null) }
     var appPendingRename by remember { mutableStateOf<MiniAppItem?>(null) }
@@ -310,6 +313,7 @@ fun MainScreen(
                 if (isTv && pendingRestoreTvFocus && lastLaunchedAppId != null) {
                     restoreTvFocusTick++
                 }
+                com.example.widget.MiniAppWidgetProvider.runCatchUpAutoRefreshesIfDueAsync(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1093,6 +1097,11 @@ fun MainScreen(
             isShizukuInstalled = isShizukuInstalled,
             isShizukuAvailable = isShizukuAvailable,
             isShizukuPermissionGranted = isShizukuPermissionGranted,
+            pluginCount = plugins.size,
+            pluginAttentionCount = plugins.count {
+                it.trustStatus == com.example.plugin.PluginTrustStatus.APPROVAL_REQUIRED ||
+                    it.trustStatus == com.example.plugin.PluginTrustStatus.SIGNATURE_CHANGED
+            },
             commonPermissionsGrantedCount = commonPermissionsGrantedCount,
             totalCommonPermissions = totalCommonPermissions,
             isBatteryUnrestricted = isBatteryUnrestricted,
@@ -1115,6 +1124,10 @@ fun MainScreen(
             },
             onGrantTermux = { viewModel.grantTermuxPermission() },
             onRequestShizuku = { viewModel.requestShizukuPermission() },
+            onOpenPlugins = {
+                viewModel.refreshPlugins()
+                showPluginsSheet = true
+            },
             onRefreshWidgets = { viewModel.refreshHomeWidgets(context) },
             onOpenStorageTab = {
                 viewModel.refreshStorageOverview()
@@ -1132,6 +1145,18 @@ fun MainScreen(
             onRequestFullScreenIntent = {
                 NotificationEngine.openFullScreenIntentSettings(context)
             }
+        )
+    }
+
+    if (showPluginsSheet) {
+        PluginsModalSheet(
+            plugins = plugins,
+            onDismiss = { showPluginsSheet = false },
+            onRefresh = { viewModel.refreshPlugins() },
+            onApprovePlugin = { viewModel.approvePlugin(it) },
+            onRevokePlugin = { viewModel.revokePlugin(it) },
+            onStopPlugin = { viewModel.stopPlugin(it) },
+            onSetActivePlugin = { id, pkg -> viewModel.setActivePlugin(id, pkg) }
         )
     }
 }

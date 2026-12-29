@@ -44,27 +44,6 @@ jobs:
           # The -di flags force base64 to ignore whitespaces and carriage returns (\r)
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -di > app/release-key.jks
 
-      - name: Fetch Embedded TorrServer Binary (arm64-v8a)
-        run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          curl -fsSL --retry 3 --retry-delay 3 \
-            -o app/src/main/jniLibs/arm64-v8a/libtorrserver.so \
-            "https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-android-arm64"
-          chmod +x app/src/main/jniLibs/arm64-v8a/libtorrserver.so
-          ls -lh app/src/main/jniLibs/arm64-v8a/libtorrserver.so
-          file app/src/main/jniLibs/arm64-v8a/libtorrserver.so | grep -q "ELF 64-bit"
-
-      - name: Fetch Embedded TorrServer Binary (armeabi-v7a)
-        if: inputs.include_armv7 == true
-        run: |
-          mkdir -p app/src/main/jniLibs/armeabi-v7a
-          curl -fsSL --retry 3 --retry-delay 3 \
-            -o app/src/main/jniLibs/armeabi-v7a/libtorrserver.so \
-            "https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-android-arm7"
-          chmod +x app/src/main/jniLibs/armeabi-v7a/libtorrserver.so
-          ls -lh app/src/main/jniLibs/armeabi-v7a/libtorrserver.so
-          file app/src/main/jniLibs/armeabi-v7a/libtorrserver.so | grep -q "ELF 32-bit"
-
       - name: Build and Sign Release APK(s)
         run: |
           rm -rf app/build/outputs/apk/release

@@ -51,6 +51,9 @@
     <!-- Home screen shortcut pinning support -->
     <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
 
+    <!-- Request uninstall dialog for headless plugin APKs on Android 8+ -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
     <!-- Silent Termux Command Execution -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
@@ -85,6 +88,9 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="com.omerkurdi.miniapprunner.PLUGIN" />
         </intent>
     </queries>
 

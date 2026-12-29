@@ -5,6 +5,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.example.plugin.PluginInfo
+import com.example.plugin.PluginManager
+import com.example.plugin.PluginTrustException
+import com.example.plugin.PluginTrustStatus
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,18 +25,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Isolated native plugin managing an embedded arm64-v8a TorrServer Go binary
- * packaged as `jniLibs/arm64-v8a/libtorrserver.so`.
+ * Manages localhost HTTP torrent streaming (`http://127.0.0.1:<port>`) backed by an external
+ * headless `torrserver` Plugin APK (verified via SHA-256 trust pinning) or an already-running
+ * external TorrServer instance on `127.0.0.1:<port>`.
  *
- * Provides localhost HTTP torrent streaming (http://127.0.0.1:8090) directly into
- * Inline/Fullscreen ExoPlayer with configurable RAM or Disk Cache in externalCacheDir
- * (so Android's "Clear Cache" safely reclaims transient torrent files), fast 50ms startup
- * readiness polling, per-MiniApp hash ownership tracking, and automatic idle shutdown
- * to protect battery & RAM when torrent MiniApps close.
+ * Keeps fast localhost readiness polling, configurable RAM/disk cache under `externalCacheDir`,
+ * per-MiniApp hash ownership tracking, and automatic idle shutdown for plugin-launched daemons.
  */
 object TorrServerManager {
     private const val TAG = "TorrServerManager"
-    private const val BINARY_NAME = "libtorrserver.so"
+    private const val PLUGIN_ID = "torrserver"
     private const val DEFAULT_PORT = 8090
     private const val DEFAULT_CONNECTIONS_LIMIT = 80
     private const val IDLE_SHUTDOWN_DELAY_MS = 120_000L // 2 minutes grace period after last client exits
@@ -61,6 +63,26 @@ object TorrServerManager {
 
     @Volatile private var activePort: Int = DEFAULT_PORT
     @Volatile private var lastVersion: String = ""
+    @Volatile private var activeSource: String = "none"
+    @Volatile private var activePluginPackage: String? = null
+    @Volatile private var activePluginCertSha256: String? = null
+    @Volatile private var activeBinaryPath: String? = null
+    @Volatile private var lastLaunchError: String? = null
+    @Volatile private var lastLaunchErrorCode: String? = null
+
+    private data class ResolvedBinary(
+        val file: File?,
+        val source: String,
+        val plugin: PluginInfo?
+    )
+
+    private fun resolveBinary(context: Context): ResolvedBinary {
+        val plugin = PluginManager.findPluginForId(context, PLUGIN_ID)
+        if (plugin != null && plugin.binaryExists) {
+            return ResolvedBinary(File(plugin.binaryPath), "plugin", plugin)
+        }
+        return ResolvedBinary(plugin?.let { File(it.binaryPath) }, "none", plugin)
+    }
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -81,10 +103,6 @@ object TorrServerManager {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val MAGNET_BTIH_REGEX = Regex("xt=urn:btih:([A-Fa-f0-9]{40}|[A-Za-z2-7]{32})", RegexOption.IGNORE_CASE)
     private val HEX_HASH_REGEX = Regex("^[A-Fa-f0-9]{40}$")
-
-    fun getBinaryFile(context: Context): File {
-        return File(context.applicationInfo.nativeLibraryDir, BINARY_NAME)
-    }
 
     fun getConfigDir(context: Context): File {
         return File(context.applicationContext.filesDir, "torrserver/config").apply { mkdirs() }
@@ -108,8 +126,9 @@ object TorrServerManager {
     }
 
     fun isBinaryAvailable(context: Context): Boolean {
-        val bin = getBinaryFile(context)
-        return bin.exists() && bin.isFile && bin.length() > 100_000L
+        val resolved = resolveBinary(context)
+        val bin = resolved.file ?: return false
+        return resolved.source == "plugin" && bin.exists() && bin.isFile && bin.length() > 0L
     }
 
     fun isProcessRunningNow(): Boolean {
@@ -190,7 +209,9 @@ object TorrServerManager {
 
     fun start(context: Context, optionsJson: String? = null, clientKey: String? = null): String {
         val opts = parseJsonObject(optionsJson)
-        val port = opts?.optInt("port", DEFAULT_PORT)?.takeIf { it in 1024..65535 } ?: DEFAULT_PORT
+        val resolved = resolveBinary(context)
+        val defaultPort = resolved.plugin?.defaultPort ?: DEFAULT_PORT
+        val port = opts?.optInt("port", defaultPort)?.takeIf { it in 1024..65535 } ?: defaultPort
         val cacheDir = resolveCacheDir(context, opts?.optString("savePath"))
         if (!clientKey.isNullOrBlank()) {
             activeClients.add(clientKey)
@@ -201,43 +222,61 @@ object TorrServerManager {
             val previousPort = activePort
             activePort = port
 
-            // If already alive on this port (ours or external), apply requested settings and return immediately
+            // If already alive on this port (launched plugin or external instance), apply requested settings and return immediately
             if (isServerRespondingFast(port)) {
+                lastLaunchError = null
+                lastLaunchErrorCode = null
                 if (opts != null && hasSettingsOverrides(opts)) {
                     applySettingsInternal(context, port, opts, cacheDir)
                 }
-                return buildStartResultJson(ok = true, port = port, cacheDir = cacheDir, error = null)
+                return buildStartResultJson(
+                    ok = true,
+                    port = port,
+                    cacheDir = cacheDir,
+                    error = null,
+                    errorCode = null,
+                    source = activeSource.takeIf { it != "none" } ?: "external",
+                    pluginPackage = activePluginPackage,
+                    pluginCertSha256 = activePluginCertSha256,
+                    binaryPath = activeBinaryPath,
+                    trustStatus = resolved.plugin?.let { PluginManager.evaluateTrust(context, it).wireValue }
+                )
             }
 
             // Clean up any stale process
             destroyProcessLocked()
 
-            val bin = getBinaryFile(context)
-            if (!bin.exists() || !bin.isFile) {
+            val bin = resolved.file
+            val plugin = resolved.plugin
+            if (resolved.source != "plugin" || plugin == null || bin == null || !bin.exists() || !bin.isFile) {
                 activePort = previousPort
                 if (!clientKey.isNullOrBlank()) activeClients.remove(clientKey)
+                val (errCode, msg) = if (plugin != null && !plugin.binaryExists) {
+                    "plugin_binary_missing" to "Plugin '${plugin.packageName}' found, but binary missing at ${plugin.binaryPath} (ensure extractNativeLibs=true / useLegacyPackaging=true)."
+                } else {
+                    "plugin_not_installed" to "TorrServer plugin APK is not installed. Install the TorrServer plugin APK and approve it under Settings → Headless Plugins."
+                }
+                lastLaunchError = msg
+                lastLaunchErrorCode = errCode
                 return buildStartResultJson(
                     ok = false,
                     port = port,
                     cacheDir = cacheDir,
-                    error = "Embedded TorrServer binary (libtorrserver.so) not bundled in this build. Use a Release arm64-v8a build."
+                    error = msg,
+                    errorCode = errCode,
+                    source = resolved.source,
+                    pluginPackage = plugin?.packageName,
+                    pluginCertSha256 = plugin?.certSha256,
+                    binaryPath = bin?.absolutePath,
+                    trustStatus = plugin?.let { PluginManager.evaluateTrust(context, it).wireValue }
                 )
             }
 
             val configDir = getConfigDir(context)
             try {
-                if (!bin.canExecute()) {
-                    bin.setExecutable(true, false)
-                }
-                val pb = ProcessBuilder(
-                    bin.absolutePath,
-                    "-p", port.toString(),
-                    "-d", configDir.absolutePath
-                ).apply {
-                    directory(configDir)
-                    redirectErrorStream(true)
-                }
-                val proc = pb.start()
+                val args = listOf("-p", port.toString(), "-d", configDir.absolutePath)
+                // External plugin binary lives in another app's nativeLibraryDir; never call setExecutable().
+                val proc = PluginManager.launchPluginProcess(context, plugin, args, configDir)
                 processRef.set(proc)
                 if (activeClients.isEmpty()) {
                     scheduleIdleShutdown()
@@ -265,16 +304,33 @@ object TorrServerManager {
                 }
 
                 if (!ready) {
+                    val exitInfo = runCatching { " (exitCode=${proc.exitValue()})" }.getOrDefault("")
                     destroyProcessLocked()
                     activePort = previousPort
                     if (!clientKey.isNullOrBlank()) activeClients.remove(clientKey)
+                    val msg = "TorrServer (${resolved.source}) failed to start on port $port$exitInfo"
+                    lastLaunchError = msg
+                    lastLaunchErrorCode = "start_timeout"
                     return buildStartResultJson(
                         ok = false,
                         port = port,
                         cacheDir = cacheDir,
-                        error = "TorrServer failed to start on port $port"
+                        error = msg,
+                        errorCode = "start_timeout",
+                        source = resolved.source,
+                        pluginPackage = plugin.packageName,
+                        pluginCertSha256 = plugin.certSha256,
+                        binaryPath = bin.absolutePath,
+                        trustStatus = PluginManager.evaluateTrust(context, plugin).wireValue
                     )
                 }
+
+                activeSource = resolved.source
+                activePluginPackage = plugin.packageName
+                activePluginCertSha256 = plugin.certSha256
+                activeBinaryPath = bin.absolutePath
+                lastLaunchError = null
+                lastLaunchErrorCode = null
 
                 // Always keep default save path pointed at cacheDir when overrides requested
                 if (opts != null && hasSettingsOverrides(opts)) {
@@ -283,15 +339,62 @@ object TorrServerManager {
                     ensureSavePathMigratedToCacheDir(context, port, cacheDir)
                 }
 
-                return buildStartResultJson(ok = true, port = port, cacheDir = cacheDir, error = null)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to start TorrServer", e)
+                return buildStartResultJson(
+                    ok = true,
+                    port = port,
+                    cacheDir = cacheDir,
+                    error = null,
+                    errorCode = null,
+                    source = resolved.source,
+                    pluginPackage = plugin.packageName,
+                    pluginCertSha256 = plugin.certSha256,
+                    binaryPath = bin.absolutePath,
+                    trustStatus = PluginManager.evaluateTrust(context, plugin).wireValue
+                )
+            } catch (e: PluginTrustException) {
+                Log.w(TAG, "Blocked untrusted TorrServer plugin (${e.errorCode}): ${e.pluginPackage}")
                 destroyProcessLocked()
+                activePort = previousPort
+                if (!clientKey.isNullOrBlank()) activeClients.remove(clientKey)
+                val msg = e.message ?: e.errorCode
+                lastLaunchError = msg
+                lastLaunchErrorCode = e.errorCode
+                val trustStatus = if (e.errorCode == "plugin_signature_changed") {
+                    PluginTrustStatus.SIGNATURE_CHANGED.wireValue
+                } else {
+                    PluginTrustStatus.APPROVAL_REQUIRED.wireValue
+                }
                 return buildStartResultJson(
                     ok = false,
                     port = port,
                     cacheDir = cacheDir,
-                    error = e.localizedMessage ?: "Failed to launch TorrServer"
+                    error = msg,
+                    errorCode = e.errorCode,
+                    source = resolved.source,
+                    pluginPackage = e.pluginPackage,
+                    pluginCertSha256 = e.certSha256,
+                    binaryPath = bin.absolutePath,
+                    trustStatus = trustStatus
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start TorrServer (${resolved.source}: ${bin.absolutePath})", e)
+                destroyProcessLocked()
+                activePort = previousPort
+                if (!clientKey.isNullOrBlank()) activeClients.remove(clientKey)
+                val verbatimError = "${e.javaClass.simpleName}: ${e.message ?: e.localizedMessage ?: "Failed to launch TorrServer"}"
+                lastLaunchError = verbatimError
+                lastLaunchErrorCode = "launch_failed"
+                return buildStartResultJson(
+                    ok = false,
+                    port = port,
+                    cacheDir = cacheDir,
+                    error = verbatimError,
+                    errorCode = "launch_failed",
+                    source = resolved.source,
+                    pluginPackage = plugin.packageName,
+                    pluginCertSha256 = plugin.certSha256,
+                    binaryPath = bin.absolutePath,
+                    trustStatus = PluginManager.evaluateTrust(context, plugin).wireValue
                 )
             }
         }
@@ -333,6 +436,22 @@ object TorrServerManager {
         }
     }
 
+    fun isPluginPackageRunning(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return isProcessRunningNow() && activePluginPackage == packageName
+    }
+
+    fun stopIfPackageRunning(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        synchronized(lock) {
+            if (activePluginPackage == packageName && (isProcessRunningNow() || isServerRespondingFast(activePort))) {
+                cancelPendingIdleShutdown()
+                return stopInternalLocked()
+            }
+        }
+        return false
+    }
+
     private fun stopInternalLocked(): Boolean {
         // Try polite HTTP /shutdown first so TorrServer flushes its DB cleanly
         runCatching {
@@ -368,16 +487,41 @@ object TorrServerManager {
     }
 
     fun getStatusJson(context: Context): String {
-        val available = isBinaryAvailable(context)
+        val resolved = resolveBinary(context)
+        val available = resolved.source == "plugin" &&
+            resolved.file?.let { it.exists() && it.isFile && it.length() > 0L } == true
         val running = isServerRespondingFast(activePort)
         val cacheDir = getDefaultCacheDir(context)
         val (bytes, files) = getCacheStats(context)
+        val useActive = running && activeSource != "none"
+        val source = when {
+            useActive -> activeSource
+            running -> "external"
+            else -> resolved.source
+        }
+        val pluginPackage = if (useActive) activePluginPackage else resolved.plugin?.packageName
+        val pluginCertSha256 = if (useActive) activePluginCertSha256 else resolved.plugin?.certSha256
+        val binaryPath = if (useActive) activeBinaryPath else resolved.file?.absolutePath
+        val trustStatus = resolved.plugin?.let { PluginManager.evaluateTrust(context, it).wireValue }.orEmpty()
         return JSONObject().apply {
             put("available", available)
             put("running", running)
             put("port", activePort)
             put("url", getBaseUrl(activePort))
             put("version", lastVersion)
+            put("source", source)
+            put("pluginPackage", pluginPackage.orEmpty())
+            put("pluginCertSha256", pluginCertSha256.orEmpty())
+            put("binaryPath", binaryPath.orEmpty())
+            if (trustStatus.isNotEmpty()) {
+                put("trustStatus", trustStatus)
+            }
+            if (!lastLaunchErrorCode.isNullOrBlank()) {
+                put("errorCode", lastLaunchErrorCode)
+            }
+            if (!lastLaunchError.isNullOrBlank()) {
+                put("error", lastLaunchError)
+            }
             put("cacheDir", cacheDir.absolutePath)
             put("cacheBytes", bytes)
             put("cacheFiles", files)
@@ -691,7 +835,13 @@ object TorrServerManager {
         ok: Boolean,
         port: Int,
         cacheDir: File,
-        error: String?
+        error: String?,
+        errorCode: String?,
+        source: String,
+        pluginPackage: String?,
+        pluginCertSha256: String?,
+        binaryPath: String?,
+        trustStatus: String?
     ): String {
         return JSONObject().apply {
             put("ok", ok)
@@ -699,7 +849,17 @@ object TorrServerManager {
             put("port", port)
             put("url", getBaseUrl(port))
             put("version", lastVersion)
+            put("source", source)
+            put("pluginPackage", pluginPackage.orEmpty())
+            put("pluginCertSha256", pluginCertSha256.orEmpty())
+            put("binaryPath", binaryPath.orEmpty())
+            if (!trustStatus.isNullOrBlank()) {
+                put("trustStatus", trustStatus)
+            }
             put("cacheDir", cacheDir.absolutePath)
+            if (!errorCode.isNullOrBlank()) {
+                put("errorCode", errorCode)
+            }
             if (!error.isNullOrBlank()) {
                 put("error", error)
             }
@@ -726,6 +886,10 @@ object TorrServerManager {
     }
 
     private fun destroyProcessLocked() {
+        activeSource = "none"
+        activePluginPackage = null
+        activePluginCertSha256 = null
+        activeBinaryPath = null
         val existing = processRef.getAndSet(null) ?: return
         try {
             runCatching { existing.outputStream.close() }

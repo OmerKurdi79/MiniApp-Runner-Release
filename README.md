@@ -7,11 +7,11 @@
 
 > **Build a native-powered Android app in 1 minute. Weigh ~100 KB. Edit it in 3 seconds.**
 
-[**Download Latest APK**](https://github.com/OmerKurdi79/MiniApp-Runner-Release/releases/latest) · [**Example MiniApps**](examples/README.md) · [**Bridge API**](docs/BRIDGE_API.md) · [**AI Builder Skill**](skills/miniapp-builder/SKILL.md)
+[**Download Latest APK**](https://github.com/OmerKurdi79/MiniApp-Runner-Release/releases/latest) · [**Example MiniApps**](examples/README.md) · [**Bridge API**](docs/BRIDGE_API.md) · [**AI Builder Skill**](skills/miniapp-builder/SKILL.md) · [**Plugin Template**](https://github.com/OmerKurdi79/MiniApp-Runner-Plugin-Template)
 
 **MiniApp Runner** is an offline-first Android host engine that runs standalone HTML/CSS/JS apps ("MiniApps") from a folder on your device — backed by a deep native Android bridge (`window.Android` / `window.MiniApp`).
 
-No Gradle builds. No 50 MB APKs. No app store gates. No ads. Tap a `.miniapp` / `.zip` package to import and run it immediately (no unzipping or HTML editing required), or point any AI coding agent at the included builder skill and documented bridge to create your own without writing a single line of code — powered by Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, embedded TorrServer streaming, floating overlays, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, per-MiniApp permissions, Termux, and Shizuku.
+No Gradle builds. No 50 MB APKs. No app store gates. No ads. Tap a `.miniapp` / `.zip` package to import and run it immediately (no unzipping or HTML editing required), or point any AI coding agent at the included builder skills and documented bridge to create your own MiniApp — or even a headless native Plugin APK — without writing a single line of code. Powered by Media3 ExoPlayer + FFmpeg audio, persistent offline range caching, optional headless Plugin APKs (like TorrServer), floating overlays, DownloadManager, MediaStore, multi-tab browser sniffing, rich notifications, home screen widgets, per-MiniApp permissions, Termux, and Shizuku.
 
 | [RAM Pill (Floating)](examples/ram-pill/) | [RAM Pill (Expanded)](examples/ram-pill/) | [MX Lite](examples/mx-lite/) | [Power Log](examples/power-log/) |
 | :---: | :---: | :---: | :---: |
@@ -40,7 +40,7 @@ WeChat Mini Programs and Telegram Mini Apps proved that tiny "apps inside an app
 | **App size** | 10–100+ MB | Small, server-hosted | **~50–150 KB HTML/JS/CSS** |
 | **Build / Edit cycle** | Compile + install | Deploy to remote server | **Edit file → reload in seconds** |
 | **Works offline** | Yes | Usually no | **100% local & offline-first** |
-| **Native power** | Full | Sandboxed / limited | **ExoPlayer, FFmpeg, Files, MediaStore, Notifications, Widgets, Termux, Shizuku** |
+| **Native power** | Full | Sandboxed / limited | **ExoPlayer, FFmpeg, Files, MediaStore, Notifications, Widgets, Plugins, Termux, Shizuku** |
 | **Ownership** | App store rules | Platform rules | **100% yours, zero lock-in** |
 | **Permissions & Control** | Per-APK OS prompts | Platform-controlled | **9 per-MiniApp toggles (incl. offline-only) + readable code** |
 
@@ -54,7 +54,7 @@ flowchart LR
     Folder --> Runner["MiniApp Runner\n(Kotlin + Compose + WebView)"]
     Runner <-->|"window.Android\nwindow.MiniApp"| Bridge["Native JS Bridge\n(Per-App Permissions)"]
     Bridge --> Media["Media3 ExoPlayer\n+ FFmpeg + Offline Cache"]
-    Bridge --> Tor["Embedded TorrServer\n(arm64-v8a / armv7)"]
+    Bridge --> Plug["Headless Plugin APKs\n(TorrServer, Go/Rust/C++)"]
     Bridge --> OS["Floating Overlays • Files\nMediaStore • Downloads\nWidgets • Notifications • Sniffer"]
     Bridge --> Shell["Optional Termux\n& Shizuku CLI"]
 ```
@@ -78,7 +78,8 @@ MiniApp-Runner-Release/
 │   ├── power-log/           # Battery & screen-off drain tracker via Shizuku (~127 KB code)
 │   └── ram-pill/            # Floating RAM & system monitor overlay (~59 KB code)
 ├── skills/
-│   └── miniapp-builder/     # Reusable SKILL.md + reference guides for AI coding agents
+│   ├── miniapp-builder/         # Reusable SKILL.md + reference guides for AI coding agents
+│   └── headless-plugin-builder/ # Zero-coding AI skill for packaging native engines as Plugin APKs
 ├── .github/workflows/       # Manual GitHub Actions APK build & release workflow
 └── LICENSE                  # GPL-3.0
 ```
@@ -94,7 +95,7 @@ MiniApp-Runner-Release/
 - **Native Video & Audio (Media3 ExoPlayer + NextLib FFmpeg)**: Fullscreen and inline/underlay player synced with your custom HTML/CSS UI, EAC3/AC3/DTS/TrueHD software decoding, subtitles, Audio DSP, and persistent offline range caching (`SimpleCache`).
 - **Floating Overlays (Single-WebView)**: Detach any MiniApp into a draggable, edge-snapping `WindowManager` overlay (compact pill ↔ expandable card) without spinning up a second WebView. Manage `Display over other apps` directly in Runner Settings.
 - **Native RAM & Battery APIs**: Read live memory (`getMemoryInfo()`) and sticky battery stats (`getBatteryInfo()`) directly from Android with zero root or Shizuku required.
-- **Embedded TorrServer (arm64-v8a & armeabi-v7a)**: Optional Termux-free torrent streaming (`"torrServer": true` in `miniapp.json`) bundled in both release APKs.
+- **Headless Plugin APKs (Tiny Core + Optional Native Engines)**: Heavy engines like **TorrServer** live outside the main app in optional, icon-free Plugin APKs (keeping the main Runner APK super lightweight!) with zero launcher clutter on phones or Android TV and zero background usage when idle. Manage SHA-256 trust approval, live `Running` / `Stopped` status, **Stop**, and 1-tap **Uninstall** right inside **Settings → Headless Plugins**. Just like vibe-coding a MiniApp, anyone — even with zero coding experience — can ask an AI agent with [`skills/headless-plugin-builder/SKILL.md`](skills/headless-plugin-builder/SKILL.md) to wrap a Go, Rust, or C/C++ engine into a Plugin APK via GitHub Actions and build the entire UI in HTML/CSS/JS.
 - **Android TV & 32-bit Support**: Ships a `LEANBACK_LAUNCHER` entry, TV banner (`320×180`), and `armeabi-v7a` split APK releases for older phones and 32-bit Android TV / Google TV boxes (touch-first UI with Android TV support).
 - **CORS-Free Networking & Media Sniffer**: Native OkHttp `fetchAsync()` bypass, plus a multi-tab browser slot with adblock hosts and live media/cookie sniffing.
 - **Real OS Integration**: Native `DownloadManager`, scoped `MediaStore` + thumbnails, filesystem APIs, rich/scheduled notifications, `MediaSession` lockscreen/Bluetooth controls, keep-alive foreground service, shortcuts, and opt-in home screen widgets.
@@ -117,7 +118,7 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
   ```bash
   ./gradlew assembleDebug
   ```
-  *(Note: `debug` builds are universal across ABIs; default `release` builds target `arm64-v8a` and expect `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` if you want embedded TorrServer. Pass `-PincludeArmv7=true` to generate split APKs for both `arm64-v8a` and `armeabi-v7a` — see [`.github/workflows/build.yml`](.github/workflows/build.yml) for the exact CI fetch step.)*
+  *(Note: `debug` builds are universal across ABIs; default `release` builds target `arm64-v8a`. Pass `-PincludeArmv7=true` to generate split APKs for both `arm64-v8a` and `armeabi-v7a`. Optional heavy engines like **TorrServer** are installed separately as headless Plugin APKs from [`MiniApp-Runner-Plugin-Template`](https://github.com/OmerKurdi79/MiniApp-Runner-Plugin-Template/releases/latest).)*
 - **GitHub Actions (for forks):** Configure `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in repository secrets, then trigger **Actions → Build Android APK** manually (with optional `include_armv7` split-APK toggle).
 
 ### 2. Run an Example MiniApp
@@ -135,10 +136,12 @@ For every method signature and option, see [**docs/BRIDGE_API.md**](docs/BRIDGE_
 ```
 Open **MiniApp Runner** — imported or copied MiniApps appear immediately.
 
-### 3. Build Your Own With an AI Agent (Zero Coding Required)
-No need to write HTML, CSS, or JavaScript yourself. Point your favorite AI coding agent (Claude Code, Gemini CLI, OpenCode, Codex, Cursor, etc.) at [`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md) (backed by the complete [`docs/BRIDGE_API.md`](docs/BRIDGE_API.md) reference) and ask:
+### 3. Build Your Own MiniApp or Plugin With an AI Agent (Zero Coding Required)
+No need to write HTML, CSS, JavaScript — or Kotlin — yourself. Point your favorite AI coding agent (Claude Code, Gemini CLI, OpenCode, Codex, Cursor, etc.) at [`skills/miniapp-builder/SKILL.md`](skills/miniapp-builder/SKILL.md) (backed by [`docs/BRIDGE_API.md`](docs/BRIDGE_API.md)) and ask:
 
 > *"Read `skills/miniapp-builder/SKILL.md` and build me a clean dark-mode habit tracker MiniApp with rich reminder notifications."*
+
+Want a heavy **Go, Rust, or C/C++** engine without Termux? Point your AI agent at [`skills/headless-plugin-builder/SKILL.md`](skills/headless-plugin-builder/SKILL.md) to wrap it into an icon-free Plugin APK with GitHub Actions — then design the entire UI as a tiny MiniApp.
 
 In about a minute, you'll have a tailored, ad-free ~100 KB app running natively on your phone.
 
@@ -146,9 +149,11 @@ In about a minute, you'll have a tailored, ad-free ~100 KB app running natively 
 
 ## Security & Trust Model
 
-MiniApp Runner gives you **per-MiniApp permissions** across 9 groups (`Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` offline-only mode, `Termux`, and `Shizuku`), blocks sensitive bridges from remote origins, and runs plain-text HTML/JS files you can inspect anytime.
+- **9 Per-MiniApp Permissions**: Independently control `Files`, `Media`, `Clipboard`, `Camera`, `Microphone`, `Location`, `Network` (offline-only toggle), `Termux`, and `Shizuku` — sensitive bridges stay blocked on remote websites, and MiniApps are plain-text files you can inspect anytime.
+- **Verified Headless Plugins**: Metadata is read without loading plugin code, binaries launch directly without a shell from `nativeLibraryDir`, and every plugin requires explicit **SHA-256 certificate approval** (auto-blocked if its signature ever changes).
+- **One-Tap Control**: View live status, **Stop**, **Revoke**, or **Uninstall** plugins right inside **Settings → Headless Plugins**.
 
-While these controls are a big step forward, no software is 100% bulletproof — MiniApp Runner is **not** a full security sandbox, and you should still review MiniApps from sources you don't know before granting sensitive permissions. It is provided **as-is** with no warranty or liability.
+*Honest note:* No software is 100% bulletproof — MiniApp Runner is not a full security sandbox, so review unknown MiniApps and only approve plugins from sources you trust (or built yourself from source). Provided **as-is** with no warranty or liability.
 
 ---
 
