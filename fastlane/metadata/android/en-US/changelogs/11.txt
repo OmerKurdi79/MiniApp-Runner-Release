@@ -1,0 +1,3 @@
+- Much smaller core APK: TorrServer is now an optional icon-free Headless Plugin APK.
+- Added Headless Plugins manager (Settings -> Headless Plugins) with SHA-256 certificate approval, live Running/Stopped status, Stop, Revoke, and 1-tap Uninstall.
+- Improved widget auto-refresh catch-up after missed intervals.

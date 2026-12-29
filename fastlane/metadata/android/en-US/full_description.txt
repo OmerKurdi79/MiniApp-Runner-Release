@@ -11,9 +11,8 @@ Key Features:
 - CORS-free OkHttp networking and multi-tab media sniffer browser
 - Scoped MediaStore, DownloadManager, filesystem APIs, rich/scheduled notifications, MediaSession controls, shortcuts, and home screen widgets with intent: shortcuts
 - Built-in Developer Console overlay, storage inspector, and backup tools
+- Optional Headless Plugin APKs (icon-free native engines like TorrServer with SHA-256 certificate approval, live status, Stop, and Uninstall)
 - Optional silent Termux and Shizuku CLI integration
 - Android TV Leanback launcher support
 
-Note: This F-Droid build is compiled strictly from source without the optional prebuilt TorrServer binary. If you need embedded TorrServer torrent streaming, see the project README on GitHub for the full release builds.
-
-Security note: MiniApp Runner provides per-MiniApp permission controls and runs readable HTML/JS files you can inspect anytime. It is not a full security sandbox, so still review MiniApps from unfamiliar sources before granting sensitive permissions. Provided as-is with no warranty or liability.
+Security note: MiniApp Runner provides per-MiniApp permission controls, runs readable HTML/JS files you can inspect anytime, and requires SHA-256 certificate approval for headless plugins. It is not a full security sandbox, so review unknown MiniApps and only approve plugins from sources you trust (or built yourself from source). Provided as-is with no warranty or liability.
