@@ -851,7 +851,7 @@
     .home-bottom-dock {
       position: fixed;
       left: 50%;
-      bottom: max(14px, env(safe-area-inset-bottom));
+      bottom: 12px;
       transform: translateX(-50%);
       z-index: 25;
       display: flex;
@@ -1163,13 +1163,13 @@
       cursor: default;
     }
 
-    /* Folder Modal */
+    /* Folder Modal & Bottom Sheets */
     .sheet-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.18);
-      backdrop-filter: blur(1.5px);
-      -webkit-backdrop-filter: blur(1.5px);
+      background: rgba(0, 0, 0, 0.34);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
       z-index: 40;
       display: none;
       align-items: center;
@@ -1177,25 +1177,371 @@
       padding: 14px;
     }
 
+    .sheet-backdrop.sheet-bottom {
+      align-items: flex-end;
+      padding: 12px;
+    }
+
     .sheet-backdrop.open {
       display: flex;
     }
 
+    @keyframes sheetRise {
+      from { transform: translateY(28px); }
+      to { transform: translateY(0); }
+    }
+
     .mini-modal {
       width: 100%;
-      max-width: 420px;
+      max-width: 440px;
+      max-height: calc(100vh - 28px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
       border-radius: 24px;
       border: 1px solid var(--border-strong);
       border-top-color: var(--sheen);
-      background: linear-gradient(180deg, #151821 0%, #07090c 100%);
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.78);
+      background: linear-gradient(180deg, #161922 0%, #07090d 100%);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.8);
       padding: 16px;
+    }
+
+    .sheet-backdrop.sheet-bottom .mini-modal {
+      padding: 10px 14px 14px;
+      animation: sheetRise 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .sheet-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+      margin: 0 auto 10px;
+      flex-shrink: 0;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-shrink: 0;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.01em;
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      unicode-bidi: plaintext;
     }
 
     .mini-modal h3 {
       margin: 0 0 12px;
-      font-size: 17px;
+      font-size: 16px;
       font-weight: 700;
+    }
+
+    .modal-head h3,
+    .modal-head .modal-title {
+      margin: 0;
+    }
+
+    .sheet-close-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-sec);
+      font-size: 17px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      padding: 0;
+      touch-action: manipulation;
+    }
+
+    .sheet-close-btn:active {
+      border-color: var(--sheen);
+      color: var(--text);
+    }
+
+    .sheet-body {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      flex: 1;
+      min-height: 0;
+      overscroll-behavior: contain;
+    }
+
+    .sheet-export-card {
+      padding: 10px;
+      border-radius: 16px;
+      background: var(--well);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .sheet-export-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sheet-export-row .btn-pill {
+      height: 40px;
+      padding: 0 12px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      touch-action: manipulation;
+    }
+
+    .sheet-export-row .btn-pill.export-primary {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .btn-pill.saved-ok {
+      background: rgba(111, 207, 151, 0.16) !important;
+      border-color: rgba(111, 207, 151, 0.5) !important;
+      border-top-color: rgba(167, 232, 193, 0.45) !important;
+      color: #b7f0cc !important;
+    }
+
+    .export-status-row {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(111, 207, 151, 0.08);
+      border: 1px solid rgba(111, 207, 151, 0.25);
+      font-size: 12px;
+      color: #b7f0cc;
+    }
+
+    .export-status-row.show {
+      display: flex;
+    }
+
+    .export-status-row.error {
+      background: rgba(240, 113, 120, 0.09);
+      border-color: rgba(240, 113, 120, 0.3);
+      color: #f6a4a9;
+    }
+
+    .export-status-text {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      direction: ltr;
+      text-align: left;
+    }
+
+    .export-status-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .inline-action-link {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(111, 207, 151, 0.38);
+      background: rgba(111, 207, 151, 0.14);
+      color: #c9f5da;
+      font-size: 11.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .inline-preview-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .inline-preview-wrap.open {
+      display: flex;
+    }
+
+    .inline-preview-text {
+      width: 100%;
+      height: 148px;
+      padding: 10px 11px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #020305;
+      color: var(--text-sec);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      line-height: 1.48;
+      resize: none;
+      outline: none;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+
+    .sheet-action-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .sheet-opt-btn {
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-top-color: rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.045);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      min-width: 0;
+      touch-action: manipulation;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .sheet-opt-btn svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      opacity: 0.88;
+    }
+
+    .sheet-opt-btn .opt-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sheet-opt-btn:active {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: var(--sheen);
+    }
+
+    .sheet-opt-btn.is-active {
+      background: var(--accent-dim);
+      border-color: rgba(226, 184, 107, 0.42);
+      color: var(--accent);
+    }
+
+    .sheet-opt-btn.danger {
+      justify-content: center;
+      background: var(--danger-dim);
+      border-color: rgba(240, 113, 120, 0.35);
+      color: var(--danger);
+    }
+
+    .sheet-opt-btn.danger.confirming {
+      background: rgba(240, 113, 120, 0.28);
+      border-color: rgba(240, 113, 120, 0.72);
+      color: #ffd7d9;
+    }
+
+    .sheet-inline-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .sheet-row-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-sec);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .sheet-inline-row .color-dots-row {
+      padding: 0;
+      gap: 9px;
+    }
+
+    .sheet-backup-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .sheet-backup-list .btn-pill {
+      height: 44px;
+      width: 100%;
+      border-radius: 14px;
+      justify-content: flex-start;
+      padding: 0 14px;
+      gap: 10px;
+    }
+
+    .nav-export-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-sec);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      flex-shrink: 0;
+      touch-action: manipulation;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .nav-export-btn:active {
+      border-color: var(--sheen);
+      color: var(--text);
+    }
+
+    .nav-export-btn.saved-ok {
+      background: rgba(111, 207, 151, 0.18);
+      border-color: rgba(111, 207, 151, 0.5);
+      color: #b7f0cc;
+    }
+
+    .note-page.read-only-mode #editorQuickExportBtn {
+      display: none !important;
+    }
+
+    .btn-pill svg {
+      flex-shrink: 0;
     }
 
     .modal-input-row {
@@ -1383,6 +1729,13 @@
           <span id="folderToggleLabel">Quick</span>
           <span style="opacity:0.6;font-size:10px;">▾</span>
         </button>
+        <button class="nav-export-btn" id="editorQuickExportBtn" type="button" title="Save Markdown (.md)" aria-label="Save Markdown">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </button>
         <span class="save-dot-quiet" id="saveDotQuiet" title="Saved"></span>
         <span id="saveStatusText" style="display:none;">Saved</span>
       </div>
@@ -1484,15 +1837,87 @@
   </div>
 
   <!-- Snackbar -->
-  <!-- Note More Options Modal -->
-  <div class="sheet-backdrop" id="noteMoreBackdrop">
+  <!-- Note Options Bottom Sheet -->
+  <div class="sheet-backdrop sheet-bottom" id="noteMoreBackdrop">
     <section class="mini-modal" role="dialog" aria-modal="true" aria-label="Note Options">
+      <div class="sheet-handle"></div>
       <div class="modal-head">
-        <h3 class="modal-title">Note Options</h3>
+        <h3 class="modal-title" id="noteMoreTitle">Note Options</h3>
+        <button class="sheet-close-btn" id="closeNoteMoreBtn" type="button" aria-label="Close">&times;</button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Color</div>
+      <div class="sheet-body">
+        <div class="sheet-export-card">
+          <div class="sheet-export-row">
+            <button class="btn-pill accent export-primary" id="noteExportMdBtn" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="opt-label">Save .md</span>
+            </button>
+            <button class="btn-pill" id="noteShareMdBtn" type="button" aria-label="Share Markdown">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <span class="opt-label">Share</span>
+            </button>
+            <button class="btn-pill" id="notePreviewMdBtn" type="button" aria-label="Preview Markdown" style="padding:0 11px;">
+              <span class="opt-label">Raw</span>
+            </button>
+          </div>
+          <div class="export-status-row" id="noteExportStatus">
+            <span class="export-status-text" id="noteExportStatusText"></span>
+            <div class="export-status-actions">
+              <button class="inline-action-link" id="noteOpenExportedBtn" type="button" style="display:none;">Open</button>
+            </div>
+          </div>
+          <div class="inline-preview-wrap" id="notePreviewWrap">
+            <textarea id="notePreviewText" class="inline-preview-text" readonly></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button class="btn-pill" id="noteCopyMdBtn" type="button" style="height:32px;padding:0 12px;font-size:12px;">Copy Markdown</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sheet-action-grid">
+          <button class="sheet-opt-btn" id="editorPinBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"></path>
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z"></path>
+            </svg>
+            <span class="opt-label">Pin</span>
+          </button>
+          <button class="sheet-opt-btn" id="editorPasteBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+            </svg>
+            <span class="opt-label">Paste</span>
+          </button>
+          <button class="sheet-opt-btn" id="noteArchiveBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="5" rx="2"></rect>
+              <path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"></path>
+              <path d="M10 13h4"></path>
+            </svg>
+            <span class="opt-label">Archive</span>
+          </button>
+          <button class="sheet-opt-btn" id="noteLockBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span class="opt-label">Lock</span>
+          </button>
+        </div>
+
+        <div class="sheet-inline-row">
+          <span class="sheet-row-label">Color</span>
           <div class="color-dots-row" id="noteColorDots">
             <button class="color-dot-btn" data-color="" style="background:#2a2d36;" title="Default" type="button"></button>
             <button class="color-dot-btn" data-color="gold" style="background:#e2b86b;" title="Gold" type="button"></button>
@@ -1502,38 +1927,71 @@
             <button class="color-dot-btn" data-color="purple" style="background:#c084fc;" title="Purple" type="button"></button>
           </div>
         </div>
-        <div>
-          <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Reminder</div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input id="noteReminderInput" class="modal-input" type="datetime-local" style="flex:1;" />
-            <button class="btn-pill" id="clearReminderBtn" type="button">Clear</button>
+
+        <div class="sheet-inline-row" style="flex-wrap:nowrap;">
+          <span class="sheet-row-label">Remind</span>
+          <div style="display:flex;gap:6px;align-items:center;flex:1;min-width:0;">
+            <input id="noteReminderInput" class="modal-input" type="datetime-local" style="flex:1;height:36px;font-size:13px;padding:0 10px;border-radius:11px;" />
+            <button class="sheet-close-btn" id="clearReminderBtn" type="button" title="Clear reminder" aria-label="Clear reminder" style="display:none;">&times;</button>
           </div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;">
-          <button class="btn-pill" id="editorPinBtn" type="button">Pin</button>
-          <button class="btn-pill" id="editorPasteBtn" type="button">Paste</button>
-          <button class="btn-pill" id="noteArchiveBtn" type="button">Archive</button>
-          <button class="btn-pill" id="noteLockBtn" type="button">Lock</button>
-          <button class="btn-pill accent" id="noteExportMdBtn" type="button">Export .md</button>
-          <button class="btn-pill danger" id="editorDeleteBtn" type="button">Delete</button>
-        </div>
+
+        <button class="sheet-opt-btn danger" id="editorDeleteBtn" type="button" style="width:100%;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+          </svg>
+          <span class="opt-label">Delete Note</span>
+        </button>
       </div>
     </section>
   </div>
 
-  <!-- Home Backup & Settings Modal -->
-  <div class="sheet-backdrop" id="backupBackdrop">
+  <!-- Home Backup & Settings Sheet -->
+  <div class="sheet-backdrop sheet-bottom" id="backupBackdrop">
     <section class="mini-modal" role="dialog" aria-modal="true" aria-label="Backup and Settings">
+      <div class="sheet-handle"></div>
       <div class="modal-head">
         <h3 class="modal-title">Backup &amp; Security</h3>
+        <button class="sheet-close-btn" id="closeBackupBtn" type="button" aria-label="Close">&times;</button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        <button class="btn-pill accent" id="exportJsonBtn" type="button">Export All Notes (JSON)</button>
-        <label class="btn-pill" style="text-align:center;cursor:pointer;">
-          Import Backup (JSON)
-          <input id="importJsonInput" type="file" accept=".json,application/json" style="display:none;" />
-        </label>
-        <button class="btn-pill" id="setPinBtn" type="button">Set / Change Lock PIN</button>
+      <div class="sheet-body">
+        <div class="sheet-backup-list">
+          <button class="btn-pill accent" id="exportJsonBtn" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span class="opt-label">Save Backup (.json)</span>
+          </button>
+          <div class="export-status-row" id="backupExportStatus">
+            <span class="export-status-text" id="backupExportStatusText"></span>
+            <div class="export-status-actions">
+              <button class="inline-action-link" id="backupShareExportedBtn" type="button" style="display:none;">Share</button>
+              <button class="inline-action-link" id="backupOpenExportedBtn" type="button" style="display:none;">Open</button>
+            </div>
+          </div>
+          <label class="btn-pill" style="cursor:pointer;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span class="opt-label">Import Backup (.json)</span>
+            <input id="importJsonInput" type="file" accept=".json,application/json" style="display:none;" />
+          </label>
+          <button class="btn-pill" id="setPinBtn" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span class="opt-label">Set / Change Lock PIN</span>
+          </button>
+        </div>
       </div>
     </section>
   </div>
@@ -2340,11 +2798,19 @@ render();
         };
       }
 
+      function setBtnLabel(btn, text) {
+        if (!btn) return;
+        const span = btn.querySelector(".opt-label");
+        if (span) span.textContent = text;
+        else btn.textContent = text;
+      }
+
       function renderEditorMeta(note) {
         if (folderToggleLabel) folderToggleLabel.textContent = note.folder || "Quick";
-        editorPinBtn.textContent = note.pinned ? "Pinned" : "Pin";
-        editorPinBtn.style.color = note.pinned ? "var(--accent)" : "";
-        editorPinBtn.style.borderColor = note.pinned ? "rgba(226,184,107,0.45)" : "";
+        setBtnLabel(editorPinBtn, note.pinned ? "Pinned" : "Pin");
+        editorPinBtn.classList.toggle("is-active", Boolean(note.pinned));
+        editorPinBtn.style.color = "";
+        editorPinBtn.style.borderColor = "";
 
         const url = extractFirstUrl(note.body);
         if (url) {
@@ -2426,9 +2892,27 @@ render();
       const editorBottomBackBtn = document.getElementById("editorBottomBackBtn");
       if (editorBottomBackBtn) editorBottomBackBtn.onclick = closeFullNote;
 
+      let deleteConfirmTimer = null;
+      function resetDeleteConfirm() {
+        clearTimeout(deleteConfirmTimer);
+        deleteConfirmTimer = null;
+        if (editorDeleteBtn) {
+          editorDeleteBtn.classList.remove("confirming");
+          setBtnLabel(editorDeleteBtn, "Delete Note");
+        }
+      }
+
       editorDeleteBtn.onclick = () => {
         const idToDelete = activeNoteId;
         if (!idToDelete) return;
+        if (!editorDeleteBtn.classList.contains("confirming")) {
+          editorDeleteBtn.classList.add("confirming");
+          setBtnLabel(editorDeleteBtn, "Tap again to delete");
+          clearTimeout(deleteConfirmTimer);
+          deleteConfirmTimer = setTimeout(resetDeleteConfirm, 2600);
+          return;
+        }
+        resetDeleteConfirm();
         const nmb = document.getElementById("noteMoreBackdrop");
         if (nmb) nmb.style.display = "none";
         activeNoteId = null;
@@ -2953,52 +3437,176 @@ render();
         };
       };
 
+      function sanitizeFilename(raw, fallback = "note") {
+        const cleaned = String(raw || "")
+          .replace(/[\r\n\t]+/g, " ")
+          .replace(/[\/\\:*?"<>|#%]+/g, "")
+          .trim()
+          .replace(/\s+/g, "-")
+          .replace(/-+/g, "-")
+          .replace(/^[-_.]+|[-_.]+$/g, "")
+          .slice(0, 60);
+        return cleaned || fallback;
+      }
+
+      function getNoteMarkdown(note) {
+        const customTitle = (note.title || "").trim();
+        const body = note.body || "";
+        if (customTitle) return `# ${customTitle}\n\n${body}`;
+        const trimmed = body.trim();
+        if (!trimmed) return "# Untitled\n";
+        const lines = body.split(/\r?\n/);
+        const firstIdx = lines.findIndex(l => l.trim().length > 0);
+        if (firstIdx === -1) return "# Untitled\n";
+        const firstLine = lines[firstIdx].trim();
+        if (firstLine.startsWith("#")) return body;
+        const rest = lines.slice(firstIdx + 1).join("\n").replace(/^\n+/, "");
+        return rest ? `# ${firstLine}\n\n${rest}` : `# ${firstLine}\n`;
+      }
+
+      function getNoteExportFilename(note) {
+        const base = (note.title || "").trim() || deriveDisplay(note).title || "quick-note";
+        return `${sanitizeFilename(base, "quick-note")}.md`;
+      }
+
+      function saveTextFileNative(filename, content, mimeType) {
+        if (bridge && typeof bridge.writeFile === "function") {
+          const path = `/sdcard/Download/${filename}`;
+          try {
+            const ok = Boolean(bridge.writeFile(path, content));
+            if (!ok) {
+              return { ok: false, error: "Storage permission denied — allow Files or use Share" };
+            }
+            if (typeof bridge.fileExists === "function" && !bridge.fileExists(path)) {
+              return { ok: false, error: "Save blocked by storage permissions" };
+            }
+            if (typeof bridge.scanMediaFile === "function") {
+              try { bridge.scanMediaFile(path); } catch (e) {}
+            }
+            return { ok: true, path, displayPath: `Download/${filename}`, mode: "native" };
+          } catch (err) {
+            return { ok: false, error: String(err && err.message ? err.message : "Save failed") };
+          }
+        }
+        try {
+          const blob = new Blob([content], { type: mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          return { ok: true, path: "", displayPath: filename, mode: "browser" };
+        } catch (err) {
+          return { ok: false, error: "Download unsupported in this browser" };
+        }
+      }
+
+      function openSavedFileNative(path, mimeType) {
+        if (!path || !bridge || typeof bridge.openFile !== "function") return false;
+        try {
+          if (bridge.openFile(path, mimeType)) return true;
+          if (mimeType && mimeType.startsWith("text/") && mimeType !== "text/plain") {
+            return Boolean(bridge.openFile(path, "text/plain"));
+          }
+        } catch (e) {}
+        return false;
+      }
+
+      async function shareTextFileNative(filename, content, mimeType, title, existingPath = "") {
+        if (bridge && typeof bridge.shareFile === "function") {
+          let targetPath = "";
+          if (existingPath && typeof bridge.fileExists === "function" && bridge.fileExists(existingPath)) {
+            targetPath = existingPath;
+          } else if (typeof bridge.writeFile === "function") {
+            const baseDir = (typeof bridge.getDataDir === "function" && bridge.getDataDir())
+              ? bridge.getDataDir()
+              : "/sdcard/Download";
+            const tempPath = `${baseDir}/exports/${filename}`;
+            if (bridge.writeFile(tempPath, content)) targetPath = tempPath;
+          }
+          if (targetPath) {
+            try {
+              if (bridge.shareFile(targetPath, mimeType, title)) return { ok: true, mode: "native_file" };
+              if (mimeType && mimeType.startsWith("text/") && mimeType !== "text/plain") {
+                if (bridge.shareFile(targetPath, "text/plain", title)) return { ok: true, mode: "native_file" };
+              }
+            } catch (e) {}
+          }
+        }
+        if (bridge && typeof bridge.shareText === "function") {
+          try {
+            bridge.shareText(content, title);
+            return { ok: true, mode: "native_text" };
+          } catch (e) {}
+        }
+        if (navigator.share) {
+          try {
+            const file = new File([content], filename, { type: mimeType });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              await navigator.share({ title, files: [file] });
+              return { ok: true, mode: "web_share" };
+            }
+            await navigator.share({ title, text: content });
+            return { ok: true, mode: "web_share" };
+          } catch (e) {
+            if (e && e.name === "AbortError") return { ok: false, cancelled: true };
+          }
+        }
+        return { ok: false, error: "Share unavailable" };
+      }
+
+      async function copyTextSafe(text) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (e) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          let ok = false;
+          try { ok = document.execCommand("copy"); } catch (_) {}
+          ta.remove();
+          return ok;
+        }
+      }
+
       function openExportModal(title, filename, content, mimeType) {
         if (!exportBackdrop) return;
         exportModalTitle.textContent = title;
         exportPreviewText.value = content;
         exportBackdrop.style.display = "flex";
+        let lastSavedPath = "";
 
         exportCopyBtn.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(content);
-            showSnack("Copied to clipboard ✓");
-          } catch (e) {
-            exportPreviewText.select();
-            document.execCommand("copy");
-            showSnack("Copied ✓");
-          }
+          const ok = await copyTextSafe(content);
+          showSnack(ok ? "Copied ✓" : "Copy failed");
         };
 
         exportShareBtn.onclick = async () => {
-          if (navigator.share) {
-            try {
-              const file = new File([content], filename, { type: mimeType });
-              if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                await navigator.share({ title, files: [file] });
-                return;
-              }
-              await navigator.share({ title, text: content });
-              return;
-            } catch (e) {}
+          const res = await shareTextFileNative(filename, content, mimeType, title, lastSavedPath);
+          if (!res.ok && !res.cancelled) {
+            await copyTextSafe(content);
+            showSnack("Copied instead ✓");
           }
-          exportCopyBtn.onclick();
         };
 
         exportDownloadBtn.onclick = () => {
-          try {
-            const blob = new Blob([content], { type: mimeType });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-            showSnack(`Exported ${filename}`);
-          } catch (e) {
-            exportCopyBtn.onclick();
+          const res = saveTextFileNative(filename, content, mimeType);
+          if (res.ok) {
+            lastSavedPath = res.path || "";
+            if (res.path) {
+              showSnack(`Saved ${res.displayPath} ✓`, "Open", () => openSavedFileNative(res.path, mimeType), 3600);
+            } else {
+              showSnack(`Saved ${res.displayPath} ✓`);
+            }
+          } else {
+            showSnack(res.error || "Could not save file", null, null, 3200);
           }
         };
       }
@@ -3457,17 +4065,135 @@ render();
         return notes.find(n => n.id === activeNoteId) || null;
       }
 
-      if (editorMoreBtn && noteMoreBackdrop) {
-        editorMoreBtn.onclick = () => {
+      const noteMoreTitle = document.getElementById("noteMoreTitle");
+      const editorQuickExportBtn = document.getElementById("editorQuickExportBtn");
+      const noteShareMdBtn = document.getElementById("noteShareMdBtn");
+      const notePreviewMdBtn = document.getElementById("notePreviewMdBtn");
+      const notePreviewWrap = document.getElementById("notePreviewWrap");
+      const notePreviewText = document.getElementById("notePreviewText");
+      const noteCopyMdBtn = document.getElementById("noteCopyMdBtn");
+      const noteExportStatus = document.getElementById("noteExportStatus");
+      const noteExportStatusText = document.getElementById("noteExportStatusText");
+      const noteOpenExportedBtn = document.getElementById("noteOpenExportedBtn");
+      const backupExportStatus = document.getElementById("backupExportStatus");
+      const backupExportStatusText = document.getElementById("backupExportStatusText");
+      const backupShareExportedBtn = document.getElementById("backupShareExportedBtn");
+      const backupOpenExportedBtn = document.getElementById("backupOpenExportedBtn");
+
+      let lastNoteExportPath = "";
+      let lastBackupExportPath = "";
+      let lastBackupExportContent = "";
+      let lastBackupExportName = "";
+      let saveMdFlipTimer = null;
+      let quickExportFlipTimer = null;
+      let backupFlipTimer = null;
+
+      function setExportStatus(rowEl, textEl, isError, message, openBtn, openHandler, shareBtn, shareHandler) {
+        if (!rowEl || !textEl) return;
+        rowEl.classList.toggle("error", Boolean(isError));
+        rowEl.classList.add("show");
+        textEl.textContent = message;
+        if (openBtn) {
+          const showOpen = Boolean(!isError && openHandler);
+          openBtn.style.display = showOpen ? "inline-flex" : "none";
+          openBtn.onclick = showOpen ? openHandler : null;
+        }
+        if (shareBtn) {
+          const showShare = Boolean(!isError && shareHandler);
+          shareBtn.style.display = showShare ? "inline-flex" : "none";
+          shareBtn.onclick = showShare ? shareHandler : null;
+        }
+      }
+
+      function clearExportStatus(rowEl) {
+        if (!rowEl) return;
+        rowEl.classList.remove("show", "error");
+      }
+
+      function flashButtonSaved(btn, defaultLabel, savedLabel, timerRefName) {
+        if (!btn) return;
+        if (timerRefName === "md") clearTimeout(saveMdFlipTimer);
+        if (timerRefName === "backup") clearTimeout(backupFlipTimer);
+        btn.classList.add("saved-ok");
+        setBtnLabel(btn, savedLabel);
+        const t = setTimeout(() => {
+          btn.classList.remove("saved-ok");
+          setBtnLabel(btn, defaultLabel);
+        }, 2000);
+        if (timerRefName === "md") saveMdFlipTimer = t;
+        if (timerRefName === "backup") backupFlipTimer = t;
+      }
+
+      function refreshReminderClearBtn() {
+        if (!clearReminderBtn || !noteReminderInput) return;
+        clearReminderBtn.style.display = noteReminderInput.value ? "inline-flex" : "none";
+      }
+
+      function closeNoteMoreSheet() {
+        if (!noteMoreBackdrop) return;
+        noteMoreBackdrop.style.display = "none";
+        resetDeleteConfirm();
+      }
+
+      if (editorQuickExportBtn) {
+        editorQuickExportBtn.onclick = () => {
+          flushPendingSave();
           const n = getActiveNoteObj();
           if (!n) return;
+          const md = getNoteMarkdown(n);
+          const fname = getNoteExportFilename(n);
+          const res = saveTextFileNative(fname, md, "text/markdown;charset=utf-8");
+          if (res.ok) {
+            lastNoteExportPath = res.path || "";
+            editorQuickExportBtn.classList.add("saved-ok");
+            clearTimeout(quickExportFlipTimer);
+            quickExportFlipTimer = setTimeout(() => {
+              editorQuickExportBtn.classList.remove("saved-ok");
+            }, 1800);
+            if (res.path) {
+              showSnack(`Saved ${res.displayPath} ✓`, "Open", () => {
+                if (!openSavedFileNative(res.path, "text/markdown")) {
+                  showSnack("No app found to open .md");
+                }
+              }, 3600);
+            } else {
+              showSnack(`Saved ${res.displayPath} ✓`);
+            }
+          } else {
+            showSnack(res.error || "Could not save .md", null, null, 3400);
+          }
+        };
+      }
+
+      if (editorMoreBtn && noteMoreBackdrop) {
+        editorMoreBtn.onclick = () => {
+          flushPendingSave();
+          const n = getActiveNoteObj();
+          if (!n) return;
+          resetDeleteConfirm();
+          clearExportStatus(noteExportStatus);
+          lastNoteExportPath = "";
+          if (notePreviewWrap) notePreviewWrap.classList.remove("open");
+          if (notePreviewMdBtn) notePreviewMdBtn.classList.remove("accent");
+          if (noteMoreTitle) {
+            const disp = deriveDisplay(n).title;
+            noteMoreTitle.textContent = disp && disp !== "Empty note" ? disp : "Note Options";
+          }
           if (noteColorDots) {
             noteColorDots.querySelectorAll(".color-dot-btn").forEach(btn => {
               btn.classList.toggle("active", (n.color || "") === btn.dataset.color);
             });
           }
-          if (noteArchiveBtn) noteArchiveBtn.textContent = n.archived ? "Unarchive" : "Archive";
-          if (noteLockBtn) noteLockBtn.textContent = n.locked ? "Unlock" : "Lock";
+          setBtnLabel(editorPinBtn, n.pinned ? "Pinned" : "Pin");
+          editorPinBtn.classList.toggle("is-active", Boolean(n.pinned));
+          if (noteArchiveBtn) {
+            setBtnLabel(noteArchiveBtn, n.archived ? "Unarchive" : "Archive");
+            noteArchiveBtn.classList.toggle("is-active", Boolean(n.archived));
+          }
+          if (noteLockBtn) {
+            setBtnLabel(noteLockBtn, n.locked ? "Unlock" : "Lock");
+            noteLockBtn.classList.toggle("is-active", Boolean(n.locked));
+          }
           if (noteReminderInput) {
             if (n.reminderAt) {
               const d = new Date(n.reminderAt - new Date().getTimezoneOffset() * 60000);
@@ -3476,16 +4202,17 @@ render();
               noteReminderInput.value = "";
             }
           }
+          refreshReminderClearBtn();
           noteMoreBackdrop.style.display = "flex";
         };
       }
       if (noteMoreBackdrop) {
         noteMoreBackdrop.addEventListener("click", (e) => {
-          if (e.target === noteMoreBackdrop) noteMoreBackdrop.style.display = "none";
+          if (e.target === noteMoreBackdrop) closeNoteMoreSheet();
         });
       }
       if (closeNoteMoreBtn && noteMoreBackdrop) {
-        closeNoteMoreBtn.onclick = () => { noteMoreBackdrop.style.display = "none"; };
+        closeNoteMoreBtn.onclick = closeNoteMoreSheet;
       }
       if (noteColorDots) {
         noteColorDots.onclick = (e) => {
@@ -3505,7 +4232,10 @@ render();
           if (!n) return;
           n.archived = !n.archived;
           if (n.archived) n.pinned = false;
-          noteArchiveBtn.textContent = n.archived ? "Unarchive" : "Archive";
+          setBtnLabel(noteArchiveBtn, n.archived ? "Unarchive" : "Archive");
+          noteArchiveBtn.classList.toggle("is-active", Boolean(n.archived));
+          setBtnLabel(editorPinBtn, n.pinned ? "Pinned" : "Pin");
+          editorPinBtn.classList.toggle("is-active", Boolean(n.pinned));
           saveNotes();
           render();
           showSnack(n.archived ? "Archived ✓" : "Unarchived ✓");
@@ -3520,7 +4250,8 @@ render();
             window.__openPinModal("set", (ok) => {
               if (!ok) return;
               n.locked = true;
-              noteLockBtn.textContent = "Unlock";
+              setBtnLabel(noteLockBtn, "Unlock");
+              noteLockBtn.classList.add("is-active");
               saveNotes();
               render();
               showSnack("Note locked 🔒");
@@ -3528,7 +4259,8 @@ render();
             return;
           }
           n.locked = !n.locked;
-          noteLockBtn.textContent = n.locked ? "Unlock" : "Lock";
+          setBtnLabel(noteLockBtn, n.locked ? "Unlock" : "Lock");
+          noteLockBtn.classList.toggle("is-active", Boolean(n.locked));
           saveNotes();
           render();
           showSnack(n.locked ? "Note locked 🔒" : "Note unlocked 🔓");
@@ -3540,12 +4272,13 @@ render();
           if (!n) return;
           n.reminderAt = noteReminderInput.value ? new Date(noteReminderInput.value).getTime() : null;
           n.reminderFired = false;
+          refreshReminderClearBtn();
           saveNotes();
           render();
-          if ("Notification" in window && Notification.permission === "default") {
+          if (n.reminderAt && "Notification" in window && Notification.permission === "default") {
             Notification.requestPermission();
           }
-          showSnack("Reminder saved ⏰");
+          showSnack(n.reminderAt ? "Reminder saved ⏰" : "Reminder cleared");
         };
       }
       if (clearReminderBtn && noteReminderInput) {
@@ -3554,6 +4287,7 @@ render();
           if (!n) return;
           n.reminderAt = null;
           noteReminderInput.value = "";
+          refreshReminderClearBtn();
           saveNotes();
           render();
           showSnack("Reminder cleared");
@@ -3561,12 +4295,70 @@ render();
       }
       if (noteExportMdBtn) {
         noteExportMdBtn.onclick = () => {
+          flushPendingSave();
           const n = getActiveNoteObj();
           if (!n) return;
-          const md = `# ${n.title || "Untitled"}\n\n${n.body || ""}`;
-          const fname = `${(n.title || "note").replace(/[^a-z0-9\u0600-\u06FF_-]+/gi, "_")}.md`;
-          noteMoreBackdrop.style.display = "none";
-          openExportModal("Export Markdown (.md)", fname, md, "text/markdown;charset=utf-8");
+          const md = getNoteMarkdown(n);
+          const fname = getNoteExportFilename(n);
+          const res = saveTextFileNative(fname, md, "text/markdown;charset=utf-8");
+          if (res.ok) {
+            lastNoteExportPath = res.path || "";
+            flashButtonSaved(noteExportMdBtn, "Save .md", "Saved ✓", "md");
+            setExportStatus(
+              noteExportStatus,
+              noteExportStatusText,
+              false,
+              `✓ ${res.displayPath}`,
+              noteOpenExportedBtn,
+              res.path ? () => {
+                if (!openSavedFileNative(res.path, "text/markdown")) {
+                  showSnack("No app found to open .md");
+                }
+              } : null
+            );
+          } else {
+            setExportStatus(
+              noteExportStatus,
+              noteExportStatusText,
+              true,
+              res.error || "Could not save .md",
+              noteOpenExportedBtn,
+              null
+            );
+          }
+        };
+      }
+      if (noteShareMdBtn) {
+        noteShareMdBtn.onclick = async () => {
+          flushPendingSave();
+          const n = getActiveNoteObj();
+          if (!n) return;
+          const md = getNoteMarkdown(n);
+          const fname = getNoteExportFilename(n);
+          const res = await shareTextFileNative(fname, md, "text/markdown", deriveDisplay(n).title || "Note", lastNoteExportPath);
+          if (!res.ok && !res.cancelled) {
+            await copyTextSafe(md);
+            setExportStatus(noteExportStatus, noteExportStatusText, false, "Copied Markdown instead ✓", noteOpenExportedBtn, null);
+          }
+        };
+      }
+      if (notePreviewMdBtn && notePreviewWrap && notePreviewText) {
+        notePreviewMdBtn.onclick = () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          const opening = !notePreviewWrap.classList.contains("open");
+          if (opening) notePreviewText.value = getNoteMarkdown(n);
+          notePreviewWrap.classList.toggle("open", opening);
+          notePreviewMdBtn.classList.toggle("accent", opening);
+        };
+      }
+      if (noteCopyMdBtn) {
+        noteCopyMdBtn.onclick = async () => {
+          const n = getActiveNoteObj();
+          if (!n) return;
+          const ok = await copyTextSafe(getNoteMarkdown(n));
+          noteCopyMdBtn.textContent = ok ? "Copied ✓" : "Copy failed";
+          setTimeout(() => { noteCopyMdBtn.textContent = "Copy Markdown"; }, 1400);
         };
       }
 
@@ -3586,19 +4378,69 @@ render();
         });
       }
       if (homeMoreBtn && backupBackdrop) {
-        homeMoreBtn.onclick = () => { backupBackdrop.style.display = "flex"; };
+        homeMoreBtn.onclick = () => {
+          clearExportStatus(backupExportStatus);
+          backupBackdrop.style.display = "flex";
+        };
       }
       if (closeBackupBtn && backupBackdrop) {
         closeBackupBtn.onclick = () => { backupBackdrop.style.display = "none"; };
       }
       if (exportJsonBtn) {
         exportJsonBtn.onclick = () => {
+          flushPendingSave();
           const data = JSON.stringify({ notes, folders, exportedAt: Date.now() }, null, 2);
           const fname = `quick-notes-backup-${new Date().toISOString().slice(0, 10)}.json`;
-          backupBackdrop.style.display = "none";
-          openExportModal("Export Backup (JSON)", fname, data, "application/json;charset=utf-8");
+          lastBackupExportContent = data;
+          lastBackupExportName = fname;
+          const res = saveTextFileNative(fname, data, "application/json;charset=utf-8");
+          if (res.ok) {
+            lastBackupExportPath = res.path || "";
+            flashButtonSaved(exportJsonBtn, "Save Backup (.json)", "Saved ✓", "backup");
+            setExportStatus(
+              backupExportStatus,
+              backupExportStatusText,
+              false,
+              `✓ ${res.displayPath}`,
+              backupOpenExportedBtn,
+              res.path ? () => {
+                if (!openSavedFileNative(res.path, "application/json")) {
+                  showSnack("No app found to open .json");
+                }
+              } : null,
+              backupShareExportedBtn,
+              async () => {
+                const sRes = await shareTextFileNative(lastBackupExportName, lastBackupExportContent, "application/json", "Quick Notes Backup", lastBackupExportPath);
+                if (!sRes.ok && !sRes.cancelled) showSnack("Share unavailable");
+              }
+            );
+          } else {
+            setExportStatus(
+              backupExportStatus,
+              backupExportStatusText,
+              true,
+              res.error || "Could not save backup",
+              backupOpenExportedBtn,
+              null,
+              backupShareExportedBtn,
+              null
+            );
+          }
         };
       }
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        if (pinBackdrop && pinBackdrop.style.display === "flex") {
+          pinBackdrop.style.display = "none";
+        } else if (exportBackdrop && exportBackdrop.style.display === "flex") {
+          exportBackdrop.style.display = "none";
+        } else if (noteMoreBackdrop && noteMoreBackdrop.style.display === "flex") {
+          closeNoteMoreSheet();
+        } else if (backupBackdrop && backupBackdrop.style.display === "flex") {
+          backupBackdrop.style.display = "none";
+        }
+      });
       if (importJsonInput) {
         importJsonInput.onchange = (e) => {
           const file = e.target.files && e.target.files[0];

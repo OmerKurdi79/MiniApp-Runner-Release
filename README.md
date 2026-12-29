@@ -70,7 +70,7 @@ MiniApp-Runner-Release/
 │   └── BRIDGE_API.md        # Full JavaScript Bridge reference (window.Android / window.MiniApp)
 ├── examples/
 │   ├── calculator/          # Clean offline calculator MiniApp (~60 KB)
-│   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~125 KB)
+│   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~155 KB)
 │   ├── gallery/             # Pure-native local photo gallery & editor (~170 KB code)
 │   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~282 KB code)
 │   ├── command-deck/        # Customizable Shizuku + Termux switch & action deck (~94 KB code)
