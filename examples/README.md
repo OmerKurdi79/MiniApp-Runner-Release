@@ -20,7 +20,7 @@ Every folder here is a standalone MiniApp you can import straight into **MiniApp
 | [**command-deck**](command-deck/) | Custom Shizuku + Termux switch & action deck | ~94 KB | Shizuku / Termux | [Download](https://download-directory.github.io/?url=https://github.com/OmerKurdi79/MiniApp-Runner-Release/tree/main/examples/command-deck) |
 | [**calculator**](calculator/) | Clean offline calculator | ~60 KB | Nothing | [Download](https://download-directory.github.io/?url=https://github.com/OmerKurdi79/MiniApp-Runner-Release/tree/main/examples/calculator) |
 | [**quick-notes**](quick-notes/) | Offline notes with folders & search | ~155 KB | Nothing | [Download](https://download-directory.github.io/?url=https://github.com/OmerKurdi79/MiniApp-Runner-Release/tree/main/examples/quick-notes) |
-| [**agy-pocket**](agy-pocket/) | Mobile UI for Antigravity CLI in Termux | ~282 KB | Termux + `agy` CLI | [Download](https://download-directory.github.io/?url=https://github.com/OmerKurdi79/MiniApp-Runner-Release/tree/main/examples/agy-pocket) |
+| [**agy-pocket**](agy-pocket/) | Mobile UI for Antigravity CLI in Termux | ~305 KB | Termux + `agy` CLI | [Download](https://download-directory.github.io/?url=https://github.com/OmerKurdi79/MiniApp-Runner-Release/tree/main/examples/agy-pocket) |
 
 > **Tip:** Each example folder includes a `README.md` and `screenshots/` for GitHub — keeping them won't hurt anything, and you can delete or skip them anytime (you can also filter files before sharing with the built-in **Export Preview** sheet).
 

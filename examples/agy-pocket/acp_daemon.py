@@ -22,11 +22,17 @@ ATTACH_LIST_FILE = os.path.join(APP_DIR, "attachments_upload.json")
 ATTACH_DIR = os.path.join(APP_DIR, "attachments")
 DEFAULT_CWD = "/sdcard/Download"
 DAEMON_PORT = 18923
-DAEMON_VERSION = 18
-MAX_WORKERS = 3
-IDLE_SHUTDOWN_SECONDS = 300
-EXTRA_SLOT_IDLE_SECONDS = 90
+DAEMON_VERSION = 23
+MAX_WORKERS = 6
+IDLE_SHUTDOWN_SECONDS = 0
+EXTRA_SLOT_IDLE_SECONDS = 600
 PROMPT_IDLE_TIMEOUT_SECONDS = 180
+WAKE_REFRESH_SECONDS = 1200
+SLOT0_HEALTHCHECK_SECONDS = 45
+DAEMON_LOG_FILE = os.path.join(APP_DIR, "daemon.log")
+CHAT_DETAIL_FILE = os.path.join(APP_DIR, "termux_chat_detail.json")
+COMMANDS_FILE = os.path.join(APP_DIR, "commands.json")
+MAX_LOG_BYTES = 262144
 AUTH_TOKEN_PATH = os.path.expanduser("~/.gemini/antigravity-cli/antigravity-oauth-token")
 FILE_TOOLS = {
     "view_file",
@@ -58,6 +64,14 @@ def cleanup_stale_files(max_age_sec=300):
                 os.remove(p)
         except OSError:
             pass
+    _trim_daemon_log()
+    for pattern in ("attachments_upload*.json", "req_*.json", "btw_*.json"):
+        for p in glob.glob(os.path.join(APP_DIR, pattern)):
+            try:
+                if os.path.isfile(p) and (now - os.path.getmtime(p)) > 3600:
+                    os.remove(p)
+            except OSError:
+                pass
     if os.path.isdir(RESP_DIR):
         try:
             entries = []
@@ -155,8 +169,40 @@ def resp_file_for(req_id):
 
 
 def notify_bg(title, body, tag="bg"):
-    """Disabled: avoid invoking Termux:API notifications."""
-    return
+    """Send a non-blocking Termux:API notification when Alerts is set to Termux."""
+    clean_title = str(title or "AGY Pocket").strip()[:80]
+    clean_body = " ".join(str(body or "Reply ready").splitlines()).strip()[:180] or "Reply ready"
+    safe_tag = "".join(ch for ch in str(tag or "bg") if ch.isalnum() or ch in ("_", "-")) or "bg"
+
+    def _send():
+        try:
+            proc = subprocess.Popen(
+                [
+                    "termux-notification",
+                    "--id", f"agy_pocket_{safe_tag}",
+                    "--title", clean_title,
+                    "--content", clean_body,
+                    "--priority", "high",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            try:
+                proc.wait(timeout=6.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
 
 
 def _set_daemon_notif(active):
@@ -164,7 +210,7 @@ def _set_daemon_notif(active):
     return
 
 
-def _run_wake_cmd(acquire):
+def _run_wake_cmd(acquire, timeout=10.0):
     cmd = (
         "command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock"
         if acquire
@@ -181,7 +227,7 @@ def _run_wake_cmd(acquire):
     except Exception:
         return False
     try:
-        return proc.wait(timeout=4.0) == 0
+        return proc.wait(timeout=timeout) == 0
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -200,10 +246,14 @@ def _run_wake_cmd(acquire):
 
 
 def acquire_wake_lock():
-    """Hold the Termux wake lock for the whole daemon lifetime."""
+    """Best-effort non-blocking Termux wake lock for the daemon lifetime."""
     global _wake_lock_held
     with _wake_lock_guard:
-        ok = _run_wake_cmd(True)
+        ok = _run_wake_cmd(True, timeout=10.0)
+        if not ok and not STOP_EVENT.is_set():
+            time.sleep(1.5)
+            if not STOP_EVENT.is_set():
+                ok = _run_wake_cmd(True, timeout=10.0)
         if ok:
             _wake_lock_held = True
         return _wake_lock_held
@@ -213,10 +263,19 @@ def release_wake_lock():
     """Release the Termux wake lock on daemon stop."""
     global _wake_lock_held
     with _wake_lock_guard:
-        ok = _run_wake_cmd(False)
+        ok = _run_wake_cmd(False, timeout=4.0)
         if ok:
             _wake_lock_held = False
         return ok
+
+
+def _trim_daemon_log():
+    try:
+        if os.path.isfile(DAEMON_LOG_FILE) and os.path.getsize(DAEMON_LOG_FILE) > MAX_LOG_BYTES:
+            with open(DAEMON_LOG_FILE, "w", encoding="utf-8"):
+                pass
+    except OSError:
+        pass
 
 
 class AcpWorker:
@@ -244,6 +303,7 @@ class AcpWorker:
         self.auth_mtime_ns = 0
         self.busy = False
         self.cancel_requested = False
+        self.purged = False
         self.reader_thread = None
         self.stderr_thread = None
         self.stderr_tail = []
@@ -302,11 +362,14 @@ class AcpWorker:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if "id" in msg and msg["id"] in self.pending:
-                    ev, holder = self.pending[msg["id"]]
-                    holder["msg"] = msg
-                    ev.set()
-                elif msg.get("method") == "session/update":
+                if "id" in msg:
+                    entry = self.pending.get(msg["id"])
+                    if entry is not None:
+                        ev, holder = entry
+                        holder["msg"] = msg
+                        ev.set()
+                        continue
+                if msg.get("method") == "session/update":
                     self._handle_update(msg.get("params") or {})
         except Exception as exc:
             self.stderr_tail.append(f"read_loop: {exc}")
@@ -380,6 +443,8 @@ class AcpWorker:
 
     def _flush_state(self, force=False):
         with self.state_lock:
+            if self.purged:
+                return
             st = self.turn_state
             if not st:
                 return
@@ -420,6 +485,12 @@ class AcpWorker:
         self.last_update_ts = time.time()
         upd = params.get("update") or {}
         kind = upd.get("sessionUpdate", "")
+
+        # Capture dynamic slash commands / skills even before a turn starts (e.g. on session/new or session/resume).
+        if kind == "available_commands_update":
+            raw_cmds = upd.get("availableCommands") or []
+            self.pool.set_available_commands(raw_cmds)
+            return
 
         force_flush = False
         with self.state_lock:
@@ -623,6 +694,7 @@ class AcpWorker:
         self.last_flush = 0.0
         self.tool_starts = {}
         self.cancel_requested = False
+        self.purged = False
         with self.state_lock:
             self.turn_state = {
                 "requestId": req_id,
@@ -871,14 +943,60 @@ class DaemonPool:
         self.cancelled_queued = set()
         self.started_at = time.time()
         self.last_activity = time.time()
+        self.available_commands = []
+        self._load_cached_commands()
+
+    def _load_cached_commands(self):
+        try:
+            if os.path.isfile(COMMANDS_FILE):
+                with open(COMMANDS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                cmds = data.get("commands") if isinstance(data, dict) else None
+                if isinstance(cmds, list) and cmds:
+                    self.available_commands = cmds
+        except Exception:
+            pass
+
+    def set_available_commands(self, raw_cmds):
+        if not isinstance(raw_cmds, list):
+            return
+        seen = set()
+        norm = []
+        for item in raw_cmds:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip().lstrip("/")
+            if not name:
+                continue
+            cmd = f"/{name}"
+            key = cmd.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            desc = str(item.get("description") or "").replace("\n", " ").strip()[:160]
+            norm.append({"cmd": cmd, "desc": desc, "remote": True})
+        if not norm:
+            return
+        with self.lock:
+            if norm == self.available_commands:
+                return
+            self.available_commands = norm
+        try:
+            atomic_write(COMMANDS_FILE, {"ok": True, "commands": norm, "updatedAt": time.time()})
+        except Exception:
+            pass
+
+    def get_available_commands(self):
+        with self.lock:
+            return list(self.available_commands)
 
     def busy_count(self):
         with self.lock:
             return sum(1 for w in self.workers if w.busy)
 
     def _trim_history_locked(self):
-        if len(self.req_events) > 96:
-            old_keys = list(self.req_events.keys())[:-48]
+        if len(self.req_events) > 32:
+            old_keys = list(self.req_events.keys())[:-16]
             for k in old_keys:
                 if k in self.req_results:
                     self.req_events.pop(k, None)
@@ -953,16 +1071,18 @@ class DaemonPool:
                             while True:
                                 if rkey in self.cancelled_queued:
                                     self.cancelled_queued.discard(rkey)
+                                    still_tracked = self.req_events.get(rkey) is ev
                                     st = dict(self.pending_reqs.get(rkey) or {"requestId": req_id})
                                     st["status"] = "stopped"
                                     st["phase"] = "Stopped"
                                     st["updatedAt"] = time.time()
                                     self.pending_reqs.pop(rkey, None)
-                                    self.req_results[rkey] = st
-                                    try:
-                                        atomic_write(resp_file_for(req_id), st)
-                                    except Exception:
-                                        pass
+                                    if still_tracked:
+                                        self.req_results[rkey] = st
+                                        try:
+                                            atomic_write(resp_file_for(req_id), st)
+                                        except Exception:
+                                            pass
                                     ev.set()
                                     return
                                 worker = self._pick_worker_locked(req_cid, cap)
@@ -979,9 +1099,20 @@ class DaemonPool:
                     finally:
                         with self.lock:
                             self.last_activity = time.time()
+                            is_purged = False
                             if worker is not None:
                                 worker.busy = False
-                            self.req_results[rkey] = st
+                                with worker.state_lock:
+                                    is_purged = bool(worker.purged)
+                                    if is_purged:
+                                        worker.turn_state = None
+                                        worker.purged = False
+                            if not is_purged and self.req_events.get(rkey) is ev:
+                                self.req_results[rkey] = st
+                            else:
+                                self.req_results.pop(rkey, None)
+                                self.req_events.pop(rkey, None)
+                                self.req_workers.pop(rkey, None)
                             self.pending_reqs.pop(rkey, None)
                             self.cond.notify_all()
                         ev.set()
@@ -1048,6 +1179,128 @@ class DaemonPool:
             for w in self.workers:
                 if not w.busy and w.active_session_id == cid:
                     w.active_session_id = ""
+
+    def purge_chat(self, cid="", req_ids=None, attach_paths=None):
+        """Remove all AGY Pocket artifacts/RAM state for a chat WITHOUT touching Termux DB."""
+        cid = str(cid or "").strip()
+        rids = {str(x).strip() for x in (req_ids or []) if str(x).strip()}
+        safe_rids = {"".join(ch for ch in r if ch.isalnum() or ch in ("_", "-")) for r in rids}
+        safe_rids.discard("")
+
+        matched_workers = []
+        with self.lock:
+            for k, p in list(self.pending_reqs.items()):
+                if k in rids or (cid and str(p.get("conversationId") or "") == cid):
+                    self.cancelled_queued.add(k)
+                    rids.add(k)
+                    safe_rids.add("".join(ch for ch in k if ch.isalnum() or ch in ("_", "-")))
+                    self.pending_reqs.pop(k, None)
+                    self.req_events.pop(k, None)
+                    self.req_results.pop(k, None)
+                    self.req_workers.pop(k, None)
+            for k, st in list(self.req_results.items()):
+                if k in rids or (cid and isinstance(st, dict) and str(st.get("conversationId") or "") == cid):
+                    rids.add(k)
+                    safe_rids.add("".join(ch for ch in k if ch.isalnum() or ch in ("_", "-")))
+                    self.req_results.pop(k, None)
+                    self.req_events.pop(k, None)
+                    self.req_workers.pop(k, None)
+            for w in self.workers:
+                snap = w.get_state_snapshot()
+                snap_cid = str((snap or {}).get("conversationId") or "")
+                snap_rid = str((snap or {}).get("requestId") or "")
+                if (cid and (w.active_session_id == cid or snap_cid == cid)) or (snap_rid and snap_rid in rids):
+                    if w.busy:
+                        matched_workers.append(w)
+                    else:
+                        if cid and w.active_session_id == cid:
+                            w.active_session_id = ""
+                        with w.state_lock:
+                            if w.turn_state and (
+                                (cid and str(w.turn_state.get("conversationId") or "") == cid)
+                                or (snap_rid and str(w.turn_state.get("requestId") or "") in rids)
+                            ):
+                                w.turn_state = None
+            if matched_workers:
+                self.cond.notify_all()
+        for w in matched_workers:
+            with w.state_lock:
+                w.purged = True
+            w.cancel()
+            if cid and w.active_session_id == cid:
+                w.active_session_id = ""
+
+        safe_rids.discard("")
+        removed_files = 0
+        if os.path.isdir(RESP_DIR):
+            for name in list(os.listdir(RESP_DIR)):
+                if not name.endswith(".json"):
+                    continue
+                p = os.path.join(RESP_DIR, name)
+                stem = name[:-5]
+                rid_from_name = stem[5:] if stem.startswith("resp_") else ""
+                match = bool(rid_from_name and rid_from_name in safe_rids)
+                if not match and cid:
+                    try:
+                        with open(p, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        if isinstance(data, dict) and str(data.get("conversationId") or "") == cid:
+                            match = True
+                            if data.get("requestId"):
+                                safe_rids.add("".join(ch for ch in str(data["requestId"]) if ch.isalnum() or ch in ("_", "-")))
+                    except Exception:
+                        pass
+                if match:
+                    if rid_from_name:
+                        safe_rids.add(rid_from_name)
+                    try:
+                        os.remove(p)
+                        removed_files += 1
+                    except OSError:
+                        pass
+
+        for single_path in (RES_FILE, CHAT_DETAIL_FILE):
+            if not os.path.isfile(single_path):
+                continue
+            try:
+                with open(single_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    dcid = str(data.get("conversationId") or "")
+                    drid = "".join(ch for ch in str(data.get("requestId") or "") if ch.isalnum() or ch in ("_", "-"))
+                    if (cid and dcid == cid) or (drid and drid in safe_rids):
+                        os.remove(single_path)
+                        removed_files += 1
+            except Exception:
+                pass
+
+        # Only delete attachment copies strictly inside APP_DIR/attachments/.
+        attach_root = os.path.realpath(ATTACH_DIR) + os.sep
+        if os.path.isdir(ATTACH_DIR):
+            for ap in (attach_paths or []):
+                ps = str(ap or "").strip()
+                if not ps:
+                    continue
+                try:
+                    rp = os.path.realpath(ps)
+                    if rp.startswith(attach_root) and os.path.isfile(rp):
+                        os.remove(rp)
+                        removed_files += 1
+                except OSError:
+                    pass
+            if safe_rids:
+                for name in list(os.listdir(ATTACH_DIR)):
+                    if not name.startswith("img_"):
+                        continue
+                    for rid in safe_rids:
+                        if name.startswith(f"img_{rid}_") or name == f"img_{rid}.jpg":
+                            try:
+                                os.remove(os.path.join(ATTACH_DIR, name))
+                                removed_files += 1
+                            except OSError:
+                                pass
+                            break
+        return {"ok": True, "removed": removed_files}
 
     def cancel(self, req_id=None):
         if req_id:
@@ -1160,6 +1413,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
             req_ids = [x for x in raw_ids.split(",") if x.strip()]
             self._send_json(200, {"ok": True, "states": POOL.get_states(req_ids), "busyCount": POOL.busy_count()})
             return
+        if parsed.path == "/commands":
+            self._send_json(200, {"ok": True, "commands": POOL.get_available_commands()})
+            return
         self._send_json(404, {"ok": False, "error": "Not found"})
 
     def do_POST(self):
@@ -1190,6 +1446,14 @@ class DaemonHandler(BaseHTTPRequestHandler):
         if self.path == "/invalidate_session":
             POOL.invalidate_session(payload.get("conversationId") or "")
             self._send_json(200, {"ok": True})
+            return
+        if self.path == "/purge_chat":
+            res = POOL.purge_chat(
+                cid=payload.get("conversationId") or "",
+                req_ids=payload.get("requestIds") or [],
+                attach_paths=payload.get("attachmentPaths") or [],
+            )
+            self._send_json(200, res)
             return
         if self.path == "/shutdown":
             self._send_json(200, {"ok": True})
@@ -1245,6 +1509,10 @@ def main():
 
     signal.signal(signal.SIGTERM, _sig)
     signal.signal(signal.SIGINT, _sig)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+    _trim_daemon_log()
 
     try:
         SERVER = QuietHTTPServer(("127.0.0.1", DAEMON_PORT), DaemonHandler)
@@ -1260,11 +1528,7 @@ def main():
     srv_thread = threading.Thread(target=SERVER.serve_forever, daemon=True)
     srv_thread.start()
 
-    # Keep HTTP /health instantaneous: run wake lock, disk cleanup, and ACP warmup in background.
-    threading.Thread(target=acquire_wake_lock, daemon=True).start()
-    threading.Thread(target=lambda: (cleanup_stale_files(), prune_old_attachments()), daemon=True).start()
-    _set_daemon_notif(True)
-
+    # Keep HTTP /health instantaneous: warm ACP, acquire wake lock, and clean disk in background.
     try:
         with POOL.lock:
             if not POOL.workers:
@@ -1273,17 +1537,40 @@ def main():
                 threading.Thread(target=slot0.ensure_started, daemon=True).start()
     except Exception:
         pass
+    threading.Thread(target=acquire_wake_lock, daemon=True).start()
+    threading.Thread(target=lambda: (cleanup_stale_files(), prune_old_attachments()), daemon=True).start()
+    _set_daemon_notif(True)
 
+    last_wake_refresh = time.time()
+    last_slot_check = time.time()
     try:
         while srv_thread.is_alive() and not STOP_EVENT.is_set():
-            if STOP_EVENT.wait(1.0):
+            if STOP_EVENT.wait(2.0):
                 break
+            now_tick = time.time()
             try:
                 if POOL.idle_tick():
                     _stop_server()
                     break
             except Exception:
                 pass
+            # Keep slot 0 warm if the ACP subprocess ever exited while idle.
+            if (now_tick - last_slot_check) >= SLOT0_HEALTHCHECK_SECONDS:
+                last_slot_check = now_tick
+                try:
+                    slot0_ref = None
+                    with POOL.lock:
+                        if POOL.workers and not POOL.workers[0].busy and not POOL.workers[0].is_alive():
+                            slot0_ref = POOL.workers[0]
+                    if slot0_ref is not None:
+                        threading.Thread(target=slot0_ref.ensure_started, daemon=True).start()
+                except Exception:
+                    pass
+            # Periodically re-assert Termux wake lock in background so OEM power managers don't silently drop it.
+            retry_interval = 60.0 if not _wake_lock_held else WAKE_REFRESH_SECONDS
+            if (now_tick - last_wake_refresh) >= retry_interval:
+                last_wake_refresh = now_tick
+                threading.Thread(target=acquire_wake_lock, daemon=True).start()
     except KeyboardInterrupt:
         _stop_server()
     finally:

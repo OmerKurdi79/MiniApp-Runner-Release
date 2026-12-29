@@ -29,7 +29,7 @@ DAEMON_PID_FILE = os.path.join(APP_DIR, "daemon.pid")
 DAEMON_LOCK_FILE = os.path.join(APP_DIR, "daemon_start.lock")
 DAEMON_LOG_FILE = os.path.join(APP_DIR, "daemon.log")
 DAEMON_URL = "http://127.0.0.1:18923"
-EXPECTED_DAEMON_VERSION = 18
+EXPECTED_DAEMON_VERSION = 23
 WAKE_LOCK_CMD = "command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock"
 WAKE_UNLOCK_CMD = "command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock"
 MODELS_FILE = os.path.join(APP_DIR, "models.json")
@@ -223,8 +223,35 @@ def write_turn_state(req_id, state):
 
 
 def notify_bg(title, body):
-    """Disabled: avoid invoking Termux:API notifications."""
-    return
+    """Send a non-blocking Termux:API notification when Alerts is set to Termux."""
+    clean_title = str(title or "AGY Pocket").strip()[:80]
+    clean_body = " ".join(str(body or "Reply ready").splitlines()).strip()[:180] or "Reply ready"
+    try:
+        proc = subprocess.Popen(
+            [
+                "termux-notification",
+                "--id", "agy_pocket_bg",
+                "--title", clean_title,
+                "--content", clean_body,
+                "--priority", "high",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            proc.wait(timeout=6.0)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 def set_wake_lock(acquire):
@@ -292,6 +319,11 @@ def fetch_quota():
         print("__AGY_QUOTA__" + json.dumps(out, ensure_ascii=False), flush=True)
 
 
+def _first_line(text):
+    lines = str(text or "").strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
 def list_chats():
     try:
         if not os.path.exists(SUMMARIES_DB):
@@ -317,7 +349,7 @@ def list_chats():
 
         chats = []
         for cid, title, preview, steps, mod_time in rows:
-            label = (title or "").strip() or (preview or "").strip().splitlines()[0]
+            label = (title or "").strip() or _first_line(preview)
             if len(label) > 72:
                 label = label[:72] + "..."
             chats.append({
@@ -368,55 +400,175 @@ def _parse_step_slices(text, offsets_raw, role):
     return out
 
 
+def _clean_user_transcript_text(raw):
+    txt = str(raw or "")
+    m = re.search(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", txt)
+    if m:
+        return m.group(1).strip()
+    txt = re.sub(r"<ADDITIONAL_METADATA>[\s\S]*?</ADDITIONAL_METADATA>", "", txt)
+    txt = re.sub(r"<USER_SETTINGS_CHANGE>[\s\S]*?</USER_SETTINGS_CHANGE>", "", txt)
+    return txt.strip()
+
+
+def _load_messages_from_transcript(cid):
+    """Read complete user/assistant messages from Termux AGY's live transcript.jsonl."""
+    if not cid or not re.match(r"^[a-fA-F0-9-]{8,64}$", cid):
+        return []
+    logs_dir = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs")
+    compact_path = os.path.join(logs_dir, "transcript.jsonl")
+    full_path = os.path.join(logs_dir, "transcript_full.jsonl")
+    if not os.path.isfile(compact_path) and not os.path.isfile(full_path):
+        return []
+    src_path = compact_path if os.path.isfile(compact_path) else full_path
+    entries = []
+    truncated_steps = set()
+    try:
+        with open(src_path, "r", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    obj = json.loads(ln)
+                except Exception:
+                    continue
+                t = obj.get("type")
+                if t not in ("USER_INPUT", "PLANNER_RESPONSE"):
+                    continue
+                if t == "USER_INPUT" and obj.get("source") not in (None, "", "USER_EXPLICIT"):
+                    continue
+                if src_path == compact_path and "content" in (obj.get("truncated_fields") or []):
+                    truncated_steps.add(obj.get("step_index"))
+                entries.append(obj)
+    except Exception:
+        return []
+
+    if truncated_steps and os.path.isfile(full_path):
+        full_map = {}
+        try:
+            with open(full_path, "r", encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    ln = ln.strip()
+                    if not ln:
+                        continue
+                    try:
+                        obj = json.loads(ln)
+                    except Exception:
+                        continue
+                    sidx = obj.get("step_index")
+                    if sidx in truncated_steps and isinstance(obj.get("content"), str):
+                        full_map[sidx] = obj["content"]
+                        if len(full_map) >= len(truncated_steps):
+                            break
+        except Exception:
+            pass
+        if full_map:
+            for obj in entries:
+                if obj.get("step_index") in full_map:
+                    obj["content"] = full_map[obj["step_index"]]
+
+    messages = []
+    for obj in entries:
+        t = obj.get("type")
+        if t == "USER_INPUT":
+            body = _clean_user_transcript_text(obj.get("content") or "")
+            if not body:
+                continue
+            if messages and messages[-1]["role"] == "user":
+                messages[-1]["text"] += "\n\n" + body
+            else:
+                messages.append({"role": "user", "text": body})
+        elif t == "PLANNER_RESPONSE":
+            body = str(obj.get("content") or "").strip()
+            if not body:
+                continue
+            inp = int(obj.get("input_tokens") or 0)
+            out_t = int(obj.get("output_tokens") or 0)
+            cache = int(obj.get("cache_read_tokens") or 0)
+            total = inp + out_t + cache
+            if messages and messages[-1]["role"] == "assistant":
+                messages[-1]["text"] += "\n\n" + body
+                if total:
+                    messages[-1]["usage"] = {
+                        "input": inp,
+                        "output": out_t,
+                        "thinking": 0,
+                        "cacheRead": cache,
+                        "total": total,
+                    }
+                    messages[-1]["tokens"] = total
+            else:
+                msg = {
+                    "role": "assistant",
+                    "text": body,
+                    "status": "done",
+                    "phase": "Termux",
+                }
+                if total:
+                    msg["usage"] = {
+                        "input": inp,
+                        "output": out_t,
+                        "thinking": 0,
+                        "cacheRead": cache,
+                        "total": total,
+                    }
+                    msg["tokens"] = total
+                messages.append(msg)
+    return messages
+
+
 def load_chat(cid):
     try:
-        con = sqlite3.connect(f"file:{SUMMARIES_DB}?mode=ro", uri=True, timeout=5)
-        try:
-            meta = con.execute(
-                "SELECT title, preview, step_count FROM conversation_summaries WHERE conversation_id = ?",
-                (cid,),
-            ).fetchone()
-            fts_rows = con.execute(
-                """
-                SELECT c8, c9, c13, c14
-                FROM conversations_fts_content
-                WHERE c0 = ?
-                ORDER BY c2 ASC, id ASC
-                """,
-                (cid,),
-            ).fetchall()
-        finally:
-            con.close()
-
         title = ""
         preview = ""
         steps = 0
-        if meta:
-            title = (meta[0] or "").strip() or (meta[1] or "").strip().splitlines()[0]
-            preview = (meta[1] or "").strip()
-            steps = int(meta[2] or 0)
+        fts_rows = []
+        if os.path.exists(SUMMARIES_DB):
+            con = sqlite3.connect(f"file:{SUMMARIES_DB}?mode=ro", uri=True, timeout=5)
+            try:
+                meta = con.execute(
+                    "SELECT title, preview, step_count FROM conversation_summaries WHERE conversation_id = ?",
+                    (cid,),
+                ).fetchone()
+                if meta:
+                    title = (meta[0] or "").strip() or _first_line(meta[1])
+                    preview = (meta[1] or "").strip()
+                    steps = int(meta[2] or 0)
+                fts_rows = con.execute(
+                    """
+                    SELECT c8, c9, c13, c14
+                    FROM conversations_fts_content
+                    WHERE c0 = ?
+                    ORDER BY c2 ASC, id ASC
+                    """,
+                    (cid,),
+                ).fetchall()
+            finally:
+                con.close()
 
-        turns = []
-        for u_off, a_off, u_txt, a_txt in fts_rows:
-            turns.extend(_parse_step_slices(u_txt, u_off, "user"))
-            turns.extend(_parse_step_slices(a_txt, a_off, "assistant"))
+        # Prefer live transcript.jsonl because recent Termux chats often have 0 rows in FTS.
+        messages = _load_messages_from_transcript(cid)
+        if not messages and fts_rows:
+            turns = []
+            for u_off, a_off, u_txt, a_txt in fts_rows:
+                turns.extend(_parse_step_slices(u_txt, u_off, "user"))
+                turns.extend(_parse_step_slices(a_txt, a_off, "assistant"))
 
-        turns.sort(key=lambda x: x[0])
+            turns.sort(key=lambda x: x[0])
 
-        # Merge consecutive same-role entries only if separated across chunks without interleaving
-        messages = []
-        for _, role, body in turns:
-            if messages and messages[-1]["role"] == role:
-                messages[-1]["text"] += "\n\n" + body
-            else:
-                msg = {"role": role, "text": body}
-                if role == "assistant":
-                    msg["status"] = "done"
-                    msg["phase"] = "Termux"
-                messages.append(msg)
+            # Merge consecutive same-role entries only if separated across chunks without interleaving
+            for _, role, body in turns:
+                if messages and messages[-1]["role"] == role:
+                    messages[-1]["text"] += "\n\n" + body
+                else:
+                    msg = {"role": role, "text": body}
+                    if role == "assistant":
+                        msg["status"] = "done"
+                        msg["phase"] = "Termux"
+                    messages.append(msg)
 
-        if len(messages) > 50:
-            messages = messages[-50:]
+        if len(messages) > 60:
+            messages = messages[-60:]
         if not messages and preview:
             messages.append({"role": "user", "text": preview})
 
@@ -511,6 +663,107 @@ def _delete_chat_files(cid):
     if os.path.isdir(brain_dir):
         shutil.rmtree(brain_dir, ignore_errors=True)
     return True, ""
+
+
+def purge_chat_pocket(cid="", req_ids=None, attach_paths=None):
+    """Remove all AGY Pocket files/memory for a chat WITHOUT touching Termux DB."""
+    cid = str(cid or "").strip()
+    rids = {str(x).strip() for x in (req_ids or []) if str(x).strip()}
+    safe_rids = {_safe_req_key(r) for r in rids if _safe_req_key(r)}
+
+    try:
+        if _daemon_health(0.4):
+            _daemon_post(
+                "/purge_chat",
+                {"conversationId": cid, "requestIds": list(rids), "attachmentPaths": list(attach_paths or [])},
+                timeout=2.0,
+            )
+    except Exception:
+        pass
+
+    for rid in list(rids):
+        stop_running(rid)
+
+    removed = 0
+    if os.path.isdir(RESP_DIR):
+        for name in list(os.listdir(RESP_DIR)):
+            if not name.endswith(".json"):
+                continue
+            p = os.path.join(RESP_DIR, name)
+            stem = name[:-5]
+            rid_from_name = stem[5:] if stem.startswith("resp_") else ""
+            match = bool(rid_from_name and rid_from_name in safe_rids)
+            if not match and cid:
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and str(data.get("conversationId") or "") == cid:
+                        match = True
+                        if data.get("requestId"):
+                            safe_rids.add(_safe_req_key(data["requestId"]))
+                except Exception:
+                    pass
+            if match:
+                if rid_from_name:
+                    safe_rids.add(rid_from_name)
+                try:
+                    os.remove(p)
+                    removed += 1
+                except OSError:
+                    pass
+
+    for single_path in (RES_FILE, CHAT_DETAIL_FILE):
+        if not os.path.isfile(single_path):
+            continue
+        try:
+            with open(single_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                dcid = str(data.get("conversationId") or "")
+                drid = _safe_req_key(data.get("requestId")) if data.get("requestId") else ""
+                if (cid and dcid == cid) or (drid and drid in safe_rids):
+                    os.remove(single_path)
+                    removed += 1
+        except Exception:
+            pass
+
+    attach_root = os.path.realpath(ATTACH_DIR) + os.sep
+    if os.path.isdir(ATTACH_DIR):
+        for ap in (attach_paths or []):
+            ps = str(ap or "").strip()
+            if not ps:
+                continue
+            try:
+                rp = os.path.realpath(ps)
+                if rp.startswith(attach_root) and os.path.isfile(rp):
+                    os.remove(rp)
+                    removed += 1
+            except OSError:
+                pass
+        if safe_rids:
+            for name in list(os.listdir(ATTACH_DIR)):
+                if not name.startswith("img_"):
+                    continue
+                for rid in safe_rids:
+                    if name.startswith(f"img_{rid}_") or name == f"img_{rid}.jpg":
+                        try:
+                            os.remove(os.path.join(ATTACH_DIR, name))
+                            removed += 1
+                        except OSError:
+                            pass
+                        break
+
+    if os.path.isdir(PIDS_DIR):
+        for rid in safe_rids:
+            pf = os.path.join(PIDS_DIR, f"agy_{rid}.pid")
+            if os.path.isfile(pf):
+                try:
+                    os.remove(pf)
+                    removed += 1
+                except OSError:
+                    pass
+
+    print("__AGY_PURGE__" + json.dumps({"ok": True, "removed": removed}), flush=True)
 
 
 def delete_chat(cid):
@@ -1108,7 +1361,7 @@ def check_alive(req_id_str=""):
         return
 
     if req_id_str and str(cur.get("requestId", "")) != str(req_id_str):
-        print("__AGY_ALIVE__" + json.dumps(cur, ensure_ascii=False), flush=True)
+        print("__AGY_ALIVE__" + json.dumps({"ok": False, "error": "No matching response"}, ensure_ascii=False), flush=True)
         return
 
     if cur.get("status") == "running":
@@ -1163,8 +1416,16 @@ def _daemon_post(path, payload, timeout=None):
 
 
 def daemon_start(quiet=False):
+    # Fast path: if the daemon is already healthy, return immediately without touching lock/disk.
+    cur = _daemon_health(0.45)
+    if cur and cur.get("ok"):
+        if cur.get("version") == EXPECTED_DAEMON_VERSION or cur.get("busy"):
+            if not quiet:
+                print("__AGY_DAEMON__" + json.dumps(cur, ensure_ascii=False), flush=True)
+            return cur
+
     acquired = False
-    deadline = time.time() + 5.0
+    deadline = time.time() + 2.5
     while time.time() < deadline:
         try:
             fd = os.open(DAEMON_LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -1173,13 +1434,23 @@ def daemon_start(quiet=False):
             acquired = True
             break
         except FileExistsError:
+            stale = False
             try:
-                if time.time() - os.path.getmtime(DAEMON_LOCK_FILE) > 15.0:
+                with open(DAEMON_LOCK_FILE, "r", encoding="utf-8") as lf:
+                    lpid = int(lf.read().strip() or 0)
+                if lpid and not _pid_alive(lpid):
+                    stale = True
+                elif time.time() - os.path.getmtime(DAEMON_LOCK_FILE) > 10.0:
+                    stale = True
+            except Exception:
+                stale = True
+            if stale:
+                try:
                     os.remove(DAEMON_LOCK_FILE)
                     continue
-            except OSError:
-                pass
-            time.sleep(0.15)
+                except OSError:
+                    pass
+            time.sleep(0.08)
         except OSError:
             break
     try:
@@ -1193,25 +1464,25 @@ def daemon_start(quiet=False):
 
 
 def _daemon_start_locked(quiet=False):
-    cur = _daemon_health(0.8)
+    cur = _daemon_health(0.5)
     if cur and cur.get("ok"):
-        if cur.get("version") == EXPECTED_DAEMON_VERSION:
+        # Never interrupt a busy daemon on a version mismatch.
+        if cur.get("version") == EXPECTED_DAEMON_VERSION or cur.get("busy"):
             if not quiet:
                 print("__AGY_DAEMON__" + json.dumps(cur, ensure_ascii=False), flush=True)
             return cur
-        if not cur.get("busy"):
-            try:
-                _daemon_post("/shutdown", {}, timeout=1.5)
-            except Exception:
-                pass
-            wait_deadline = time.time() + 4.0
-            while time.time() < wait_deadline and _daemon_health(0.25):
-                time.sleep(0.1)
+        try:
+            _daemon_post("/shutdown", {}, timeout=1.2)
+        except Exception:
+            pass
+        wait_deadline = time.time() + 3.0
+        while time.time() < wait_deadline and _daemon_health(0.2):
+            time.sleep(0.08)
 
     # Clean stale pid if any and wait for socket release
     old_pid = _daemon_pid()
     if old_pid and _pid_alive(old_pid) and _pid_is_daemon(old_pid):
-        _terminate_pid(old_pid, grace=3.0)
+        _terminate_pid(old_pid, grace=2.0)
     try:
         if os.path.isfile(DAEMON_PID_FILE) and not _pid_alive(_daemon_pid()):
             os.remove(DAEMON_PID_FILE)
@@ -1234,23 +1505,21 @@ def _daemon_start_locked(quiet=False):
             close_fds=True,
         )
     except Exception as exc:
-        release_wake_lock_safe()
         out = {"ok": False, "error": f"Daemon launch failed: {exc}"}
         if not quiet:
             print("__AGY_DAEMON__" + json.dumps(out, ensure_ascii=False), flush=True)
         return out
 
-    deadline = time.time() + 12.0
+    deadline = time.time() + 8.0
     while time.time() < deadline:
-        info = _daemon_health(0.5)
+        info = _daemon_health(0.35)
         if info and info.get("ok"):
             if not quiet:
                 print("__AGY_DAEMON__" + json.dumps(info, ensure_ascii=False), flush=True)
             return info
-        time.sleep(0.08)
+        time.sleep(0.05)
 
-    release_wake_lock_safe()
-    out = {"ok": False, "error": "Daemon failed to start within 12s"}
+    out = {"ok": False, "error": "Daemon failed to start within 8s"}
     if not quiet:
         print("__AGY_DAEMON__" + json.dumps(out, ensure_ascii=False), flush=True)
     return out
@@ -1454,8 +1723,6 @@ def update_cli():
 
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "chat"
-    if action in ("chat", "daemon_start"):
-        cleanup_stale_files()
     if action == "stop":
         target_req = sys.argv[2] if len(sys.argv) > 2 else ""
         try:
@@ -1526,6 +1793,21 @@ def main():
     if action == "delete_chat" and len(sys.argv) > 2:
         delete_chat(sys.argv[2])
         return
+    if action == "purge_chat":
+        payload = {}
+        if len(sys.argv) > 3 and sys.argv[2] == "--b64":
+            try:
+                payload = json.loads(base64.b64decode(sys.argv[3]).decode("utf-8"))
+            except Exception:
+                payload = {}
+        elif len(sys.argv) > 2:
+            payload = {"conversationId": sys.argv[2]}
+        purge_chat_pocket(
+            cid=payload.get("conversationId") or "",
+            req_ids=payload.get("requestIds") or [],
+            attach_paths=payload.get("attachmentPaths") or [],
+        )
+        return
     if action == "rename_chat" and len(sys.argv) > 3:
         if sys.argv[3] == "--b64" and len(sys.argv) > 4:
             rename_chat(sys.argv[2], sys.argv[4], is_b64=True)
@@ -1564,10 +1846,11 @@ def main():
             os.remove(req_path)
         except OSError:
             pass
-    if req.get("engineMode") == "daemon":
+    # Always route chat through the single persistent Fast ACP daemon.
+    want_wait = bool(req.get("wait"))
+    for attempt in range(2):
         info = daemon_start(quiet=True)
         if info and info.get("ok"):
-            want_wait = bool(req.get("wait"))
             try:
                 res = _daemon_post("/chat", {**req, "wait": want_wait}, timeout=None if want_wait else 20)
                 if res and res.get("ok"):
@@ -1578,7 +1861,10 @@ def main():
                         print("__AGY_DAEMON_ACCEPTED__" + json.dumps({"ok": True, "daemon": info}, ensure_ascii=False), flush=True)
                         return
             except Exception:
-                pass
+                if attempt == 0:
+                    time.sleep(0.25)
+                    continue
+    # Emergency fallback only if the ACP daemon genuinely failed to launch.
     run_chat(req)
 
 

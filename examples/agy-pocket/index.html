@@ -1416,7 +1416,7 @@
             <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
         </button>
-        <button class="icon-btn" id="btnPower" title="Start Daemon & wake lock" aria-label="Start Daemon" aria-pressed="false">
+        <button class="icon-btn" id="btnPower" title="Start AGY" aria-label="Start AGY" aria-pressed="false">
           <svg id="powerIconPlay" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>
           </svg>
@@ -1491,69 +1491,32 @@
     <div class="sheet">
       <div class="drag-handle"></div>
       <div class="sheet-title-row">
-        <h2 class="sheet-title">Model & Settings</h2>
-        <button class="mini-btn" id="btnSyncModels">Refresh Models</button>
+        <h2 class="sheet-title">Settings</h2>
+        <button class="mini-btn" id="btnSyncModels">Refresh</button>
       </div>
 
       <div class="sheet-body">
         <div class="setting-group">
-          <span class="setting-label">Model Family</span>
+          <span class="setting-label">Model</span>
           <div class="seg-row" id="modelOptions"></div>
         </div>
 
         <div class="setting-group">
           <span class="setting-label">
-            <span>Thinking Level</span>
+            <span>Thinking</span>
             <span class="setting-hint" id="effortHint"></span>
           </span>
           <div class="seg-row" id="effortOptions"></div>
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">
-            <span>Engine Mode</span>
-            <span class="setting-hint" id="daemonHint"></span>
-          </span>
-          <div class="seg-row" id="engineOptions"></div>
-        </div>
-
-        <div class="setting-group">
-          <span class="setting-label">
-            <span>Daemon &amp; Wake Lock</span>
-            <span class="setting-hint" id="daemonControlHint"></span>
-          </span>
-          <div class="seg-row">
-            <button class="mini-btn accent" id="btnDaemonStart" type="button" style="padding:10px 14px;font-size:12.5px;">Start &amp; Wake Lock</button>
-            <button class="mini-btn danger" id="btnDaemonStop" type="button" style="padding:10px 14px;font-size:12.5px;">Stop &amp; Unlock</button>
-            <button class="mini-btn" id="btnPowerExit" type="button" style="padding:10px 14px;font-size:12.5px;">Power Off App</button>
-          </div>
-        </div>
-
-        <div class="setting-group">
-          <span class="setting-label">
-            <span>Parallel Chats</span>
-            <span class="setting-hint" id="parallelHint"></span>
-          </span>
-          <div class="seg-row" id="parallelOptions"></div>
-        </div>
-
-        <div class="setting-group">
-          <span class="setting-label">Background Reply Alert</span>
+          <span class="setting-label">Alerts</span>
           <div class="seg-row" id="notifyOptions"></div>
         </div>
 
-        <div class="setting-group">
+        <div class="setting-group" style="margin-bottom:4px;">
           <span class="setting-label">Working Folder</span>
           <input class="well-input" id="cwdInput" type="text" placeholder="/sdcard/Download" />
-        </div>
-
-        <div class="setting-group">
-          <span class="setting-label">
-            <span>Slash Commands</span>
-            <span class="setting-hint">Tap to run</span>
-          </span>
-          <div class="seg-row" id="slashCmdList"></div>
-          <div id="slashCmdDesc" style="margin-top:8px;font-size:12px;color:var(--dim);line-height:1.5;"></div>
         </div>
       </div>
     </div>
@@ -1622,7 +1585,7 @@
     const bridge = window.Android || window.MiniApp || null;
     const APP_DIR = (bridge && typeof bridge.getAppDir === "function" && bridge.getAppDir()) || "/sdcard/Download/MiniApps/Apps/agy-pocket";
     const DAEMON_URL = "http://127.0.0.1:18923";
-    const EXPECTED_DAEMON_VERSION = 18;
+    const EXPECTED_DAEMON_VERSION = 23;
     const ENV_PREFIX = "export PATH=/data/data/com.termux/files/usr/bin:/data/data/com.termux/files/home/.gemini/antigravity-cli/bin:$PATH PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home TMPDIR=/data/data/com.termux/files/usr/tmp SSL_CERT_FILE=/data/data/com.termux/files/usr/etc/tls/cert.pem TERMUX_VERSION=0.118.3;";
 
     const MODEL_FAMILIES = [
@@ -1676,8 +1639,6 @@
         model: "gemini-4-hydrogen-high",
         effort: "high",
         agentMode: "safe",
-        engineMode: "standard",
-        maxParallel: 2,
         showTrace: false,
         notifyDone: true,
         cwd: "/sdcard/Download"
@@ -1685,6 +1646,7 @@
       threads: loadJson("threads", []),
       termuxChats: loadJson("termux_chats_cache", []),
       pinnedCids: loadJson("pinned_cids", []),
+      remoteCommands: loadJson("remote_commands_cache", []),
       quotaCache: loadJson("quota_cache", null),
       activeId: localStorage.getItem("active_thread_id") || "",
       activeRuns: loadJson("active_runs", []),
@@ -1692,10 +1654,11 @@
       daemonInfo: null,
       daemonStatus: "unknown",
       daemonAction: "",
+      daemonUserStopped: false,
+      daemonLastAutoStartAt: 0,
       daemonFailures: 0,
       daemonProbeSeq: 0,
       daemonLastOkAt: 0,
-      daemonTimer: null,
       quotaLoading: false,
       queue: [],
       pendingImages: [],
@@ -1706,7 +1669,7 @@
       lastStreamRenderKey: ""
     };
 
-    // Migrate legacy single pending_req & default maxParallel cleanly
+    // Migrate legacy single pending_req cleanly
     if (!Array.isArray(state.activeRuns)) state.activeRuns = [];
     if (!state.activeRuns.length) {
       const legacyReq = loadJson("pending_req", null);
@@ -1714,7 +1677,6 @@
         state.activeRuns.push(legacyReq);
       }
     }
-    if (!state.prefs.maxParallel) state.prefs.maxParallel = 2;
 
     // Migrate old saved prefs cleanly
     if (!state.prefs.family) {
@@ -1854,10 +1816,11 @@
         const msgs = state.threads[i]?.messages;
         if (!Array.isArray(msgs)) continue;
         for (const m of msgs) {
-          if (m.thoughts && m.thoughts.length > 2000) m.thoughts = m.thoughts.slice(0, 2000) + "...";
+          if (m.thoughts && m.thoughts.length > 1200) m.thoughts = m.thoughts.slice(0, 1200) + "...";
           if (Array.isArray(m.trace)) {
+            if (m.trace.length > 20) m.trace = m.trace.slice(-20);
             for (const tr of m.trace) {
-              if (tr.output && tr.output.length > 240) tr.output = tr.output.slice(0, 240) + "...";
+              if (tr.output && tr.output.length > 180) tr.output = tr.output.slice(0, 180) + "...";
             }
           }
         }
@@ -1888,7 +1851,7 @@
     }
 
     function getMaxParallel() {
-      return Math.max(1, Math.min(3, Number(state.prefs.maxParallel || 2)));
+      return 6;
     }
 
     function getRunForThread(threadId) {
@@ -2010,7 +1973,7 @@
         const fenceCount = (normalized.match(/^```/gm) || []).length;
         if (fenceCount % 2 === 1) normalized += "\n```";
       }
-      const text = normalized.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const text = normalized.replace(/```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
         const idx = blocks.length;
         blocks.push({ lang: lang || "code", code: code.replace(/\n$/, "") });
         return `\u0000CB_${idx}\u0000`;
@@ -2098,32 +2061,7 @@
     }
 
     function renderDaemonHint() {
-      const dHint = document.getElementById("daemonHint");
-      const cHint = document.getElementById("daemonControlHint");
-      const st = state.daemonStatus;
-      const busy = Boolean(state.daemonAction) || st === "starting" || st === "stopping";
-      let hint = "";
-      if (busy) {
-        hint = (state.daemonAction === "stopping" || st === "stopping") ? "Releasing wake lock..." : "Acquiring wake lock...";
-      } else if (st === "running" && state.daemonInfo?.ok) {
-        const bCnt = state.daemonInfo.busyCount || 0;
-        const wCnt = state.daemonInfo.workerCount || 1;
-        const lockTxt = state.daemonInfo.wakeLock === false ? " · no wake lock" : " · wake lock";
-        hint = bCnt > 0
-          ? `Warm · ${bCnt} active · ${wCnt} slots${lockTxt}`
-          : `Warm · PID ${state.daemonInfo.acpPid || state.daemonInfo.pid}${lockTxt}`;
-      } else if (st === "stopped") {
-        hint = state.prefs.engineMode === "daemon" ? "Stopped · tap Start" : "Off · standard mode";
-      } else {
-        hint = "Checking...";
-      }
-      if (dHint) dHint.textContent = hint;
-      if (cHint) cHint.textContent = hint;
-      const startBtn = document.getElementById("btnDaemonStart");
-      const stopBtn = document.getElementById("btnDaemonStop");
-      const canRun = Boolean(bridge && typeof bridge.runTermuxAsync === "function");
-      if (startBtn) startBtn.disabled = !canRun || busy;
-      if (stopBtn) stopBtn.disabled = !canRun || busy;
+      // Engine & daemon controls live quietly in the background now.
     }
 
     function updateStatusUI(phaseText) {
@@ -2176,8 +2114,8 @@
         powerBtn.setAttribute("aria-busy", daemonBusy ? "true" : "false");
         powerBtn.setAttribute("aria-pressed", daemonRunning ? "true" : "false");
         const tip = daemonBusy
-          ? (daemonStopping ? "Stopping daemon & releasing wake lock..." : "Starting daemon & acquiring wake lock...")
-          : (daemonRunning ? "Stop Daemon & release wake lock" : "Start Daemon & wake lock");
+          ? (daemonStopping ? "Stopping AGY..." : "Starting AGY...")
+          : (daemonRunning ? "Stop AGY & close" : "Start AGY");
         powerBtn.title = tip;
         powerBtn.setAttribute("aria-label", tip);
       }
@@ -2186,7 +2124,6 @@
       const pinPrefix = isThreadPinned(t) ? "📌 " : "";
       document.getElementById("headerTitle").textContent = pinPrefix + (t.title || "AGY Pocket");
 
-      const engTag = state.prefs.engineMode === "daemon" ? " ⚡" : "";
       const bgTag = bgRunningCount > 0 ? ` · ${bgRunningCount} running in bg` : "";
       const effectivePhase = phaseText || (activeRunning ? t.messages[t.messages.length - 1]?.phase : "");
       if (effectivePhase) {
@@ -2194,18 +2131,18 @@
       } else if (!bridge) {
         sub.textContent = "Preview mode · Open in MiniApp Runner";
       } else if (daemonStarting) {
-        sub.textContent = "Starting daemon · Acquiring wake lock...";
+        sub.textContent = "Starting...";
       } else if (daemonStopping) {
-        sub.textContent = "Stopping daemon · Releasing wake lock...";
+        sub.textContent = "Stopping...";
       } else if (daemonRunning) {
-        const lockNote = state.daemonInfo?.wakeLock === false ? "No wake lock" : "Termux active";
-        sub.textContent = `Daemon on · ${lockNote}${engTag}${bgTag}`;
+        sub.textContent = `Ready · ${fam.label} (${state.prefs.effort})${bgTag}`;
       } else if (daemonStopped) {
-        sub.textContent = `Daemon off · ${fam.label} (${state.prefs.effort})${engTag}${bgTag}`;
+        sub.textContent = state.daemonUserStopped
+          ? `Paused · ${fam.label} (${state.prefs.effort})${bgTag}`
+          : `Reconnecting...${bgTag}`;
       } else {
-        sub.textContent = `Checking Termux daemon...${engTag}`;
+        sub.textContent = "Connecting...";
       }
-      renderDaemonHint();
     }
 
     function buildTraceHtml(m) {
@@ -2302,8 +2239,16 @@
         ? `<div class="meta-row">${metaParts.map(x => `<span>${x}</span>`).join("<span>·</span>")}${toolsHtml}${copyAction}</div>`
         : "";
 
+      const traceArr = m.trace || [];
+      let traceActive = 0;
+      let traceErr = 0;
+      for (let ti = 0; ti < traceArr.length; ti++) {
+        const ts = traceArr[ti]?.state;
+        if (ts === "ACTIVE") traceActive++;
+        else if (ts === "ERROR" || ts === "FAILED") traceErr++;
+      }
       const traceSig = state.prefs.showTrace
-        ? `1|${m.status}|${(m.thoughts || "").length}|${(m.trace || []).length}|${JSON.stringify(m.usage || {})}|${m.trace?.length ? `${m.trace[m.trace.length - 1].state}:${m.trace[m.trace.length - 1].count || 1}:${(m.trace[m.trace.length - 1].output || "").length}:${m.trace[m.trace.length - 1].duration ?? ""}` : ""}`
+        ? `1|${m.status}|${(m.thoughts || "").length}|${traceArr.length}|A${traceActive}|E${traceErr}|${JSON.stringify(m.usage || {})}|${traceArr.length ? `${traceArr[traceArr.length - 1].state}:${traceArr[traceArr.length - 1].count || 1}:${(traceArr[traceArr.length - 1].output || "").length}:${traceArr[traceArr.length - 1].duration ?? ""}` : ""}`
         : "0";
       const stepsSig = JSON.stringify(m.steps || []);
       const bodySig = m.text
@@ -2369,6 +2314,19 @@
       }).join("");
 
       state.lastStreamRenderKey = `${t.id}:${t.messages.length}`;
+      const lastIdx = t.messages.length - 1;
+      const lastMsg = t.messages[lastIdx];
+      if (lastMsg && lastMsg.role === "assistant") {
+        const lastNode = stream.querySelector(`.msg.assistant[data-msg-idx="${lastIdx}"]`);
+        if (lastNode) {
+          const s = computeAssistantSlots(lastMsg, lastIdx);
+          lastNode._sigTrace = s.traceSig;
+          lastNode._sigSteps = s.stepsSig;
+          lastNode._sigBody = s.bodySig;
+          lastNode._sigErr = s.errSig;
+          lastNode._sigMeta = s.metaSig;
+        }
+      }
       if (window.scrollY <= 16) document.querySelector("header")?.classList.remove("is-hidden");
       updateStatusUI(isThreadRunning(t.id) ? t.messages[t.messages.length - 1]?.phase : "");
       if (animateNew) {
@@ -2446,11 +2404,11 @@
       }
     }
 
-    function syncKeepAlive(active) {
+    function disableKeepAliveIfOn() {
       try {
-        if (bridge && typeof bridge.setKeepAlive === "function") {
-          bridge.setKeepAlive(Boolean(active && getNotifyMode() === "runner"));
-        }
+        if (!bridge || typeof bridge.setKeepAlive !== "function") return;
+        const alreadyOn = typeof bridge.isKeepAliveEnabled !== "function" || bridge.isKeepAliveEnabled();
+        if (alreadyOn) bridge.setKeepAlive(false);
       } catch {}
     }
 
@@ -2472,23 +2430,21 @@
 
     async function probeAlive(reqId, applyFn) {
       if (!reqId) return;
-      if (state.prefs.engineMode === "daemon") {
-        try {
-          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-          const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1400) : 0;
-          const r = await fetch(`${DAEMON_URL}/state?requestId=${encodeURIComponent(reqId)}`, {
-            signal: ctrl ? ctrl.signal : undefined
-          });
-          if (tmr) clearTimeout(tmr);
-          if (r.ok) {
-            const data = await r.json();
-            if (data?.ok && data.state && String(data.state.requestId) === String(reqId)) {
-              if (applyFn) applyFn(data.state);
-              return;
-            }
+      try {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1400) : 0;
+        const r = await fetch(`${DAEMON_URL}/state?requestId=${encodeURIComponent(reqId)}`, {
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        if (tmr) clearTimeout(tmr);
+        if (r.ok) {
+          const data = await r.json();
+          if (data?.ok && data.state && String(data.state.requestId) === String(reqId)) {
+            if (applyFn) applyFn(data.state);
+            return;
           }
-        } catch {}
-      }
+        }
+      } catch {}
       if (!bridge || typeof bridge.runTermuxAsync !== "function") return;
       bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" check_alive ${reqId}`).then((res) => {
         const out = typeof res === "string" ? res : (res?.stdout || "");
@@ -2508,7 +2464,6 @@
       clearInterval(state.timerTick);
       state.pollTimer = null;
       state.timerTick = null;
-      syncKeepAlive(false);
     }
 
     function drainQueue() {
@@ -2639,7 +2594,6 @@
 
     function ensureMultiPoller() {
       if (!state.activeRuns.length) return;
-      syncKeepAlive(true);
 
       const now = Date.now();
       for (const run of state.activeRuns) {
@@ -2681,18 +2635,22 @@
 
       if (!state.pollTimer) {
         let httpInFlight = false;
+        let lastHiddenPollAt = 0;
         state.pollTimer = setInterval(async () => {
-          if (document.hidden || !state.activeRuns.length) return;
+          if (!state.activeRuns.length) return;
+          const nowLoop = Date.now();
+          if (document.hidden && (nowLoop - lastHiddenPollAt) < 1800) return;
+          if (document.hidden) lastHiddenPollAt = nowLoop;
           const netRuns = state.activeRuns.filter(r => !r.isLocal);
           if (!netRuns.length) return;
 
           const handledIds = new Set();
-          if ((state.prefs.engineMode === "daemon" || state.daemonStatus === "running") && !httpInFlight) {
+          if (!httpInFlight) {
             httpInFlight = true;
             try {
               const idsParam = netRuns.map(r => r.reqId).join(",");
               const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-              const tmr = ctrl ? setTimeout(() => ctrl.abort(), 2500) : 0;
+              const tmr = ctrl ? setTimeout(() => ctrl.abort(), 2200) : 0;
               const r = await fetch(`${DAEMON_URL}/states?requestIds=${encodeURIComponent(idsParam)}`, {
                 signal: ctrl ? ctrl.signal : undefined
               });
@@ -2706,6 +2664,12 @@
                     handledIds.add(String(run.reqId));
                     applyRunSnapshot(stObj);
                   }
+                }
+                if (state.daemonStatus !== "running") {
+                  state.daemonStatus = "running";
+                  state.daemonFailures = 0;
+                  state.daemonLastOkAt = Date.now();
+                  updateStatusUI();
                 }
               }
             } catch {} finally {
@@ -2743,7 +2707,7 @@
       { cmd: "/model", aliases: ["/models", "/effort"], desc: "Open model, effort & settings", run: () => openSheet("settingsSheet") },
       { cmd: "/usage", aliases: ["/quota"], desc: "View 5-hour & weekly account quota", run: () => openSheet("quotaSheet") },
       { cmd: "/context", aliases: ["/tokens"], desc: "View session context & token telemetry", run: () => openSheet("usageSheet") },
-      { cmd: "/compact", aliases: [], desc: "Compact conversation history & free context", remote: true, run: () => sendPrompt("/compact", true) },
+      { cmd: "/compact", aliases: [], desc: "Compact conversation history & free context", remote: true, instant: true, run: () => sendPrompt("/compact", true) },
       { cmd: "/btw", aliases: ["/aside"], desc: "Quick side question without stopping active run", run: () => prefillSlashCommand("/btw ") },
       { cmd: "/thoughts", aliases: ["/trace"], desc: "Toggle step trace & tools (Ctrl+O)", run: () => toggleTrace() },
       { cmd: "/shot", aliases: ["/screenshot"], desc: "Attach latest screenshot from Screenshots", run: () => attachLatestScreenshot() },
@@ -2751,6 +2715,77 @@
       { cmd: "/update", aliases: [], desc: "Update local AGY CLI (agy update -y)", run: () => runCliUpdate() },
       { cmd: "/off", aliases: ["/exit", "/quit"], desc: "Stop daemon & all background AGY tasks", run: () => powerOffAll() },
     ];
+
+    function setRemoteCommands(cmds) {
+      if (!Array.isArray(cmds)) return;
+      const norm = cmds
+        .filter(c => c && c.cmd)
+        .map(c => ({
+          cmd: String(c.cmd).startsWith("/") ? String(c.cmd) : `/${c.cmd}`,
+          desc: String(c.desc || "").trim(),
+          remote: true,
+        }));
+      if (!norm.length) return;
+      const prevSig = (state.remoteCommands || []).map(c => `${c.cmd}:${c.desc}`).join("|");
+      const nextSig = norm.map(c => `${c.cmd}:${c.desc}`).join("|");
+      if (prevSig === nextSig) return;
+      state.remoteCommands = norm;
+      try { localStorage.setItem("remote_commands_cache", JSON.stringify(norm)); } catch {}
+      _lastSlashSig = "";
+    }
+
+    function loadCachedCommandsFromDisk() {
+      try {
+        const raw = readBridgeFile("commands.json");
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed?.ok && Array.isArray(parsed.commands)) {
+          setRemoteCommands(parsed.commands);
+        }
+      } catch {}
+    }
+
+    async function syncCommandsFromDaemon() {
+      try {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tmr = ctrl ? setTimeout(() => ctrl.abort(), 1400) : 0;
+        const r = await fetch(`${DAEMON_URL}/commands`, {
+          cache: "no-store",
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        if (tmr) clearTimeout(tmr);
+        if (!r.ok) return;
+        const data = await r.json();
+        if (data?.ok && Array.isArray(data.commands) && data.commands.length) {
+          setRemoteCommands(data.commands);
+        }
+      } catch {}
+    }
+
+    function getAllSlashCommands() {
+      const seen = new Set();
+      const out = [];
+      for (const c of SLASH_COMMANDS) {
+        out.push(c);
+        seen.add(c.cmd.toLowerCase());
+        for (const a of (c.aliases || [])) seen.add(a.toLowerCase());
+      }
+      for (const rc of (state.remoteCommands || [])) {
+        const key = String(rc.cmd || "").toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const instant = key === "/compact";
+        out.push({
+          cmd: rc.cmd,
+          aliases: [],
+          desc: rc.desc || "AGY command",
+          remote: true,
+          instant,
+          run: () => instant ? sendPrompt(rc.cmd, true) : prefillSlashCommand(`${rc.cmd} `),
+        });
+      }
+      return out;
+    }
 
     function handleLocalSlashCommand(raw, allowRemote = false) {
       const trimmed = raw.trim();
@@ -2766,7 +2801,7 @@
         return true;
       }
       const cmd = trimmed.toLowerCase();
-      const hit = SLASH_COMMANDS.find(c => c.cmd === cmd || (c.aliases || []).includes(cmd));
+      const hit = getAllSlashCommands().find(c => c.cmd.toLowerCase() === cmd || (c.aliases || []).some(a => a.toLowerCase() === cmd));
       if (!hit || (hit.remote && !allowRemote)) return false;
       hit.run();
       return true;
@@ -3009,8 +3044,8 @@
         return;
       }
       const q = trimmed.toLowerCase();
-      const matches = SLASH_COMMANDS.filter(c =>
-        c.cmd.startsWith(q) || (c.aliases || []).some(a => a.startsWith(q))
+      const matches = getAllSlashCommands().filter(c =>
+        c.cmd.toLowerCase().startsWith(q) || (c.aliases || []).some(a => a.toLowerCase().startsWith(q))
       );
       if (!matches.length) {
         if (_lastSlashSig !== "") {
@@ -3177,7 +3212,7 @@
         userMsg.thumbs = attached.map(im => ({ thumbUrl: im.thumbUrl || "", imageName: im.name || "Image" }));
       }
       t.messages.push(userMsg);
-      const assistantMsg = { role: "assistant", text: "", thoughts: "", status: "running", basePhase: "Waking Termux...", phase: "Waking Termux...", tools: [], steps: [], usage: {}, duration: 0, tokens: 0 };
+      const assistantMsg = { role: "assistant", text: "", thoughts: "", status: "running", basePhase: "Starting...", phase: "Starting...", tools: [], steps: [], usage: {}, duration: 0, tokens: 0 };
       t.messages.push(assistantMsg);
       t.updatedAt = Date.now();
 
@@ -3191,11 +3226,11 @@
       }
 
       const reqId = nextUniqueReqId();
+      assistantMsg.reqId = reqId;
       const started = Date.now();
       state.activeRuns.push({ reqId, threadId: t.id, started, lastChangeAt: started, lastProbeAt: started });
       saveThreads();
       saveActiveRuns();
-      syncKeepAlive(true);
 
       if (t.id === state.activeId) renderStream(true);
       else updateStatusUI();
@@ -3209,7 +3244,6 @@
         conversationId: t.conversationId || "",
         model: state.prefs.model,
         effort: state.prefs.effort,
-        engineMode: state.prefs.engineMode || "standard",
         maxParallel: getMaxParallel(),
         notifyMode: getNotifyMode(),
         notifyDone: getNotifyMode() !== "off",
@@ -3291,32 +3325,35 @@
         }
       };
 
-      if (state.prefs.engineMode === "daemon") {
-        const daemonPayloadJson = JSON.stringify(
-          uploadList.length ? { ...basePayload, attachments: uploadList } : basePayload
-        );
-        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : 0;
-        fetch(`${DAEMON_URL}/chat`, {
-          method: "POST",
-          body: daemonPayloadJson,
-          signal: ctrl ? ctrl.signal : undefined
-        }).then(async (r) => {
-          if (abortTimer) clearTimeout(abortTimer);
-          if (!r.ok) throw new Error("Daemon HTTP " + r.status);
-          const data = await r.json();
-          if (data && data.state) {
-            applyRunSnapshot(data.state);
-          } else if (!data || !data.accepted) {
-            throw new Error("Invalid daemon response");
-          }
-        }).catch(() => {
-          if (abortTimer) clearTimeout(abortTimer);
-          if (getRunForReq(reqId)) runViaTermuxBridge();
-        });
-      } else {
-        runViaTermuxBridge();
-      }
+      state.daemonUserStopped = false;
+      const daemonPayloadJson = JSON.stringify(
+        uploadList.length ? { ...basePayload, attachments: uploadList } : basePayload
+      );
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : 0;
+      fetch(`${DAEMON_URL}/chat`, {
+        method: "POST",
+        body: daemonPayloadJson,
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(async (r) => {
+        if (abortTimer) clearTimeout(abortTimer);
+        if (!r.ok) throw new Error("Daemon HTTP " + r.status);
+        const data = await r.json();
+        if (state.daemonStatus !== "running") {
+          state.daemonStatus = "running";
+          state.daemonFailures = 0;
+          state.daemonLastOkAt = Date.now();
+          updateStatusUI();
+        }
+        if (data && data.state) {
+          applyRunSnapshot(data.state);
+        } else if (!data || !data.accepted) {
+          throw new Error("Invalid daemon response");
+        }
+      }).catch(() => {
+        if (abortTimer) clearTimeout(abortTimer);
+        if (getRunForReq(reqId)) runViaTermuxBridge();
+      });
     }
 
     function stopGeneration() {
@@ -3326,16 +3363,16 @@
       state.activeRuns = state.activeRuns.filter(r => String(r.reqId) !== String(run.reqId));
       saveActiveRuns();
       stopMultiPollerIfIdle();
-      if (state.prefs.engineMode === "daemon") {
+      if (!run.isLocal) {
         fetch(`${DAEMON_URL}/stop`, {
           method: "POST",
           body: JSON.stringify({ requestId: run.reqId })
         }).catch(() => {});
-      }
-      if (bridge) {
-        const stopCmd = `${ENV_PREFIX} python3 "${APP_DIR}/worker.py" stop ${run.reqId}`;
-        if (typeof bridge.runTermuxAsync === "function") bridge.runTermuxAsync(stopCmd).catch(() => {});
-        else if (typeof bridge.runTermux === "function") bridge.runTermux(stopCmd);
+        if (bridge) {
+          const stopCmd = `${ENV_PREFIX} python3 "${APP_DIR}/worker.py" stop ${run.reqId}`;
+          if (typeof bridge.runTermuxAsync === "function") bridge.runTermuxAsync(stopCmd).catch(() => {});
+          else if (typeof bridge.runTermux === "function") bridge.runTermux(stopCmd);
+        }
       }
       const last = t.messages[t.messages.length - 1];
       if (last && last.role === "assistant" && last.status === "running") {
@@ -3388,58 +3425,23 @@
         <button class="seg-btn ${fam.key === f.key ? "active" : ""}" data-family="${f.key}">${escHtml(f.label)}</button>
       `).join("");
 
-      document.getElementById("effortHint").textContent = (fam.key === "gptoss" || fam.fixed) ? `Fixed · ${state.prefs.model}` : `Using ${state.prefs.model}`;
+      document.getElementById("effortHint").textContent = (fam.key === "gptoss" || fam.fixed) ? "Fixed" : "";
       document.getElementById("effortOptions").innerHTML = EFFORT_ORDER.map(e => {
         const supported = fam.efforts.includes(e);
         return `<button class="seg-btn ${state.prefs.effort === e ? "active" : ""} ${!supported ? "disabled" : ""}" data-effort="${e}">${EFFORT_LABELS[e] || e}</button>`;
       }).join("");
 
-      const eng = state.prefs.engineMode || "standard";
-      const engines = [
-        { id: "standard", label: "Standard (Stable)" },
-        { id: "daemon", label: "Fast Daemon (ACP ⚡)" }
-      ];
-      document.getElementById("engineOptions").innerHTML = engines.map(en => `
-        <button class="seg-btn ${eng === en.id ? "active" : ""}" data-engine="${en.id}">${en.label}</button>
-      `).join("");
-      renderDaemonHint();
-
-      const maxPar = getMaxParallel();
-      const parOpts = [
-        { id: 1, label: "1 (Single)" },
-        { id: 2, label: "2 Parallel ⚡" },
-        { id: 3, label: "3 Max" }
-      ];
-      const parBox = document.getElementById("parallelOptions");
-      if (parBox) {
-        parBox.innerHTML = parOpts.map(o => `
-          <button class="seg-btn ${maxPar === o.id ? "active" : ""}" data-parallel="${o.id}">${o.label}</button>
-        `).join("");
-      }
-      const pHint = document.getElementById("parallelHint");
-      if (pHint) {
-        pHint.textContent = maxPar === 1 ? "One chat at a time" : `Up to ${maxPar} isolated chats · Shared quota`;
-      }
-
       const nMode = getNotifyMode();
       const notifOpts = [
-        { id: "runner", label: "Runner Alert" },
-        { id: "termux", label: "Termux API" },
-        { id: "off", label: "Silent" }
+        { id: "runner", label: "Runner" },
+        { id: "termux", label: "Termux" },
+        { id: "off", label: "Off" }
       ];
       document.getElementById("notifyOptions").innerHTML = notifOpts.map(o => `
         <button class="seg-btn ${nMode === o.id ? "active" : ""}" data-notify="${o.id}">${o.label}</button>
       `).join("");
 
       document.getElementById("cwdInput").value = state.prefs.cwd || "";
-
-      document.getElementById("slashCmdList").innerHTML = SLASH_COMMANDS.map(c =>
-        `<button class="seg-btn" data-slash="${escHtml(c.cmd)}">${escHtml(c.cmd)}</button>`
-      ).join("");
-      document.getElementById("slashCmdDesc").innerHTML = SLASH_COMMANDS.map(c => {
-        const allNames = [c.cmd, ...(c.aliases || [])].map(x => `<code>${escHtml(x)}</code>`).join(", ");
-        return `<div>${allNames} — ${escHtml(c.desc)}</div>`;
-      }).join("");
     }
 
     function renderUsageSheet() {
@@ -3539,9 +3541,11 @@
       try {
         const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" quota`);
         const out = typeof res === "string" ? res : (res?.stdout || "");
-        let raw = readBridgeFile("quota.json");
-        if (!raw && out.includes("__AGY_QUOTA__")) {
+        let raw = "";
+        if (out.includes("__AGY_QUOTA__")) {
           raw = out.split("__AGY_QUOTA__").pop().trim().split("\n")[0];
+        } else {
+          raw = readBridgeFile("quota.json");
         }
         if (raw) {
           const parsed = JSON.parse(raw);
@@ -3669,7 +3673,7 @@
               <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>
             </svg>
           </button>
-          <button class="mini-btn" data-ask-del="${idAttr === "cid" ? "t_" : ""}${escVal}">Del</button>
+          <button class="mini-btn" data-ask-del="${idAttr === "cid" ? "termux_" : ""}${escVal}">Del</button>
         </div>`;
     }
 
@@ -3709,9 +3713,8 @@
           const liveBadge = runningHere ? `<span class="thread-live-badge">● LIVE</span>` : "";
           const delHtml = `
             <div class="del-ask">
-              <button class="mini-btn" data-keep-thread="${t.id}">Keep</button>
-              <button class="mini-btn" data-hide-thread="${t.id}" title="Remove from Pocket only">Hide</button>
-              <button class="mini-btn danger" data-del-thread="${t.id}" title="Delete from Pocket & Termux">Forever</button>
+              <button class="mini-btn" data-keep-thread="${escHtml(t.id)}">Keep</button>
+              <button class="mini-btn danger" data-del-thread="${escHtml(t.id)}" title="Delete from AGY Pocket (kept in Termux)">Delete</button>
             </div>`;
           return `
             <div class="thread-item ${pinned ? "pinned" : ""} ${t.id === state.activeId ? "active" : ""}" data-thread="${t.id}">
@@ -3744,7 +3747,7 @@
         return;
       }
       box.innerHTML = filteredTermux.map(c => {
-        const isDel = state.confirmDeleteId === "t_" + c.id;
+        const isDel = state.confirmDeleteId === "termux_" + c.id;
         const pinned = isCidPinned(c.id);
         const delHtml = `
           <div class="del-ask">
@@ -3766,9 +3769,11 @@
       if (!bridge) return showToast("MiniApp Runner required");
       document.getElementById("threadList").innerHTML = `<p style="color:var(--muted);font-size:13px;">Loading Termux AGY chats...</p>`;
       const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" list_chats`);
-      let raw = readBridgeFile("termux_chats.json");
-      if (!raw && res?.stdout?.includes("__AGY_CHATS__")) {
+      let raw = "";
+      if (res?.stdout?.includes("__AGY_CHATS__")) {
         raw = res.stdout.split("__AGY_CHATS__").pop().trim().split("\n")[0];
+      } else {
+        raw = readBridgeFile("termux_chats.json");
       }
       if (raw) {
         try {
@@ -3789,13 +3794,21 @@
       if (!bridge) return;
       showToast("Syncing conversation...");
       const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" load_chat "${cid}"`);
-      let raw = readBridgeFile("termux_chat_detail.json");
-      if (!raw && res?.stdout?.includes("__AGY_CHAT_DETAIL__")) {
+      let raw = "";
+      if (res?.stdout?.includes("__AGY_CHAT_DETAIL__")) {
         raw = res.stdout.split("__AGY_CHAT_DETAIL__").pop().trim().split("\n")[0];
+      } else {
+        raw = readBridgeFile("termux_chat_detail.json");
       }
       let detail = null;
       if (raw) {
-        try { detail = JSON.parse(raw); } catch {}
+        try {
+          const parsed = JSON.parse(raw);
+          // Never trust a stale termux_chat_detail.json from a different chat.
+          if (parsed && parsed.ok && parsed.conversationId === cid) {
+            detail = parsed;
+          }
+        } catch {}
       }
 
       const fallbackMeta = state.termuxChats.find(x => x.id === cid);
@@ -3833,9 +3846,11 @@
       if (!bridge) return showToast("MiniApp Runner required");
       showToast("Checking agy models...");
       const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" models`);
-      let raw = readBridgeFile("models.json");
-      if (!raw && res?.stdout?.includes("__AGY_MODELS__")) {
+      let raw = "";
+      if (res?.stdout?.includes("__AGY_MODELS__")) {
         raw = res.stdout.split("__AGY_MODELS__").pop().trim().split("\n")[0];
+      } else {
+        raw = readBridgeFile("models.json");
       }
       if (raw) {
         try {
@@ -3934,6 +3949,7 @@
       state.daemonFailures = 0;
       state.daemonLastOkAt = Date.now();
       renderDaemonHint();
+      syncCommandsFromDaemon();
     }
 
     async function fetchDaemonHealth(timeoutMs = 1400) {
@@ -3956,7 +3972,7 @@
       }
     }
 
-    async function probeDaemon() {
+    async function probeDaemon(timeoutMs = 2000) {
       if (!bridge) {
         state.daemonStatus = "unknown";
         state.daemonInfo = null;
@@ -3965,7 +3981,7 @@
       }
       if (state.daemonAction) return null;
       const seq = ++state.daemonProbeSeq;
-      const info = await fetchDaemonHealth(2400);
+      const info = await fetchDaemonHealth(timeoutMs);
       if (seq !== state.daemonProbeSeq || state.daemonAction) return null;
       if (info) {
         state.daemonFailures = 0;
@@ -3973,41 +3989,43 @@
         state.daemonInfo = info;
         state.daemonStatus = "running";
       } else {
-        state.daemonFailures = Math.min(9, (state.daemonFailures || 0) + 1);
-        if (state.daemonStatus === "unknown") {
-          if (state.daemonFailures >= 2) {
-            state.daemonStatus = "stopped";
-            state.daemonInfo = null;
-          }
-        } else if (state.daemonStatus === "running" && state.daemonFailures >= 4) {
-          state.daemonStatus = "stopped";
-          state.daemonInfo = null;
+        state.daemonFailures = 1;
+        state.daemonStatus = "stopped";
+        state.daemonInfo = null;
+        // Self-heal on open/resume only if the user didn't explicitly stop it.
+        if (
+          !state.daemonUserStopped &&
+          !state.daemonAction &&
+          (Date.now() - (state.daemonLastAutoStartAt || 0)) >= 12000
+        ) {
+          state.daemonLastAutoStartAt = Date.now();
+          startDaemonFromUI({ announce: false });
         }
       }
       updateStatusUI();
       return info;
     }
 
-    async function refreshDaemonStatus() {
-      await probeDaemon();
-      renderDaemonHint();
-    }
-
     async function startDaemonFromUI({ announce = true } = {}) {
       if (state.daemonAction) return false;
       if (!bridge || typeof bridge.runTermuxAsync !== "function") {
-        if (announce) showToast("Open inside MiniApp Runner to start daemon");
+        if (announce) showToast("Open inside MiniApp Runner to start AGY");
         return false;
       }
-      const prevMode = state.prefs.engineMode;
+      state.daemonUserStopped = false;
+      // Fast check: don't spin up Termux if the daemon is already alive.
+      const alreadyLive = await fetchDaemonHealth(700);
+      if (alreadyLive && alreadyLive.ok && alreadyLive.version === EXPECTED_DAEMON_VERSION) {
+        markDaemonRunning(alreadyLive);
+        updateStatusUI();
+        if (announce) showToast("AGY ready ⚡");
+        return true;
+      }
       state.daemonAction = "starting";
       state.daemonStatus = "starting";
       state.daemonFailures = 0;
-      state.prefs.engineMode = "daemon";
-      savePrefs();
-      renderSettings();
       updateStatusUI();
-      if (announce) showToast("Starting daemon & wake lock...");
+      if (announce) showToast("Starting AGY...");
       let parsed = null;
       try {
         const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_start`);
@@ -4022,24 +4040,15 @@
       state.daemonAction = "";
       if (info && info.ok) {
         markDaemonRunning(info);
-        renderSettings();
         updateStatusUI();
-        if (announce) {
-          const lockOk = info.wakeLock !== false;
-          showToast(lockOk ? "Daemon started · Termux wake lock on" : "Daemon started · wake lock unavailable");
-        }
+        if (announce) showToast("AGY ready ⚡");
         return true;
       }
       state.daemonStatus = "stopped";
       state.daemonInfo = null;
       state.daemonFailures = 2;
-      if (prevMode && prevMode !== "daemon") {
-        state.prefs.engineMode = prevMode;
-        savePrefs();
-      }
-      renderSettings();
       updateStatusUI();
-      if (announce) showToast((parsed && parsed.error) || "Daemon failed to start");
+      if (announce) showToast((parsed && parsed.error) || "Could not start AGY");
       return false;
     }
 
@@ -4076,11 +4085,9 @@
 
     function daemonStopToastText(stopParsed, stopTimedOut, { toastText = "" } = {}) {
       if (stopTimedOut || !stopParsed) {
-        return toastText || "Stop sent · Waiting for wake unlock confirmation";
+        return toastText || "AGY stopped";
       }
-      return toastText || (stopParsed.wakeUnlockOk !== false
-        ? "Daemon stopped · Wake lock released"
-        : "Daemon stopped · Wake unlock not confirmed");
+      return toastText || "AGY stopped";
     }
 
     async function stopDaemonFromUI({ announce = true, closeApp = false, stopTasks = true, toastText = "" } = {}) {
@@ -4089,41 +4096,39 @@
         if (announce) showToast("Open inside MiniApp Runner");
         return false;
       }
+      state.daemonUserStopped = true;
       state.daemonAction = "stopping";
       state.daemonStatus = "stopping";
       state.daemonProbeSeq += 1;
       updateStatusUI();
       if (stopTasks) markActiveRunsStopped();
-      if (announce) showToast(closeApp ? "Powering off..." : "Stopping daemon...");
+      if (announce) showToast(closeApp ? "Stopping Termux..." : "Stopping...");
 
-      if (closeApp) {
-        const shizukuReady = Boolean(
-          typeof bridge.runShizukuAsync === "function" &&
-          (typeof bridge.isShizukuAvailable !== "function" || bridge.isShizukuAvailable()) &&
-          (typeof bridge.isShizukuPermissionGranted !== "function" || bridge.isShizukuPermissionGranted())
-        );
-        if (shizukuReady) {
-          try {
-            await Promise.race([
-              bridge.runShizukuAsync("am force-stop com.termux", 2000),
-              new Promise((r) => setTimeout(r, 1200))
-            ]);
-          } catch {}
-          state.daemonAction = "";
-          state.daemonStatus = "stopped";
-          state.daemonInfo = null;
-          state.daemonFailures = 2;
-          state.daemonProbeSeq += 1;
-          renderSettings();
-          updateStatusUI();
-          if (announce) showToast("Power off · Termux stopped");
-          if (bridge && typeof bridge.closeApp === "function") {
-            bridge.closeApp();
-          } else {
-            try { window.close(); } catch {}
-          }
-          return true;
+      const shizukuReady = Boolean(
+        typeof bridge.runShizukuAsync === "function" &&
+        (typeof bridge.isShizukuAvailable !== "function" || bridge.isShizukuAvailable()) &&
+        (typeof bridge.isShizukuPermissionGranted !== "function" || bridge.isShizukuPermissionGranted())
+      );
+      if (shizukuReady && closeApp) {
+        try {
+          await Promise.race([
+            bridge.runShizukuAsync("am force-stop com.termux", 2500),
+            new Promise((r) => setTimeout(r, 1200))
+          ]);
+        } catch {}
+        state.daemonAction = "";
+        state.daemonStatus = "stopped";
+        state.daemonInfo = null;
+        state.daemonFailures = 2;
+        state.daemonProbeSeq += 1;
+        updateStatusUI();
+        if (announce) showToast("Power off · Termux stopped");
+        if (bridge && typeof bridge.closeApp === "function") {
+          bridge.closeApp();
+        } else {
+          try { window.close(); } catch {}
         }
+        return true;
       }
 
       let httpShutdownOk = false;
@@ -4145,7 +4150,6 @@
       let stopTimedOut = false;
 
       if (closeApp) {
-        // Don't block app exit on Termux intent/shell startup when daemon already accepted /shutdown.
         if (!httpShutdownOk) {
           if (typeof bridge.runTermuxAsync === "function") {
             bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`).catch(() => {});
@@ -4158,9 +4162,8 @@
         state.daemonInfo = null;
         state.daemonFailures = 2;
         state.daemonProbeSeq += 1;
-        renderSettings();
         updateStatusUI();
-        if (announce) showToast(toastText || "Power off · Daemon stopping");
+        if (announce) showToast(toastText || "AGY stopped");
         await new Promise((r) => setTimeout(r, 60));
         if (bridge && typeof bridge.closeApp === "function") {
           bridge.closeApp();
@@ -4189,44 +4192,11 @@
       state.daemonInfo = null;
       state.daemonFailures = 2;
       state.daemonProbeSeq += 1;
-      renderSettings();
       updateStatusUI();
       if (announce) {
         showToast(daemonStopToastText(stopParsed, stopTimedOut, { toastText }));
       }
       return true;
-    }
-
-    async function toggleEngineDaemon(nextMode) {
-      if (nextMode === "daemon") {
-        await startDaemonFromUI({ announce: true });
-        renderSettings();
-        return;
-      }
-      state.prefs.engineMode = "standard";
-      savePrefs();
-      renderSettings();
-      updateStatusUI();
-      if (!bridge) return;
-      if (state.daemonStatus !== "stopped") {
-        await stopDaemonFromUI({
-          announce: true,
-          stopTasks: true,
-          toastText: "Standard mode · Daemon stopped & wake lock released"
-        });
-      } else if (typeof bridge.runTermuxAsync === "function") {
-        try {
-          const res = await bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" daemon_stop`);
-          const parsed = parseDaemonMarker(res);
-          if (parsed && parsed.wakeUnlockOk === false) showToast("Standard mode · Wake unlock not confirmed");
-          else showToast("Standard mode · Wake lock released");
-        } catch {
-          showToast("Standard mode");
-        }
-      } else {
-        showToast("Standard mode");
-      }
-      renderSettings();
     }
 
     async function powerOffAll() {
@@ -4238,7 +4208,7 @@
         announce: true,
         closeApp: true,
         stopTasks: true,
-        toastText: "Power off · Daemon stopped & wake lock released"
+        toastText: "AGY stopped"
       });
     }
 
@@ -4275,7 +4245,7 @@
       let savedPath = "";
       if (bridge && typeof bridge.writeFile === "function") {
         const safeName = (t.title || "chat").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "chat";
-        const targetPath = `/sdcard/Download/Output/${safeName}_${Date.now().toString().slice(-4)}.md`;
+        const targetPath = `/sdcard/Download/${safeName}_${Date.now().toString().slice(-4)}.md`;
         try {
           bridge.writeFile(targetPath, md);
           savedPath = targetPath;
@@ -4293,7 +4263,54 @@
       showToast(savedPath ? "Copied & saved .md to Output ✓" : "Copied chat as Markdown ✓");
     }
 
-    document.getElementById("btnSettings").addEventListener("click", () => { openSheet("settingsSheet"); renderSettings(); refreshDaemonStatus(); });
+    function collectPocketChatArtifacts(threadsList, extraCid = "", extraRunReqIds = []) {
+      const reqIds = new Set();
+      const attachPaths = new Set();
+      for (const rid of extraRunReqIds) {
+        if (rid != null && rid !== "") reqIds.add(String(rid));
+      }
+      let cid = extraCid || "";
+      for (const t of threadsList) {
+        if (!t) continue;
+        if (!cid && t.conversationId) cid = t.conversationId;
+        for (const m of (t.messages || [])) {
+          if (m?.reqId != null && m.reqId !== "") reqIds.add(String(m.reqId));
+          if (Array.isArray(m?.attachmentPaths)) {
+            for (const p of m.attachmentPaths) {
+              if (p) attachPaths.add(String(p));
+            }
+          }
+        }
+      }
+      return { conversationId: cid, requestIds: Array.from(reqIds), attachmentPaths: Array.from(attachPaths) };
+    }
+
+    function purgePocketChatArtifacts(payload) {
+      if (!payload) return;
+      const bodyJson = JSON.stringify(payload);
+      const fallbackWorker = () => {
+        if (bridge && typeof bridge.runTermuxAsync === "function") {
+          const b64 = utf8ToBase64(bodyJson);
+          bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" purge_chat --b64 "${b64}"`).catch(() => {});
+        }
+      };
+      // Fast RAM + disk purge via running daemon; fall back to worker.py only if unavailable.
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const tmr = ctrl ? setTimeout(() => ctrl.abort(), 2500) : 0;
+      fetch(`${DAEMON_URL}/purge_chat`, {
+        method: "POST",
+        body: bodyJson,
+        signal: ctrl ? ctrl.signal : undefined
+      }).then((r) => {
+        if (tmr) clearTimeout(tmr);
+        if (!r || !r.ok) fallbackWorker();
+      }).catch(() => {
+        if (tmr) clearTimeout(tmr);
+        fallbackWorker();
+      });
+    }
+
+    document.getElementById("btnSettings").addEventListener("click", () => { openSheet("settingsSheet"); renderSettings(); });
     document.getElementById("headerTitle").addEventListener("click", openActiveRenameModal);
     document.getElementById("btnCancelRename").addEventListener("click", closeSheets);
     document.getElementById("renameForm").addEventListener("submit", (e) => {
@@ -4308,7 +4325,7 @@
     document.getElementById("btnPower").addEventListener("click", async () => {
       if (state.daemonAction) return;
       if (!bridge) {
-        showToast("Open inside MiniApp Runner to control daemon");
+        showToast("Open inside MiniApp Runner to control AGY");
         return;
       }
       if (state.daemonStatus === "running") {
@@ -4316,17 +4333,15 @@
         return;
       }
       if (state.daemonStatus === "unknown") {
-        const info = await probeDaemon();
+        const info = await fetchDaemonHealth(700);
         if (info?.ok) {
+          markDaemonRunning(info);
           await powerOffAll();
           return;
         }
       }
       await startDaemonFromUI({ announce: true });
     });
-    document.getElementById("btnDaemonStart")?.addEventListener("click", () => startDaemonFromUI({ announce: true }));
-    document.getElementById("btnDaemonStop")?.addEventListener("click", () => stopDaemonFromUI({ announce: true, stopTasks: true }));
-    document.getElementById("btnPowerExit")?.addEventListener("click", powerOffAll);
     document.getElementById("btnExportMd").addEventListener("click", () => { closeSheets(); exportActiveChatMarkdown(); });
     let _threadSearchTimer = null;
     document.getElementById("threadSearchInput").addEventListener("input", () => {
@@ -4478,7 +4493,10 @@
     window.addEventListener("focus", syncPendingOnResume);
     window.addEventListener("pageshow", syncPendingOnResume);
     const probeDaemonOnResume = () => {
-      if (!document.hidden && bridge) probeDaemon();
+      if (!document.hidden && bridge) {
+        state.daemonFailures = 0;
+        probeDaemon(2200);
+      }
     };
     document.addEventListener("visibilitychange", probeDaemonOnResume);
     window.addEventListener("focus", probeDaemonOnResume);
@@ -4609,34 +4627,12 @@
         return;
       }
 
-      const engBtn = e.target.closest("[data-engine]");
-      if (engBtn) {
-        toggleEngineDaemon(engBtn.dataset.engine);
-        return;
-      }
-
-      const parBtn = e.target.closest("[data-parallel]");
-      if (parBtn) {
-        state.prefs.maxParallel = Math.max(1, Math.min(3, Number(parBtn.dataset.parallel || 2)));
-        savePrefs();
-        renderSettings();
-        drainQueue();
-        return;
-      }
-
       const notifBtn = e.target.closest("[data-notify]");
       if (notifBtn) {
         state.prefs.notifyMode = notifBtn.dataset.notify;
         state.prefs.notifyDone = notifBtn.dataset.notify !== "off";
         savePrefs();
         renderSettings();
-        return;
-      }
-
-      const slashBtn = e.target.closest("[data-slash]");
-      if (slashBtn) {
-        closeSheets();
-        handleLocalSlashCommand(slashBtn.dataset.slash, true);
         return;
       }
 
@@ -4719,49 +4715,42 @@
         return;
       }
 
-      const hideBtn = e.target.closest("[data-hide-thread]");
-      if (hideBtn) {
-        e.stopPropagation();
-        const id = hideBtn.dataset.hideThread;
-        state.activeRuns = state.activeRuns.filter(r => r.threadId !== id);
-        state.queue = state.queue.filter(q => q.threadId !== id);
-        state.threads = state.threads.filter(x => x.id !== id);
-        if (state.activeId === id) state.activeId = state.threads[0]?.id || "";
-        state.confirmDeleteId = "";
-        saveThreads();
-        saveActiveId();
-        saveActiveRuns();
-        stopMultiPollerIfIdle();
-        renderQueueBar();
-        renderThreads();
-        renderStream(false);
-        showToast("Removed from Pocket (kept in Termux)");
-        return;
-      }
-
       const delBtn = e.target.closest("[data-del-thread]");
       if (delBtn) {
         e.stopPropagation();
         const id = delBtn.dataset.delThread;
-        const activeRun = getRunForThread(id);
-        if (activeRun) {
-          if (state.prefs.engineMode === "daemon") {
-            fetch(`${DAEMON_URL}/stop`, { method: "POST", body: JSON.stringify({ requestId: activeRun.reqId }) }).catch(() => {});
-          }
-          if (bridge && typeof bridge.runTermuxAsync === "function") {
-            bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" stop ${activeRun.reqId}`).catch(() => {});
+        const target = state.threads.find(x => x.id === id);
+        const matchingRuns = state.activeRuns.filter(r => r.threadId === id);
+        const runReqIds = matchingRuns.map(r => r.reqId);
+        const targetCid = target?.conversationId || "";
+        const artifacts = collectPocketChatArtifacts(target ? [target] : [], targetCid, runReqIds);
+
+        // Stop any running turn for this chat (Termux session itself stays untouched!).
+        for (const r of matchingRuns) {
+          if (!r.isLocal) {
+            fetch(`${DAEMON_URL}/stop`, { method: "POST", body: JSON.stringify({ requestId: r.reqId }) }).catch(() => {});
+            if (bridge && typeof bridge.runTermuxAsync === "function") {
+              bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" stop ${r.reqId}`).catch(() => {});
+            }
           }
         }
+        // Purge all Pocket-side RAM/response/detail/attachment copies while keeping the chat safe in Termux.
+        purgePocketChatArtifacts(artifacts);
+
         state.activeRuns = state.activeRuns.filter(r => r.threadId !== id);
         state.queue = state.queue.filter(q => q.threadId !== id);
-        const target = state.threads.find(x => x.id === id);
-        if (target?.conversationId && bridge && typeof bridge.runTermuxAsync === "function") {
-          bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" delete_chat "${target.conversationId}"`).catch(() => {});
-          state.termuxChats = state.termuxChats.filter(c => c.id !== target.conversationId);
-          saveTermuxChats();
+        if (targetCid) {
+          const stillUsed = state.threads.some(x => x.id !== id && x.conversationId === targetCid);
+          if (!stillUsed) {
+            state.pinnedCids = state.pinnedCids.filter(cid => cid !== targetCid);
+            savePinnedCids();
+          }
         }
         state.threads = state.threads.filter(x => x.id !== id);
-        if (state.activeId === id) state.activeId = state.threads[0]?.id || "";
+        if (state.activeId === id) {
+          state.activeId = state.threads[0]?.id || "";
+          state.lastStreamRenderKey = "";
+        }
         state.confirmDeleteId = "";
         saveThreads();
         saveActiveId();
@@ -4770,7 +4759,7 @@
         renderQueueBar();
         renderThreads();
         renderStream(false);
-        showToast("Deleted from Pocket & AGY");
+        showToast(targetCid ? "Removed from Pocket (still in Termux)" : "Chat deleted");
         return;
       }
 
@@ -4778,19 +4767,40 @@
       if (delTermux) {
         e.stopPropagation();
         const cid = delTermux.dataset.delTermux;
+        const linkedThreads = state.threads.filter(t => t.conversationId === cid);
+        const linkedIds = new Set(linkedThreads.map(t => t.id));
+        const matchingRuns = state.activeRuns.filter(r => linkedIds.has(r.threadId));
+        const artifacts = collectPocketChatArtifacts(linkedThreads, cid, matchingRuns.map(r => r.reqId));
+
+        for (const r of matchingRuns) {
+          if (!r.isLocal) {
+            fetch(`${DAEMON_URL}/stop`, { method: "POST", body: JSON.stringify({ requestId: r.reqId }) }).catch(() => {});
+          }
+        }
+        purgePocketChatArtifacts(artifacts);
         if (bridge && typeof bridge.runTermuxAsync === "function") {
           bridge.runTermuxAsync(`${ENV_PREFIX} python3 "${APP_DIR}/worker.py" delete_chat "${cid}"`).catch(() => {});
         }
+        state.activeRuns = state.activeRuns.filter(r => !linkedIds.has(r.threadId));
+        state.queue = state.queue.filter(q => !linkedIds.has(q.threadId));
+        state.pinnedCids = state.pinnedCids.filter(id => id !== cid);
         state.termuxChats = state.termuxChats.filter(c => c.id !== cid);
         state.threads = state.threads.filter(t => t.conversationId !== cid);
-        if (!state.threads.some(t => t.id === state.activeId)) state.activeId = state.threads[0]?.id || "";
+        if (!state.threads.some(t => t.id === state.activeId)) {
+          state.activeId = state.threads[0]?.id || "";
+          state.lastStreamRenderKey = "";
+        }
         state.confirmDeleteId = "";
+        savePinnedCids();
         saveTermuxChats();
         saveThreads();
         saveActiveId();
+        saveActiveRuns();
+        stopMultiPollerIfIdle();
+        renderQueueBar();
         renderThreads();
         renderStream(false);
-        showToast("Deleted from Termux AGY");
+        showToast("Deleted from Termux & Pocket");
         return;
       }
 
@@ -4840,17 +4850,34 @@
     }
 
     async function initDaemonMonitor() {
+      if (state.prefs && "engineMode" in state.prefs) {
+        delete state.prefs.engineMode;
+        savePrefs();
+      }
       updateStatusUI();
       if (!bridge) return;
-      await probeDaemon();
-      if (!state.daemonTimer) {
-        state.daemonTimer = setInterval(() => {
-          if (!document.hidden) probeDaemon();
-        }, 3200);
+      disableKeepAliveIfOn();
+      const info = await fetchDaemonHealth(1400);
+      if (info) {
+        markDaemonRunning(info);
+        updateStatusUI();
+        if (info.version !== EXPECTED_DAEMON_VERSION && !state.daemonUserStopped && !info.busy) {
+          state.daemonLastAutoStartAt = Date.now();
+          startDaemonFromUI({ announce: false });
+        }
+      } else {
+        state.daemonStatus = "stopped";
+        state.daemonInfo = null;
+        updateStatusUI();
+        if (!state.daemonUserStopped) {
+          state.daemonLastAutoStartAt = Date.now();
+          startDaemonFromUI({ announce: false });
+        }
       }
     }
 
     cleanupStaleRunningMessages();
+    loadCachedCommandsFromDisk();
     renderStream(false);
     window.scrollTo({ top: document.body.scrollHeight, behavior: "auto" });
     recoverPendingIfNeeded();
