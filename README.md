@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/banner.png" alt="MiniApp Runner — Tiny HTML/JS apps. Native Android power." width="100%">
+</p>
+
 # MiniApp Runner (Android)
 
 [![Latest Release](https://img.shields.io/github/v/release/OmerKurdi79/MiniApp-Runner-Release?label=release&color=34d399)](https://github.com/OmerKurdi79/MiniApp-Runner-Release/releases/latest)
