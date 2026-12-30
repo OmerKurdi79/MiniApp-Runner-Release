@@ -172,7 +172,7 @@ Place an optional `miniapp.json` next to `index.html` to configure native launch
 - `"disableToolbar"`: Set to `true` to keep the Runner toolbar popup completely hidden and exit directly on Back at the root screen (including on fullscreen exit, resume, and TV Menu key).
 - `"requireAuth"`: Set to `true` to gate launch behind Android's built-in biometric / device lock prompt (`USE_BIOMETRIC`, no custom Runner UI).
 - `"keepScreenOn"`: Set to `true` to apply `FLAG_KEEP_SCREEN_ON` for the active `WebAppActivity`.
-- `"torrServer"`: Set to `true` (or an options object `{ "enabled": true, "cacheSizeMb": 512, "useDisk": true, "removeCacheOnDrop": false }`) to **pre-warm embedded TorrServer in parallel on `Dispatchers.IO`** as soon as the MiniApp launches, cutting startup latency dramatically.
+- `"torrServer"`: Set to `true` (or an options object `{ "enabled": true, "cacheSizeMb": 512, "useDisk": true, "removeCacheOnDrop": false }`) to **pre-warm the installed TorrServer Headless Plugin APK in parallel on `Dispatchers.IO`** as soon as the MiniApp launches, cutting startup latency dramatically.
 - `"virtualOrigin"`: Serves local MiniApp assets via `https://miniapp.local/` instead of `file:///` (with `Referrer-Policy: strict-origin-when-cross-origin`).
 
 ---
@@ -301,22 +301,22 @@ MiniApp.inlinePlayerStopEx();
 
 ---
 
-### 1C. Embedded TorrServer (Termux-Free Torrent Streaming & Offline Disk Cache)
-Bundles the official `arm64-v8a` `YouROK/TorrServer` Go binary as `app/src/main/jniLibs/arm64-v8a/libtorrserver.so` automatically during GitHub Actions Release builds (no Termux required). Runs locally on `http://127.0.0.1:8090` with a faster `80`-peer default connection limit (`connectionsLimit`, bounded `5..250`) and streams directly into `inlinePlayerStartEx()` or `playVideoOptions()`. Supports persistent **Disk Cache** (`useDisk: true`, `removeCacheOnDrop: false`) stored in Android's Cache directory (`externalCacheDir/torrserver/cache`, so Android "Clear Cache" and the Runner Storage Console can reclaim it safely without wiping MiniApp user data), **parallel pre-warming** via `"torrServer": true` in `miniapp.json`, **per-MiniApp hash ownership tracking** (auto-cleaned on MiniApp deletion), and **2-minute idle auto-shutdown** after all client MiniApps close.
+### 1C. TorrServer via Headless Plugin APK (Termux-Free Torrent Streaming & Offline Disk Cache)
+As of **v1.1.0**, `libtorrserver.so` is unbundled from the main Runner APK and loaded from an external **Headless Plugin APK** (no Termux required) discovered via `com.omerkurdi.miniapprunner.PLUGIN` and pinned by signing certificate SHA-256 in **Settings → Headless Plugins**. Users can install the starter plugin from [`MiniApp-Runner-Plugin-Template`](https://github.com/OmerKurdi79/MiniApp-Runner-Plugin-Template/releases) or build their own `arm64-v8a` / `armeabi-v7a` plugin with GitHub Actions. Runs locally on `http://127.0.0.1:8090` with a faster `80`-peer default connection limit (`connectionsLimit`, bounded `5..250`) and streams directly into `inlinePlayerStartEx()` or `playVideoOptions()`. Supports persistent **Disk Cache** (`useDisk: true`, `removeCacheOnDrop: false`) stored in Android's Cache directory (`externalCacheDir/torrserver/cache`, so Android "Clear Cache" and the Runner Storage Console can reclaim it safely without wiping MiniApp user data), **parallel pre-warming** via `"torrServer": true` in `miniapp.json`, **per-MiniApp hash ownership tracking** (auto-cleaned on MiniApp deletion), and **2-minute idle auto-shutdown** after all client MiniApps close. Also detects an already-running external TorrServer on `127.0.0.1:<port>` (`source: "external"`).
 
 | Method | Parameters | Returns | Description |
 | :--- | :--- | :--- | :--- |
-| `isTorrServerAvailable()` | — | `boolean` | Checks if embedded `libtorrserver.so` is bundled in this APK. |
+| `isTorrServerAvailable()` | — | `boolean` | Checks if a `torrserver` Headless Plugin APK with a valid `libtorrserver.so` binary is installed. |
 | `torrServerGetBaseUrl()` | — | `string` | Returns active base URL (default `"http://127.0.0.1:8090"`). |
 | `torrServerGetStreamUrl(magnetOrHash, fileIndex, fileName?)` | `string`, `number`, `string?` | `string` | Builds a direct HTTP stream URL (`.../stream/<name>?link=...&index=...&play`) ready for ExoPlayer. |
-| `torrServerStart(optionsJson?, callbackName?)` / `torrServerStartAsync(options?)` | `{ port?, cacheSizeMb?, useDisk?, removeCacheOnDrop?, readerReadAHead?, preloadCache?, savePath?, connectionsLimit? }` | `Promise<object>` | Starts embedded TorrServer (or reuses running instance), waits for `/echo`, applies buffer/disk settings, and resolves to `{ ok, running, port, url, version, cacheDir, error? }`. |
+| `torrServerStart(optionsJson?, callbackName?)` / `torrServerStartAsync(options?)` | `{ port?, cacheSizeMb?, useDisk?, removeCacheOnDrop?, readerReadAHead?, preloadCache?, savePath?, connectionsLimit? }` | `Promise<object>` | Starts the approved `torrserver` Plugin APK (or reuses a running instance), waits for `/echo`, applies buffer/disk settings, and resolves to `{ ok, running, port, url, version, source, pluginPackage?, pluginCertSha256?, binaryPath?, trustStatus?, cacheDir, error?, errorCode? }`. Common `errorCode` values: `plugin_not_installed`, `plugin_binary_missing`, `plugin_approval_required`, `plugin_signature_changed`, `start_timeout`, `launch_failed`. |
 | `torrServerConfigure(settingsJson, callbackName?)` / `torrServerConfigureAsync(settings)` | settings object | `Promise<object>` | Dynamically updates TorrServer `BTSets` (`cacheSizeMb`, `useDisk`, `removeCacheOnDrop`, `readerReadAHead`, `preloadCache`, `savePath`, `connectionsLimit`). |
-| `torrServerStatus(callbackName?)` / `torrServerStatusAsync()` | — | `Promise<object>` | Returns `{ available, running, port, url, version, cacheDir, cacheBytes, cacheFiles }`. |
+| `torrServerStatus(callbackName?)` / `torrServerStatusAsync()` | — | `Promise<object>` | Returns `{ available, running, port, url, version, source, pluginPackage?, pluginCertSha256?, binaryPath?, trustStatus?, errorCode?, cacheDir, cacheBytes, cacheFiles }`. |
 | `torrServerClearCache(hash?, callbackName?)` / `torrServerClearCacheAsync(hash?)` | optional torrent `hash` (omit or `""` to clear all) | `Promise<object>` | Removes one torrent or wipes all torrents & persistent disk cache files (`{ ok, freedBytes, remainingCacheBytes, remainingCacheFiles }`). |
-| `torrServerStop()` | — | `boolean` | Gracefully shuts down the embedded TorrServer process (preserves disk cache if `removeCacheOnDrop: false`). |
+| `torrServerStop()` | — | `boolean` | Gracefully shuts down the running TorrServer plugin process (preserves disk cache if `removeCacheOnDrop: false`). |
 
 ```js
-// 1. Start embedded TorrServer with persistent offline Disk Cache (e.g., 512 MB buffer, never auto-deleted)
+// 1. Start TorrServer Headless Plugin with persistent offline Disk Cache (e.g., 512 MB buffer, never auto-deleted)
 const srv = await MiniApp.torrServerStartAsync({
   cacheSizeMb: 512,
   useDisk: true,
@@ -324,6 +324,10 @@ const srv = await MiniApp.torrServerStartAsync({
   readerReadAHead: 95,
   preloadCache: 50
 });
+if (!srv.ok) {
+  // Handle missing or unapproved plugin cleanly (srv.errorCode: "plugin_not_installed" | "plugin_approval_required" | ...)
+  console.warn(srv.errorCode, srv.error);
+}
 
 // 2. Add magnet via TorrServer HTTP API (using CORS-free fetchAsync) to inspect files & hash
 const addRes = await MiniApp.fetchAsync(srv.url + "/torrents", {
