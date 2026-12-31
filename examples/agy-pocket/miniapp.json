@@ -1,3 +1,4 @@
 {
-  "keepAlive": false
+  "keepAlive": true,
+  "permissions": ["termux"]
 }

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="MiniApp Runner — Tiny HTML/JS apps. Native Android power." width="100%">
+  <img src="docs/banner.jpg" alt="MiniApp Runner — Tiny HTML/JS apps. Native Android & Termux power." width="100%">
 </p>
 
 # MiniApp Runner (Android)
@@ -77,7 +77,7 @@ MiniApp-Runner-Release/
 │   ├── calculator/          # Clean offline calculator MiniApp (~60 KB)
 │   ├── quick-notes/         # Clean offline notes MiniApp with folders & search (~155 KB)
 │   ├── gallery/             # Pure-native local photo gallery & editor (~170 KB code)
-│   ├── agy-pocket/          # Power-user mobile UI for Antigravity CLI in Termux (~305 KB code)
+│   ├── agy-pocket/          # Clean mobile UI for Antigravity CLI on Termux Daemon (~102 KB code)
 │   ├── command-deck/        # Customizable Shizuku + Termux switch & action deck (~94 KB code)
 │   ├── mx-lite/             # Local video & audio player powered by Media3 + FFmpeg (~279 KB code)
 │   ├── power-log/           # Battery & screen-off drain tracker via Shizuku (~127 KB code)
