@@ -151,7 +151,15 @@ class SecurityAndZipImportRulesTest {
         assertEquals(BridgePermissionGroup.MICROPHONE, BridgePermissionGroup.fromPrefSuffix("microphone"))
         assertEquals(BridgePermissionGroup.LOCATION, BridgePermissionGroup.fromPrefSuffix("location"))
         assertEquals(BridgePermissionGroup.NETWORK, BridgePermissionGroup.fromPrefSuffix("network"))
-        assertEquals(9, BridgePermissionGroup.entries.size)
+        assertEquals(BridgePermissionGroup.PLUGINS, BridgePermissionGroup.fromPrefSuffix("plugins"))
+        assertEquals(
+            "bridge_perm_app_123_plugins",
+            BridgeSecurityPolicy.decisionPrefKey("app_123", BridgePermissionGroup.PLUGINS)
+        )
+        assertEquals("Plugins", BridgePermissionGroup.PLUGINS.displayName)
+        assertFalse(BridgePermissionGroup.PLUGINS.defaultAllowWhenUnset)
+        assertTrue(BridgePermissionGroup.TERMUX.shortDescription.contains("daemon", ignoreCase = true))
+        assertEquals(10, BridgePermissionGroup.entries.size)
 
         // WebView resource mapping
         assertEquals(

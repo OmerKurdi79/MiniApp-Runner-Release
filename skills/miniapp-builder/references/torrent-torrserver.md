@@ -1,6 +1,8 @@
-# Embedded TorrServer (Termux-Free Torrent Streaming)
+# TorrServer via Headless Plugin APK (Termux-Free Torrent Streaming)
 
-Reference for streaming magnets and torrent hashes natively inside **MiniApp Runner** using the bundled `YouROK/TorrServer` binary (`libtorrserver.so` arm64-v8a at `http://127.0.0.1:8090`).
+Reference for streaming magnets and torrent hashes inside **MiniApp Runner** using an optional `torrserver` **Headless Plugin APK** (unbundled from the main Runner APK since `v1.1.0`, loaded via `com.omerkurdi.miniapprunner.PLUGIN` at `http://127.0.0.1:8090`).
+
+> **Permission Gate (`v1.1.1+`):** All `torrServer*` calls require the per-MiniApp **`Plugins`** permission (`BridgePermissionGroup.PLUGINS` / `"plugins"`) **in addition to** Runner-level SHA-256 certificate pinning in **Settings → Headless Plugins**.
 
 ## Contents
 - [1. Manifest Pre-Warm & Core Bridge APIs](#1-manifest-pre-warm--core-bridge-apis)
@@ -24,7 +26,7 @@ Disk cache lives in Android's Cache directory (`externalCacheDir/torrserver/cach
 
 | Method | Purpose |
 | :--- | :--- |
-| `MiniApp.isTorrServerAvailable()` | Check if `libtorrserver.so` is bundled in this APK build |
+| `MiniApp.isTorrServerAvailable()` | Check if a `torrserver` Headless Plugin APK with a valid `libtorrserver.so` binary is installed |
 | `MiniApp.torrServerStartAsync(opts)` | Start or reuse TorrServer, waits for `/echo`, returns `{ ok, running, port, url, version, cacheDir }` |
 | `MiniApp.torrServerConfigureAsync(opts)` | Update `BTSets` live: `{ cacheSizeMb, useDisk, removeCacheOnDrop, readerReadAHead, preloadCache, savePath, connectionsLimit }` |
 | `MiniApp.torrServerStatusAsync()` | Returns `{ available, running, port, url, version, cacheDir, cacheBytes, cacheFiles }` |

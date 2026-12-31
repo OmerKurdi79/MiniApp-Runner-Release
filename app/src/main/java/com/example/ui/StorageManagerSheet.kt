@@ -123,6 +123,7 @@ import java.io.File
 
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
@@ -2150,10 +2151,12 @@ fun AppDataManageSheet(
                                 BridgePermissionGroup.NETWORK -> if (checked) Icons.Default.Wifi else Icons.Default.WifiOff
                                 BridgePermissionGroup.TERMUX -> Icons.Default.Terminal
                                 BridgePermissionGroup.SHIZUKU -> Icons.Default.Security
+                                BridgePermissionGroup.PLUGINS -> Icons.Default.Extension
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .tvFocusHighlight(cornerRadius = 12.dp)
                                     .clickable {

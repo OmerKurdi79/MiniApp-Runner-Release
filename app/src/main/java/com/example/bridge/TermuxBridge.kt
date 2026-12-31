@@ -90,7 +90,8 @@ object TermuxBridge {
         workDir: String? = null,
         callbackName: String? = null,
         onResult: ((callbackName: String?, resultJson: String) -> Unit)? = null,
-        ownerToken: Any? = null
+        ownerToken: Any? = null,
+        redactArgsInLog: Boolean = false
     ): String {
         val commandId = UUID.randomUUID().toString()
         if (onResult != null) {
@@ -157,7 +158,8 @@ object TermuxBridge {
             } else {
                 context.startService(intent)
             }
-            Log.d(TAG, "Termux RUN_COMMAND dispatched: $executable ${arguments.joinToString(" ")}")
+            val loggedArgs = if (redactArgsInLog) "[redacted args]" else arguments.joinToString(" ")
+            Log.d(TAG, "Termux RUN_COMMAND dispatched: $executable $loggedArgs")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start Termux service", e)
             val errorJson = JSONObject().apply {

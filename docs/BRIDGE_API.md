@@ -64,6 +64,7 @@ app/src/main/java/com/example/
 │   ├── NativeFileManagerBridge.kt   # Isolated native filesystem ops (list, stat, mkdir, copy, move, rename, delete)
 │   ├── NativeMediaStoreBridge.kt    # Isolated Android MediaStore queries, folder index, thumbnails & stream URLs
 │   ├── TermuxBridge.kt              # Silent Termux RUN_COMMAND intent launcher
+│   ├── TermuxDaemonBridge.kt        # Persistent IPv4 127.0.0.1 loopback JSON Lines daemon bridge (256-bit token auth)
 │   ├── TermuxResultReceiver.kt      # BroadcastReceiver routing Termux command output back to JS callbacks
 │   └── ShizukuBridge.kt             # Shizuku availability, permission, and elevated command executor
 │
@@ -77,8 +78,11 @@ app/src/main/java/com/example/
 ├── download/                        # Isolated Native Download Plugin (Android DownloadManager)
 │   └── NativeDownloadHelper.kt      # Enqueue system background downloads (with headers/cookies), query status, cancel
 │
-├── torrent/                         # Isolated Embedded TorrServer Plugin (libtorrserver.so)
-│   └── TorrServerManager.kt         # Manages embedded arm64-v8a / optional armeabi-v7a TorrServer process, RAM/Disk cache, and offline cleanup
+├── plugin/                          # Headless Plugin APK Discovery & SHA-256 Trust Pinning
+│   └── PluginManager.kt             # Discovers com.omerkurdi.miniapprunner.PLUGIN APKs, verifies signing cert SHA-256, launches nativeLibraryDir binaries via ProcessBuilder
+│
+├── torrent/                         # Isolated TorrServer Lifecycle Manager (via Headless Plugin APK)
+│   └── TorrServerManager.kt         # Resolves approved torrserver Plugin APK (or already-running external server), manages RAM/Disk cache, idle auto-shutdown & offline cleanup
 │
 ├── overlay/                         # Lightweight Single-WebView Floating Overlay Plugin
 │   └── FloatingOverlayManager.kt    # WindowManager overlay host (resize, drag, edge-snap, focus toggle, restore/hide)
@@ -311,7 +315,7 @@ As of **v1.1.0**, `libtorrserver.so` is unbundled from the main Runner APK and l
 | `torrServerGetStreamUrl(magnetOrHash, fileIndex, fileName?)` | `string`, `number`, `string?` | `string` | Builds a direct HTTP stream URL (`.../stream/<name>?link=...&index=...&play`) ready for ExoPlayer. |
 | `torrServerStart(optionsJson?, callbackName?)` / `torrServerStartAsync(options?)` | `{ port?, cacheSizeMb?, useDisk?, removeCacheOnDrop?, readerReadAHead?, preloadCache?, savePath?, connectionsLimit? }` | `Promise<object>` | Starts the approved `torrserver` Plugin APK (or reuses a running instance), waits for `/echo`, applies buffer/disk settings, and resolves to `{ ok, running, port, url, version, source, pluginPackage?, pluginCertSha256?, binaryPath?, trustStatus?, cacheDir, error?, errorCode? }`. Common `errorCode` values: `plugin_not_installed`, `plugin_binary_missing`, `plugin_approval_required`, `plugin_signature_changed`, `start_timeout`, `launch_failed`. |
 | `torrServerConfigure(settingsJson, callbackName?)` / `torrServerConfigureAsync(settings)` | settings object | `Promise<object>` | Dynamically updates TorrServer `BTSets` (`cacheSizeMb`, `useDisk`, `removeCacheOnDrop`, `readerReadAHead`, `preloadCache`, `savePath`, `connectionsLimit`). |
-| `torrServerStatus(callbackName?)` / `torrServerStatusAsync()` | — | `Promise<object>` | Returns `{ available, running, port, url, version, source, pluginPackage?, pluginCertSha256?, binaryPath?, trustStatus?, errorCode?, cacheDir, cacheBytes, cacheFiles }`. |
+| `torrServerStatus(callbackName?)` / `torrServerStatusAsync()` | — | `Promise<object>` | Returns `{ available, running, port, url, version, source, pluginPackage?, pluginCertSha256?, binaryPath?, trustStatus?, errorCode?, cacheDir, cacheBytes, cacheFiles }`. All `torrServer*` calls are gated by the per-MiniApp **`Plugins`** permission (`BridgePermissionGroup.PLUGINS` / `"plugins"`) in addition to Runner-level SHA-256 certificate pinning. |
 | `torrServerClearCache(hash?, callbackName?)` / `torrServerClearCacheAsync(hash?)` | optional torrent `hash` (omit or `""` to clear all) | `Promise<object>` | Removes one torrent or wipes all torrents & persistent disk cache files (`{ ok, freedBytes, remainingCacheBytes, remainingCacheFiles }`). |
 | `torrServerStop()` | — | `boolean` | Gracefully shuts down the running TorrServer plugin process (preserves disk cache if `removeCacheOnDrop: false`). |
 
@@ -406,6 +410,10 @@ if (res.ok) console.log(JSON.parse(res.text));
 | `runTermux(command, argsJsonOrString, callbackName)` | `command`, `args?`, `callbackName?` | `string` | Runs command with args (JSON array or string) and dispatches result JSON to `callbackName`. |
 | `runTermuxAdvanced(executable, argsJson, workDir, background, callbackName)` | 5 args | `string` | Runs explicit executable with working directory and callback. |
 | `runTermuxAsync(cmd, args)` *(JS helper)* | `cmd: string`, `args?: string\|string[]` | `Promise<object>` | Always resolves to a parsed object `{ success, commandId, exitCode, errCode, stdout, stderr, error? }` (`dispatchToJs` parses JSON automatically). |
+| `termuxDaemonStatus()` | — | `string` (JSON) | Returns `{ running, connected, host: "127.0.0.1", port, lastError }` (never exposes session token). Requires `TERMUX` permission + local origin. |
+| `termuxDaemonStart()` | — | `string` (JSON) | Binds ephemeral IPv4 `127.0.0.1:0` with a fresh CSPRNG 256-bit hex session token (constant-time fail-closed auth), silently launches `~/.miniapp_runner_daemon.py` via `TermuxBridge.executeSilent` (args redacted in logs), and returns status JSON. |
+| `termuxDaemonStop()` | — | `string` (JSON) | Closes active daemon connection and loopback listener, returning status JSON. |
+| `termuxDaemonSend(jsonString)` | `jsonString: string` | `string` (JSON) | Sends a single-line JSON command (max 256 KB) to the authenticated Termux daemon; incoming daemon lines dispatch to JS as `CustomEvent('termux_daemon_event', { detail })`. |
 | `isShizukuAvailable()` | — | `boolean` | Checks if Shizuku binder is active. |
 | `isShizukuPermissionGranted()` | — | `boolean` | Checks Shizuku permission state. |
 | `requestShizukuPermission(callbackName)` | `callbackName?: string` | `void` | Prompts user for Shizuku permission; returns `{ granted, requestCode }`. |

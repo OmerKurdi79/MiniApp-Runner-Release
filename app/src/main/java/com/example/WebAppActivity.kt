@@ -388,14 +388,34 @@ class WebAppActivity : ComponentActivity() {
             }
         )
         // Pre-warm embedded TorrServer in parallel if miniapp.json declares "torrServer": true
+        // and the MiniApp is already permitted to use Plugins (never silently bypassing PLUGINS).
         lifecycleScope.launch(Dispatchers.IO) {
             val manifest = getOrLoadManifest(appPath)
             if (manifest?.torrServer == true && com.example.torrent.TorrServerManager.isBinaryAvailable(this@WebAppActivity)) {
-                com.example.torrent.TorrServerManager.start(
+                val identity = com.example.storage.MiniAppStorageManager.resolveIdentity(
                     context = this@WebAppActivity,
-                    optionsJson = manifest.torrServerOptionsJson,
-                    clientKey = torrClientKey
+                    appPathOrUrl = appPath,
+                    displayTitle = initialTitle
                 )
+                val decision = BridgePermissionManager.getDecision(
+                    this@WebAppActivity,
+                    identity.storageId,
+                    BridgePermissionGroup.PLUGINS
+                )
+                val trustDefault = BridgePermissionManager.isTrustLocalByDefault(this@WebAppActivity)
+                if (com.example.bridge.BridgeSecurityPolicy.evaluatePermission(
+                        isLocalOrigin = true,
+                        storedDecision = decision,
+                        trustLocalByDefault = trustDefault,
+                        defaultAllowWhenUnset = BridgePermissionGroup.PLUGINS.defaultAllowWhenUnset
+                    ) == com.example.bridge.BridgeAccessResult.ALLOW
+                ) {
+                    com.example.torrent.TorrServerManager.start(
+                        context = this@WebAppActivity,
+                        optionsJson = manifest.torrServerOptionsJson,
+                        clientKey = torrClientKey
+                    )
+                }
             }
         }
         nativeBridge = NativeJsBridge(

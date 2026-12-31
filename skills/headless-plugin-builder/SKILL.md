@@ -7,7 +7,6 @@ description: Package standalone native engines (Go, Rust, C/C++ binaries compile
 
 MiniApp Runner keeps its core APK lean by running heavy native engines from optional, **icon-free Headless Plugin APKs** instead of bundling them inside the main app.
 
-- **Mirror rule**: Keep `/sdcard/Download/antigravity/.agents/skills/headless-plugin-builder/SKILL.md` and `/sdcard/Download/Antigravity/skills/headless-plugin-builder/SKILL.md` identical.
 - **When to use Termux instead**: Use **Termux** first for Python/Node scripts, frequently changing CLI tools, or fast prototyping. Use a **Headless Plugin APK** when a standalone compiled binary (`arm64-v8a` / `armeabi-v7a`) should run smoothly without Termux (especially on Android TV or for everyday users).
 
 ## How MiniApp Runner Discovers & Runs Plugins

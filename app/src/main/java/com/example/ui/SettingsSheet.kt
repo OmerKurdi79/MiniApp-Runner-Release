@@ -65,6 +65,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,7 +74,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.bridge.TermuxDaemonBridge
 import com.example.formatFileSize
 import com.example.storage.StorageOverview
 import com.example.util.LaunchDisplayConfig
@@ -135,11 +138,16 @@ fun SettingsModalSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var manualPathInput by remember(selectedFolderPath) { mutableStateOf(selectedFolderPath) }
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val isTv = rememberIsAndroidTv()
     val manualPathTvEdit = rememberTvTextEditState()
     val pickFolderFocusRequester = remember { FocusRequester() }
     val applyPathFocusRequester = remember { FocusRequester() }
+    val daemonRunning by TermuxDaemonBridge.isRunning.collectAsStateWithLifecycle()
+    val daemonConnected by TermuxDaemonBridge.isConnected.collectAsStateWithLifecycle()
+    val daemonPort by TermuxDaemonBridge.port.collectAsStateWithLifecycle()
+    val daemonLastLog by TermuxDaemonBridge.lastLog.collectAsStateWithLifecycle()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -504,6 +512,105 @@ fun SettingsModalSheet(
                     checked = developerConsoleEnabled,
                     testTag = "toggle_developer_console",
                     onCheckedChange = onSetDeveloperConsoleEnabled
+                )
+            }
+
+            // Phase 1: Loopback Termux Daemon Bridge
+            val daemonStateLabel = when {
+                daemonConnected -> "Connected"
+                daemonRunning -> "Running"
+                else -> "Stopped"
+            }
+            val daemonSubtitle = if (daemonRunning && daemonPort > 0) {
+                "$daemonStateLabel • 127.0.0.1:$daemonPort"
+            } else {
+                daemonStateLabel
+            }
+            val daemonAccent = when {
+                daemonConnected -> MutedSage
+                daemonRunning -> StealthBlue
+                else -> CraftTextMuted
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .craftDeepWell(cornerRadius = 16.dp, borderColor = CraftBorderSubtle)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Termux Daemon Bridge",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = CraftTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = daemonSubtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = if (daemonRunning && daemonPort > 0) JetBrainsMonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily
+                            ),
+                            color = daemonAccent,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    if (daemonRunning) {
+                        CraftSatinButton(
+                            onClick = { TermuxDaemonBridge.stop() },
+                            topColor = BurntAmberSatinTop,
+                            bottomColor = BurntAmberSatinBottom,
+                            borderColor = BurntAmber.copy(alpha = 0.55f),
+                            cornerRadius = 9.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(36.dp)
+                                .testTag("termux_daemon_toggle_button")
+                        ) {
+                            Text(
+                                text = "Stop",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = BurntAmber,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+                    } else {
+                        CraftUtilityButton(
+                            onClick = { TermuxDaemonBridge.launchDaemon(context) },
+                            cornerRadius = 9.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(36.dp)
+                                .testTag("termux_daemon_toggle_button")
+                        ) {
+                            Text(
+                                text = "Start",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MutedSage,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = daemonLastLog,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    ),
+                    color = CraftTextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("termux_daemon_status_text")
                 )
             }
 

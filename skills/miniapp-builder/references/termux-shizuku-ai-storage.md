@@ -23,6 +23,29 @@ Reserve Termux strictly for CLI tools Android cannot run natively (`agy`, `yt-dl
   ```
 - Reserve marker-file IPC (`echo "__DONE__"` + `bridge.readFile()`) only for multi-MB outputs or detached long-running background jobs.
 
+## 1B. Persistent Loopback Termux Daemon Bridge (`termuxDaemon*`)
+
+For rapid repeated commands, live progress streaming (`yt-dlp`, `aria2`, `ffmpeg` processing), or concurrent jobs, prefer the **persistent loopback daemon bridge** (`~4.8 ms` steady-state RTT vs spawning a new `RunCommandService` task per command).
+
+- **Reference Daemon**: Users install [`docs/termux_daemon.py`](../../../docs/termux_daemon.py) once at `~/.miniapp_runner_daemon.py` inside Termux (with `pkg install python` and `allow-external-apps = true`).
+- **Architecture**: Binds strictly to IPv4 `127.0.0.1` on an ephemeral port (`0`), authenticates with a fresh CSPRNG 256-bit hex session token (constant-time `MessageDigest.isEqual`, never exposed to JS/logs/UI), and exchanges newline-delimited JSON (`\n`, 256 KB max line). *(Note: Abstract Unix Domain Sockets are blocked cross-app by SELinux on Android 16.)*
+- **Permission**: Gated by local origin + the existing `TERMUX` per-MiniApp permission (no extra toggle needed).
+- **Bridge API (`window.Android`)**:
+  - `termuxDaemonStatus()` → JSON `{ ok?, running, connected, host: "127.0.0.1", port, lastError }` *(never includes token)*
+  - `termuxDaemonStart()` → starts loopback listener & silently launches `~/.miniapp_runner_daemon.py --port <port> --token <token>` via `TermuxBridge.executeSilent`
+  - `termuxDaemonStop()` → closes daemon connection & listener
+  - `termuxDaemonSend(jsonString)` → sends a single-line JSON command (e.g. `exec`, `ping`, `cancel`) and returns `{ ok, error? }`
+  - Event: `window.addEventListener("termux_daemon_event", (e) => { /* e.detail */ })`
+- **Recommended Pattern (Auto-Start + Graceful Fallback)**:
+  ```javascript
+  const st = JSON.parse(bridge.termuxDaemonStatus?.() || "{}");
+  if (!st.connected && typeof bridge.termuxDaemonStart === "function") {
+    bridge.termuxDaemonStart(); // silent, one launch per session
+  }
+  // Route exec through termuxDaemonSend when connected; fall back to runTermuxAsync otherwise.
+  ```
+- **Idle Freeze Tip**: On strict OEM battery managers, Termux's notification **Acquire wakelock** button prevents idle freezes (keeping RTT at `~5 ms`); tapping **Stop** in Runner or **Exit** in Termux cleanly shuts down the daemon with `0%` background drain.
+
 ---
 
 ## 2. Elevated Shizuku Shell & Device Diagnostics

@@ -124,6 +124,15 @@ class NativeJsBridge(
     private val sensorHelper = DeviceSensorHelper(context) { cb, json ->
         dispatchToJs(cb, json)
     }
+    private val daemonEventListener: (String) -> Unit = { rawLine ->
+        dispatchTermuxDaemonEvent(rawLine)
+    }
+
+    init {
+        if (!isHeadlessMode) {
+            TermuxDaemonBridge.addEventListener(daemonEventListener)
+        }
+    }
 
     private class InFlightPermissionPrompt {
         val latch = CountDownLatch(1)
@@ -136,6 +145,7 @@ class NativeJsBridge(
     private val inFlightPrompts = mutableMapOf<String, InFlightPermissionPrompt>()
 
     fun cleanup() {
+        TermuxDaemonBridge.removeEventListener(daemonEventListener)
         TermuxResultReceiver.unregisterOwnerListeners(this)
         ttsHelper.cleanup()
         torchHelper.cleanup()
@@ -549,6 +559,59 @@ class NativeJsBridge(
             onResult = { cb, resultJson -> dispatchToJs(cb, resultJson) },
             ownerToken = this
         )
+    }
+
+    @JavascriptInterface
+    fun termuxDaemonStatus(): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.TERMUX)) {
+            return daemonStatusDeniedJson()
+        }
+        return TermuxDaemonBridge.statusJson()
+    }
+
+    @JavascriptInterface
+    fun termuxDaemonStart(): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.TERMUX)) {
+            return daemonStatusDeniedJson()
+        }
+        return TermuxDaemonBridge.launchDaemon(context).toString()
+    }
+
+    @JavascriptInterface
+    fun termuxDaemonStop(): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.TERMUX)) {
+            return daemonStatusDeniedJson()
+        }
+        return TermuxDaemonBridge.stop().toString()
+    }
+
+    @JavascriptInterface
+    fun termuxDaemonSend(jsonString: String): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.TERMUX)) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("permissionDenied", true)
+                put("error", "Termux access denied or unavailable on non-local pages.")
+            }.toString()
+        }
+        val (ok, error) = TermuxDaemonBridge.sendJsonWithResult(jsonString)
+        return JSONObject().apply {
+            put("ok", ok)
+            if (!error.isNullOrBlank()) {
+                put("error", error)
+            }
+        }.toString()
+    }
+
+    private fun daemonStatusDeniedJson(): String {
+        return JSONObject().apply {
+            put("ok", false)
+            put("permissionDenied", true)
+            put("running", false)
+            put("connected", false)
+            put("port", 0)
+            put("lastError", "Termux access denied or unavailable on non-local pages.")
+        }.toString()
     }
 
     private fun parseArgs(argsInput: String?): List<String> {
@@ -3477,16 +3540,19 @@ class NativeJsBridge(
 
     @JavascriptInterface
     fun isTorrServerAvailable(): Boolean {
+        if (!isLocalBridgeOrigin()) return false
         return TorrServerManager.isBinaryAvailable(context)
     }
 
     @JavascriptInterface
     fun torrServerGetBaseUrl(): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.PLUGINS)) return ""
         return TorrServerManager.getBaseUrl()
     }
 
     @JavascriptInterface
     fun torrServerGetStreamUrl(magnetOrHash: String, fileIndex: Int, fileName: String?): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.PLUGINS)) return ""
         val ownerId = resolveStorageIdentity().storageId
         return TorrServerManager.buildStreamUrl(
             magnetOrHash = magnetOrHash,
@@ -3500,46 +3566,79 @@ class NativeJsBridge(
     @JavascriptInterface
     fun torrServerStart(optionsJson: String?, callbackName: String?) {
         val clientKey = "webapp_${System.identityHashCode(context)}"
-        coroutineScope.launch(Dispatchers.IO) {
-            val resultJson = TorrServerManager.start(context, optionsJson, clientKey = clientKey)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.PLUGINS) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Plugins permission denied."))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val resultJson = TorrServerManager.start(context, optionsJson, clientKey = clientKey)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, resultJson)
+                }
             }
         }
     }
 
     @JavascriptInterface
     fun torrServerConfigure(settingsJson: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val resultJson = TorrServerManager.configure(context, settingsJson)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.PLUGINS) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Plugins permission denied."))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val resultJson = TorrServerManager.configure(context, settingsJson)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, resultJson)
+                }
             }
         }
     }
 
     @JavascriptInterface
     fun torrServerStatus(callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val resultJson = TorrServerManager.getStatusJson(context)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.PLUGINS) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Plugins permission denied."))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val resultJson = TorrServerManager.getStatusJson(context)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, resultJson)
+                }
             }
         }
     }
 
     @JavascriptInterface
     fun torrServerClearCache(hashOrNull: String?, callbackName: String?) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val resultJson = TorrServerManager.clearCache(context, hashOrNull)
-            if (!callbackName.isNullOrBlank()) {
-                dispatchToJs(callbackName, resultJson)
+        checkBridgePermissionAsync(BridgePermissionGroup.PLUGINS) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Plugins permission denied."))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val resultJson = TorrServerManager.clearCache(context, hashOrNull)
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, resultJson)
+                }
             }
         }
     }
 
     @JavascriptInterface
     fun torrServerStop(): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.PLUGINS)) return false
         return TorrServerManager.stop()
     }
 
@@ -3613,6 +3712,47 @@ class NativeJsBridge(
                 wv.evaluateJavascript(script, null)
             } catch (e: Exception) {
                 Log.w(TAG, "Skipped evaluateJavascript on detached WebView", e)
+            }
+        }
+    }
+
+    private fun dispatchTermuxDaemonEvent(rawLine: String) {
+        if (isHeadlessMode) return
+        val wv = webViewProvider() ?: return
+        if (LiveMiniAppHostRegistry.getAnyLiveWebView() !== wv) return
+        val escapedJson = JSONObject.quote(rawLine)
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        val script = """
+            (function() {
+                var raw = $escapedJson;
+                var detail = raw;
+                try { detail = JSON.parse(raw); } catch (e) {}
+                window.dispatchEvent(new CustomEvent('termux_daemon_event', {
+                    detail: detail
+                }));
+            })();
+        """.trimIndent()
+
+        mainHandler.post {
+            if (webViewProvider() !== wv) return@post
+            if (LiveMiniAppHostRegistry.getAnyLiveWebView() !== wv) return@post
+            val actualUrl = try {
+                wv.url
+            } catch (_: Exception) {
+                null
+            }
+            if (!isLocalBridgeOrigin(actualUrl)) return@post
+            val identity = resolvePermissionIdentity(actualUrl)
+            val decision = BridgePermissionManager.getDecision(context, identity.storageId, BridgePermissionGroup.TERMUX)
+            val trustDefault = BridgePermissionManager.isTrustLocalByDefault(context)
+            if (BridgeSecurityPolicy.evaluatePermission(true, decision, trustDefault) != BridgeAccessResult.ALLOW) {
+                return@post
+            }
+            try {
+                wv.evaluateJavascript(script, null)
+            } catch (e: Exception) {
+                Log.w(TAG, "Skipped termux_daemon_event on detached WebView", e)
             }
         }
     }

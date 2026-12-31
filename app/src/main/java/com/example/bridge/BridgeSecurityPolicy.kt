@@ -52,12 +52,17 @@ enum class BridgePermissionGroup(
     TERMUX(
         prefSuffix = "termux",
         displayName = "Termux",
-        shortDescription = "Run shell commands through Termux"
+        shortDescription = "Run silent shell commands and connect to the persistent Termux daemon"
     ),
     SHIZUKU(
         prefSuffix = "shizuku",
         displayName = "Shizuku",
         shortDescription = "Run elevated commands through Shizuku"
+    ),
+    PLUGINS(
+        prefSuffix = "plugins",
+        displayName = "Plugins",
+        shortDescription = "Use installed headless plugins (e.g., TorrServer)"
     );
 
     companion object {

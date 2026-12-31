@@ -7,8 +7,7 @@ description: Build and maintain standalone mobile-first MiniApps for MiniApp Run
 
 Workflow and architecture standards to design, build, and maintain fast HTML/JS/CSS MiniApps running inside **MiniApp Runner** on Android.
 
-- **Source of Truth**: Check the `README.md` of `OmerKurdi79/MiniApp-Runner` (`main` branch, or `/sdcard/Download/antigravity/MiniApp-Runner/README.md`) whenever the Runner APK updates, and reconcile new/renamed bridge APIs in this skill.
-- **Skill Mirror (Keep Identical)**: Whenever editing this skill, mirror changes to both `/sdcard/Download/antigravity/.agents/skills/miniapp-builder/` and `/sdcard/Download/Antigravity/skills/miniapp-builder/`. *(Keep `MiniApp-Runner-Release/skills/miniapp-builder/` aligned with the latest public APK only — do not push unreleased flags there early.)*
+- **Source of Truth**: Check [`docs/BRIDGE_API.md`](../../docs/BRIDGE_API.md) whenever the Runner APK updates, and reconcile new/renamed bridge APIs in this skill.
 - **Tech Stack**: Kotlin + Jetpack Compose Material 3 (AMOLED), Media3 `1.8.0` + NextLib Media3 FFmpeg extensions (`1.8.0-0.9.0` for EAC3/AC3/DTS/TrueHD), optional **Headless Plugin APKs** (starting with `YouROK/TorrServer`, `arm64-v8a` / `armeabi-v7a`, managed via **Settings → Headless Plugins** with SHA-256 trust approval), Shizuku `13.1.5`, AndroidX Media `1.7.0`.
 - **Heavy Native Workloads (Termux vs Headless Plugin APK)**: Default to **Termux** when the user already has it or for rapid scripts/Python/Node/CLI tools. Suggest a **Headless Plugin APK** (see `headless-plugin-builder` skill) whenever a standalone Go/Rust/C++ engine needs to work without Termux (especially for everyday users and Android TV).
 
@@ -25,13 +24,13 @@ Keep context fast: load only the specific reference file(s) required for the fea
 | **Files, MediaStore & Downloads** (`readFile`, `listDirectoryAsync`, `queryMediaAsync`, 4-arg `getThumbnailUrl`, `getMediaStreamUrl`, `downloadFileEx`) | `references/files-mediastore-downloads.md` |
 | **Browser Slot, Sniffer, Fetch & YouTube** (`fetch()` vs `fetchAsync()`, multi-tab sniffer + cookies, `getYouTubeEmbedUrlEx` to avoid Error 153) | `references/browser-sniffer-youtube.md` |
 | **Notifications, Media-Pill Controls, Overlays, Metrics & Widgets** (`showRichNotification`, `scheduleNotification`, `navigator.mediaSession`, `showOverlay`, `getMemoryInfo`/`getBatteryInfo`, volume/brightness gestures, share sheet, headless actions, opt-in widgets) | `references/notifications-media-session-widgets.md` |
-| **Termux, Shizuku, Local AI & Storage** (`runTermuxAsync`, `runShizukuAsync`, local `agy` worker, `localStorage` vs `IndexedDB` vs `Data/` sizing & backups) | `references/termux-shizuku-ai-storage.md` |
+| **Termux, Shizuku, Local AI & Storage** (`termuxDaemon*` loopback socket, `runTermuxAsync`, `runShizukuAsync`, local `agy` worker, `localStorage` vs `IndexedDB` vs `Data/` sizing & backups) | `references/termux-shizuku-ai-storage.md` |
 
 ---
 
 ## 1. UI & Visual Craft (Mandatory — Always Pair With `ui-craft`)
 
-Before writing or refactoring any MiniApp UI, read `/sdcard/Download/antigravity/.agents/skills/ui-craft/SKILL.md`:
+Before writing or refactoring any MiniApp UI, aim for clean, high-craft mobile design:
 - **Icons-Only Liquid Glass Floating Capsule**: Default multi-view bottom docks to a centered `width: fit-content` translucent capsule (`border-radius: 999px`, icons only—zero labels) pinned near bottom (`bottom: 10px–12px`) with **no `viewport-fit=cover` or `env(safe-area-inset-bottom)`** (MiniApp Runner already frames the WebView cleanly).
 - **Smart Scroll-Reveal Chrome**: Hide top bar and floating bottom dock together on downward scroll (`>= 18px`), revealing smoothly on upward scroll or near top (`<= 16px`).
 - **Blink-Free Motion**: Never put `opacity: 0` or `fadeIn` animations on tab switches or `innerHTML` re-renders, and never animate opacity/backdrop-filter across an active `#videoSlot`.
