@@ -27,7 +27,7 @@ No Gradle builds. No 50 MB APKs. No app store gates. No ads. Tap a `.miniapp` / 
 
 | Console Settings | Storage &amp; Backup |
 | :---: | :---: |
-| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" alt="MiniApp Runner Console Settings" width="210"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" alt="MiniApp Runner Storage and Backup" width="210"> |
+| <img src="docs/screenshots/settings.jpg" alt="MiniApp Runner Console Settings" width="210"> | <img src="docs/screenshots/storage.jpg" alt="MiniApp Runner Storage and Backup" width="210"> |
 
 </details>
 

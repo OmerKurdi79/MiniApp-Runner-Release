@@ -1,1 +1,0 @@
-Run standalone local HTML/CSS/JS MiniApps with a rich native Android bridge
