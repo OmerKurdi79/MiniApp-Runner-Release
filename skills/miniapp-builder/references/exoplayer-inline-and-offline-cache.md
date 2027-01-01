@@ -107,13 +107,19 @@ MiniApp.inlinePlayerStop();
   - `inlinePlayerGetStateObj()` -> `{ active, isPlaying, state, positionMs, durationMs, bufferedPositionMs, speed, volume, muted, videoWidth, videoHeight, resizeMode, cacheKey, offlineMode, cachedBytes }`
 - **Universal Native PCM Audio DSP** (runs inside ExoPlayer `InlineAudioDspProcessor`—Web Audio `AudioContext` cannot capture native ExoPlayer audio):
   ```javascript
-  MiniApp.inlinePlayerSetAudioPreset("voice"); // off | voice | cinema | night | bass
+  MiniApp.inlinePlayerSetAudioPreset("stable"); // off | voice | cinema | night | bass | stable
   MiniApp.inlinePlayerSetAudioDsp(JSON.stringify({
     enabled: true,
     loudnessDb: 3.5,
+    autoLeveler: true,
+    targetRmsDb: -18,
+    maxBoostDb: 12,
+    maxCutDb: 12,
+    gateThresholdDb: -48,
     compressor: true,
     compressorThresholdDb: -20,
     compressorRatio: 2.8,
+    // bands[] also supports type: 'peaking' | 'lowshelf' | 'highshelf' | 'highpass'
     bands: [
       { freqHz: 140, gainDb: -5.5, q: 0.707, type: "lowshelf" },
       { freqHz: 2200, gainDb: 5.5, q: 0.9, type: "peaking" }

@@ -31,10 +31,10 @@ For rapid repeated commands, live progress streaming (`yt-dlp`, `aria2`, `ffmpeg
 - **Architecture**: Binds strictly to IPv4 `127.0.0.1` on an ephemeral port (`0`), authenticates with a fresh CSPRNG 256-bit hex session token (constant-time `MessageDigest.isEqual`, never exposed to JS/logs/UI), and exchanges newline-delimited JSON (`\n`, 256 KB max line). *(Note: Abstract Unix Domain Sockets are blocked cross-app by SELinux on Android 16.)*
 - **Permission**: Gated by local origin + the existing `TERMUX` per-MiniApp permission (no extra toggle needed).
 - **Bridge API (`window.Android`)**:
-  - `termuxDaemonStatus()` → JSON `{ ok?, running, connected, host: "127.0.0.1", port, lastError }` *(never includes token)*
+  - `termuxDaemonStatus()` → JSON `{ ok?, running, connected, host: "127.0.0.1", port, lastError, activeJobs, connectionCount, lastSeq, lastActivityMs, keepAliveActive }` *(never includes token)*
   - `termuxDaemonStart()` → starts loopback listener & silently launches `~/.miniapp_runner_daemon.py --port <port> --token <token>` via `TermuxBridge.executeSilent`
   - `termuxDaemonStop()` → closes daemon connection & listener
-  - `termuxDaemonSend(jsonString)` → sends a single-line JSON command (e.g. `exec`, `ping`, `cancel`) and returns `{ ok, error? }`
+  - `termuxDaemonSend(jsonString)` → sends a single-line JSON command (e.g. `exec`, `ping`, `cancel`) and returns `{ ok, error? }`; internal `{"type":"ping","ts":...,"activeJobs":...}` keep-alive heartbeats refresh `MiniAppKeepAliveService` (auto-released after ~45s idle) without spamming WebView listeners
   - Event: `window.addEventListener("termux_daemon_event", (e) => { /* e.detail */ })`
 - **Recommended Pattern (Auto-Start + Graceful Fallback)**:
   ```javascript

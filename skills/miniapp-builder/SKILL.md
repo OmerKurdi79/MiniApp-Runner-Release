@@ -55,11 +55,16 @@ Before writing or refactoring any MiniApp UI, aim for clean, high-craft mobile d
     "autoPip": false,
     "virtualOrigin": false,
     "disableToolbar": false,
-    "torrServer": false
+    "torrServer": false,
+    "version": "1.0.0",
+    "repo": "owner/repo",
+    "tagPrefix": "my-app-v",
+    "asset": "my-app.miniapp"
   }
   ```
   - Set `"disableToolbar": true` to completely suppress the Runner toolbar popup and exit directly on Back at the root screen (including on fullscreen exit, resume, and TV Menu key).
   - Set `"torrServer": true` (or options object) to pre-warm TorrServer in parallel on app launch.
+  - Set `"version"` + `"repo"` (plus optional `"tagPrefix"` / `"asset"` for multi-app repos) to enable serverless GitHub Releases updates and **Share Diff** inside **Manage Data & Folder**. Local apps without `"repo"` incur zero UI or network overhead.
   - Apps using `<script type="module">` (or `"virtualOrigin": true`) automatically serve over `https://miniapp.local/<folder>/`; classic apps stay on `file://` for direct `file:///sdcard/...` asset compatibility.
 - **Back Navigation (`history.pushState`)**: Runner handles `webView.goBack()` before revealing a hidden toolbar or exiting the app. For multi-view/folder/lightbox MiniApps, push state with `history.pushState(...)` and handle `popstate` so Android Back steps up cleanly instead of closing the app.
 
@@ -76,6 +81,7 @@ Prefer built-in `*Async` Promise wrappers over string callbacks (and keep a `typ
 - **Pure Native Mode by Default (`allowShellFallback: false`)**:
   - **Files**: Use `listDirectoryAsync`, `mkdirAsync`, `renameFileAsync`, `moveFileAsync`, `copyFileAsync`, `deleteFileAsync`, `openFile`, `shareFile`—never Termux/Shizuku shell file ops.
   - **Media & Thumbs**: Use `queryMediaAsync`, `getMediaFoldersAsync`, `getMediaStoreVersionAsync`, and 4-arg `getThumbnailUrl`—never `find /sdcard/`.
+  - **Installed Apps** *(requires `Installed Apps` permission)*: Use `getInstalledAppsAsync(options?)`, `getAppIconUrl(pkg, sizePx?)`, `openApp(pkg)`, and `openAppSettings(pkg)`—never `pm list packages` shell calls.
   - **Playback**: Always use `inlinePlayerStartEx()` / `playVideoOptions()`—never HTML5 `<video>`. Always pair `navigator.mediaSession` for lockscreen/media-pill controls and keep `"autoPip": false` unless explicitly asked.
   - **Downloads**: Use `downloadFileEx()` (DownloadManager)—never Termux `curl`.
   - **Sniffing/Scraping**: Use `browserCreateTab` + `browserSetSnifferEnabled(true)` + `getCookies()` before hand-rolling scrapers.
