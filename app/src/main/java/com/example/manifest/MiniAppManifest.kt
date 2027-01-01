@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.storage.MiniAppStorageManager
+import com.example.update.MiniAppUpdateRules
 import org.json.JSONObject
 import java.io.File
 
@@ -24,7 +25,11 @@ data class MiniAppManifestConfig(
     val torrServer: Boolean? = null,
     val torrServerOptionsJson: String? = null,
     val exportInclude: List<String> = emptyList(),
-    val exportExclude: List<String> = emptyList()
+    val exportExclude: List<String> = emptyList(),
+    val version: String? = null,
+    val repo: String? = null,
+    val tagPrefix: String? = null,
+    val asset: String? = null
 )
 
 object MiniAppManifestLoader {
@@ -78,6 +83,11 @@ object MiniAppManifestLoader {
             null
         } ?: resolveParentDir(trimmed) ?: return null
 
+        return parseManifestFromDir(appDir)
+    }
+
+    fun parseManifestFromDir(appDir: File): MiniAppManifestConfig? {
+        if (!appDir.exists() || !appDir.isDirectory) return null
         val manifestFile = File(appDir, "miniapp.json")
         if (!manifestFile.exists() || !manifestFile.isFile) return null
         if (!manifestFile.canRead()) {
@@ -98,6 +108,11 @@ object MiniAppManifestLoader {
                 json.has("torrServer") -> json.optBoolean("torrServer", false)
                 else -> null
             }
+            val normalizedRepo = MiniAppUpdateRules.normalizeRepo(json.optString("repo", "").takeIf { json.has("repo") })
+            val version = json.optString("version", "").trim().takeIf { json.has("version") && it.isNotEmpty() }
+            val tagPrefix = json.optString("tagPrefix", "").trim().takeIf { json.has("tagPrefix") && it.isNotEmpty() }
+            val asset = json.optString("asset", "").trim().takeIf { json.has("asset") && it.isNotEmpty() }
+
             MiniAppManifestConfig(
                 keepAlive = if (json.has("keepAlive")) json.optBoolean("keepAlive", false) else null,
                 fullscreen = if (json.has("fullscreen")) json.optBoolean("fullscreen", false) else null,
@@ -118,7 +133,11 @@ object MiniAppManifestLoader {
                 torrServer = torrEnabled,
                 torrServerOptionsJson = torrObj?.toString(),
                 exportInclude = parseOptionalStringList(json, "exportInclude"),
-                exportExclude = parseOptionalStringList(json, "exportExclude")
+                exportExclude = parseOptionalStringList(json, "exportExclude"),
+                version = version,
+                repo = normalizedRepo,
+                tagPrefix = tagPrefix,
+                asset = asset
             )
         } catch (e: Exception) {
             Log.w(TAG, "Ignoring invalid miniapp.json in ${appDir.path}", e)

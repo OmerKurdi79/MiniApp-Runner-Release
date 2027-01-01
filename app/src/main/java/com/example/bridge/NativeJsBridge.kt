@@ -3642,6 +3642,54 @@ class NativeJsBridge(
         return TorrServerManager.stop()
     }
 
+    // --- Installed Apps Metadata, Cached Icons & Launch Helpers (APPS Permission Group) ---
+
+    @JavascriptInterface
+    fun getInstalledApps(optionsJson: String?, callbackName: String?) {
+        checkBridgePermissionAsync(BridgePermissionGroup.APPS) { allowed, denyReason ->
+            if (!allowed) {
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, deniedJson(denyReason ?: "Installed Apps permission denied."))
+                }
+                return@checkBridgePermissionAsync
+            }
+            coroutineScope.launch(Dispatchers.IO) {
+                val resultJson = try {
+                    NativeAppsBridge.getInstalledAppsJson(context, optionsJson)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed listing installed apps", e)
+                    "[]"
+                }
+                if (!callbackName.isNullOrBlank()) {
+                    dispatchToJs(callbackName, resultJson)
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getAppIconUrl(packageName: String?): String {
+        return getAppIconUrl(packageName, NativeAppsBridge.DEFAULT_ICON_SIZE)
+    }
+
+    @JavascriptInterface
+    fun getAppIconUrl(packageName: String?, sizePx: Int): String {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.APPS)) return ""
+        return NativeAppsBridge.buildIconUrl(packageName, sizePx)
+    }
+
+    @JavascriptInterface
+    fun openApp(packageName: String?): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.APPS)) return false
+        return NativeAppsBridge.openApp(context, packageName)
+    }
+
+    @JavascriptInterface
+    fun openAppSettings(packageName: String?): Boolean {
+        if (!checkBridgePermissionSync(BridgePermissionGroup.APPS)) return false
+        return NativeAppsBridge.openAppSettings(context, packageName)
+    }
+
     // --- Built-in YouTube IFrame Embed Helper (avoids Error 153 on file:// MiniApps) ---
 
     @JavascriptInterface

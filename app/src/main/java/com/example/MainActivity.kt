@@ -91,6 +91,7 @@ import com.example.scanner.DirectoryScanner
 import com.example.storage.MiniAppBackupManager
 import com.example.storage.MiniAppZipImportRules
 import com.example.storage.MiniAppZipImporter
+import com.example.storage.ZipCollisionInfo
 import com.example.ui.AppDataManageSheet
 import com.example.ui.CraftSatinButton
 import com.example.ui.EmptyLocalAppsCard
@@ -98,6 +99,7 @@ import com.example.ui.ExportMiniAppPreviewSheet
 import com.example.ui.HeroSubMetricsRow
 import com.example.ui.MainHeader
 import com.example.ui.MiniAppCard
+import com.example.ui.MiniAppUpdatesSheet
 import com.example.ui.PermissionNoticeBanner
 import com.example.ui.PluginsModalSheet
 import com.example.ui.RenameMiniAppDialog
@@ -109,7 +111,9 @@ import com.example.ui.SettingsModalSheet
 import com.example.ui.ShareTargetSelectorSheet
 import com.example.ui.StorageConsoleSection
 import com.example.ui.TopModePills
+import com.example.ui.UpdateSafetyWarningDialog
 import com.example.ui.craftDeepWell
+import com.example.update.MiniAppUpdateScheduler
 import com.example.ui.theme.CraftBorder
 import com.example.ui.theme.CraftBorderSubtle
 import com.example.ui.theme.CraftSurfaceElevated
@@ -138,6 +142,7 @@ class MainActivity : ComponentActivity() {
     private var sharedTextState by mutableStateOf<String?>(null)
     private var sharedSubjectState by mutableStateOf<String?>(null)
     private var incomingZipUriState by mutableStateOf<Uri?>(null)
+    private var openUpdatesSheetState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,12 +162,16 @@ class MainActivity : ComponentActivity() {
                     incomingSharedText = sharedTextState,
                     incomingSharedSubject = sharedSubjectState,
                     incomingZipUri = incomingZipUriState,
+                    openUpdatesSheetRequest = openUpdatesSheetState,
                     onConsumeSharedText = {
                         sharedTextState = null
                         sharedSubjectState = null
                     },
                     onConsumeZipUri = {
                         incomingZipUriState = null
+                    },
+                    onConsumeOpenUpdatesSheet = {
+                        openUpdatesSheetState = false
                     }
                 )
             }
@@ -190,6 +199,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(MiniAppUpdateScheduler.EXTRA_OPEN_UPDATES_SHEET, false) == true) {
+            openUpdatesSheetState = true
+        }
         when (intent?.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -223,8 +235,10 @@ fun MainScreen(
     incomingSharedText: String? = null,
     incomingSharedSubject: String? = null,
     incomingZipUri: Uri? = null,
+    openUpdatesSheetRequest: Boolean = false,
     onConsumeSharedText: () -> Unit = {},
-    onConsumeZipUri: () -> Unit = {}
+    onConsumeZipUri: () -> Unit = {},
+    onConsumeOpenUpdatesSheet: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -249,6 +263,14 @@ fun MainScreen(
     val isShizukuAvailable by viewModel.isShizukuAvailable.collectAsStateWithLifecycle()
     val isShizukuPermissionGranted by viewModel.isShizukuPermissionGranted.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
+    val updatableAppCount by viewModel.updatableAppCount.collectAsStateWithLifecycle()
+    val availableUpdates by viewModel.availableUpdates.collectAsStateWithLifecycle()
+    val isCheckingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
+    val busyUpdateAppStorageId by viewModel.busyUpdateAppStorageId.collectAsStateWithLifecycle()
+    val isUpdatingAll by viewModel.isUpdatingAll.collectAsStateWithLifecycle()
+    val updateCheckSchedule by viewModel.updateCheckSchedule.collectAsStateWithLifecycle()
+    val lastUpdateCheckAtMs by viewModel.lastUpdateCheckAtMs.collectAsStateWithLifecycle()
+    val pendingUpdateWarning by viewModel.pendingUpdateWarning.collectAsStateWithLifecycle()
 
     val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
     val isStorageBusy by viewModel.isStorageBusy.collectAsStateWithLifecycle()
@@ -257,6 +279,8 @@ fun MainScreen(
     var activeMode by remember { mutableStateOf(RunnerTopMode.APPS) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPluginsSheet by remember { mutableStateOf(false) }
+    var showUpdatesSheet by remember { mutableStateOf(false) }
+    var pendingZipCollision by remember { mutableStateOf<ZipCollisionInfo?>(null) }
     var appPendingManage by remember { mutableStateOf<MiniAppItem?>(null) }
     var exportPreview by remember { mutableStateOf<MiniAppBackupManager.ExportPreview?>(null) }
     var appPendingRename by remember { mutableStateOf<MiniAppItem?>(null) }
@@ -379,7 +403,13 @@ fun MainScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.importMiniAppZip(uri)
+            viewModel.checkZipImportCollision(uri) { collision ->
+                if (collision != null) {
+                    pendingZipCollision = collision
+                } else {
+                    viewModel.importMiniAppZip(uri)
+                }
+            }
         }
     }
 
@@ -391,7 +421,21 @@ fun MainScreen(
         if (!viewModel.hasConfiguredRootDir()) {
             pendingConfirmZipUri = uri
         } else {
-            viewModel.importMiniAppZip(uri)
+            viewModel.checkZipImportCollision(uri) { collision ->
+                if (collision != null) {
+                    pendingZipCollision = collision
+                } else {
+                    viewModel.importMiniAppZip(uri)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(openUpdatesSheetRequest) {
+        if (openUpdatesSheetRequest) {
+            onConsumeOpenUpdatesSheet()
+            showUpdatesSheet = true
+            viewModel.checkAllMiniAppUpdates(forceFresh = false)
         }
     }
 
@@ -935,6 +979,7 @@ fun MainScreen(
         val bridgePermissions = remember(freshApp.storageId, bridgePermissionsVersion) {
             viewModel.getBridgePermissions(freshApp.storageId)
         }
+        val appUpdateCandidate = availableUpdates.find { it.app.storageId == freshApp.storageId }
         AppDataManageSheet(
             app = freshApp,
             usage = storageOverview.perAppUsage[freshApp.storageId],
@@ -945,6 +990,18 @@ fun MainScreen(
             onSetBridgePermission = { group, decision ->
                 viewModel.setBridgePermission(freshApp.storageId, group, decision)
             },
+            updateCandidate = appUpdateCandidate,
+            isCheckingUpdates = isCheckingUpdates,
+            isUpdateBusy = busyUpdateAppStorageId == freshApp.storageId || isUpdatingAll,
+            onCheckAppUpdate = { viewModel.checkSingleMiniAppUpdate(freshApp) },
+            onShareUpdateDiff = { candidate ->
+                viewModel.shareMiniAppUpdateDiff(candidate) { shareIntent ->
+                    runCatching { context.startActivity(shareIntent) }.onFailure {
+                        Toast.makeText(context, "No app available to share diff", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onApplyUpdate = { candidate -> viewModel.applyMiniAppUpdate(candidate) },
             onDismiss = { appPendingManage = null },
             onRenameApp = {
                 appPendingManage = null
@@ -1102,6 +1159,8 @@ fun MainScreen(
                 it.trustStatus == com.example.plugin.PluginTrustStatus.APPROVAL_REQUIRED ||
                     it.trustStatus == com.example.plugin.PluginTrustStatus.SIGNATURE_CHANGED
             },
+            updatableAppCount = updatableAppCount,
+            availableUpdatesCount = availableUpdates.size,
             commonPermissionsGrantedCount = commonPermissionsGrantedCount,
             totalCommonPermissions = totalCommonPermissions,
             isBatteryUnrestricted = isBatteryUnrestricted,
@@ -1127,6 +1186,12 @@ fun MainScreen(
             onOpenPlugins = {
                 viewModel.refreshPlugins()
                 showPluginsSheet = true
+            },
+            onOpenUpdates = {
+                showUpdatesSheet = true
+                if (availableUpdates.isEmpty() && !isCheckingUpdates) {
+                    viewModel.checkAllMiniAppUpdates(forceFresh = false)
+                }
             },
             onRefreshWidgets = { viewModel.refreshHomeWidgets(context) },
             onOpenStorageTab = {
@@ -1157,6 +1222,97 @@ fun MainScreen(
             onRevokePlugin = { viewModel.revokePlugin(it) },
             onStopPlugin = { viewModel.stopPlugin(it) },
             onSetActivePlugin = { id, pkg -> viewModel.setActivePlugin(id, pkg) }
+        )
+    }
+
+    if (showUpdatesSheet) {
+        MiniAppUpdatesSheet(
+            updatableAppCount = updatableAppCount,
+            candidates = availableUpdates,
+            isChecking = isCheckingUpdates,
+            busyAppStorageId = busyUpdateAppStorageId,
+            isUpdatingAll = isUpdatingAll,
+            schedule = updateCheckSchedule,
+            lastCheckAtMs = lastUpdateCheckAtMs,
+            onDismiss = { showUpdatesSheet = false },
+            onCheckAll = { viewModel.checkAllMiniAppUpdates(forceFresh = true) },
+            onUpdateAll = { viewModel.updateAllMiniAppUpdates() },
+            onShareDiff = { candidate ->
+                viewModel.shareMiniAppUpdateDiff(candidate) { shareIntent ->
+                    runCatching { context.startActivity(shareIntent) }.onFailure {
+                        Toast.makeText(context, "No app available to share diff", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onApplyUpdate = { candidate -> viewModel.applyMiniAppUpdate(candidate) },
+            onSelectSchedule = { viewModel.setUpdateCheckSchedule(it) }
+        )
+    }
+
+    pendingZipCollision?.let { collision ->
+        AlertDialog(
+            onDismissRequest = { pendingZipCollision = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(25.dp),
+            titleContentColor = CraftTextPrimary,
+            textContentColor = CraftTextSecondary,
+            title = { Text("Folder Already Exists", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "\"${collision.existingDir.name}\" already exists. Update in-place to keep localStorage, IndexedDB, and permissions intact, or import as a separate copy.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CraftTextSecondary
+                )
+            },
+            confirmButton = {
+                CraftSatinButton(
+                    onClick = {
+                        val target = collision
+                        pendingZipCollision = null
+                        viewModel.importMiniAppZip(target.uri, replaceExistingDir = target.existingDir)
+                    },
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Text(
+                        text = "Update In-Place",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MutedSage,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { pendingZipCollision = null }) {
+                        Text("Cancel", color = CraftTextSecondary)
+                    }
+                    TextButton(
+                        onClick = {
+                            val target = collision
+                            pendingZipCollision = null
+                            viewModel.importMiniAppZip(target.uri, replaceExistingDir = null)
+                        }
+                    ) {
+                        Text("New Copy", color = StealthBlue)
+                    }
+                }
+            }
+        )
+    }
+
+    pendingUpdateWarning?.let { (candidate, report) ->
+        UpdateSafetyWarningDialog(
+            appName = candidate.app.title,
+            report = report,
+            onDismiss = { viewModel.dismissPendingUpdateWarning() },
+            onConfirmProceed = {
+                viewModel.dismissPendingUpdateWarning()
+                viewModel.applyMiniAppUpdate(
+                    candidate = candidate,
+                    allowRepoWarning = true,
+                    allowOriginWarning = true
+                )
+            }
         )
     }
 }

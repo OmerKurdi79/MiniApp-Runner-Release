@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
@@ -56,8 +57,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -139,6 +144,8 @@ import com.example.bridge.BridgePermissionGroup
 import com.example.bridge.BridgeSecurityPolicy
 import com.example.storage.CachedVideoItemInfo
 import com.example.storage.OrphanedHeavyDataDir
+import com.example.update.MiniAppUpdater
+import com.example.update.UpdateCandidate
 import com.example.util.rememberIsAndroidTv
 import com.example.util.rememberTvTextEditState
 import com.example.util.tvDpadEscape
@@ -1733,7 +1740,13 @@ fun AppDataManageSheet(
     onDeleteMiniApp: (alsoClearSavedData: Boolean) -> Unit,
     trustLocalByDefault: Boolean = false,
     bridgePermissions: Map<BridgePermissionGroup, BridgePermissionDecision> = emptyMap(),
-    onSetBridgePermission: (BridgePermissionGroup, BridgePermissionDecision) -> Unit = { _, _ -> }
+    onSetBridgePermission: (BridgePermissionGroup, BridgePermissionDecision) -> Unit = { _, _ -> },
+    updateCandidate: UpdateCandidate? = null,
+    isCheckingUpdates: Boolean = false,
+    isUpdateBusy: Boolean = false,
+    onCheckAppUpdate: () -> Unit = {},
+    onShareUpdateDiff: (UpdateCandidate) -> Unit = {},
+    onApplyUpdate: (UpdateCandidate) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showKeysInspector by remember { mutableStateOf(false) }
@@ -2060,6 +2073,195 @@ fun AppDataManageSheet(
                 }
             }
 
+            // Optional Per-App GitHub Releases Update Section (only when miniapp.json has a valid `repo`)
+            val appUpdateSpec = remember(app.appRootPath, app.isFolderApp, app.lastModified) {
+                MiniAppUpdater.readUpdateSpec(app)
+            }
+            if (appUpdateSpec != null) {
+                val appContext = LocalContext.current
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .craftDeepWell(
+                            cornerRadius = 18.dp,
+                            borderColor = if (updateCandidate != null) BurntAmber.copy(alpha = 0.5f) else CraftBorder
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdateAlt,
+                                contentDescription = null,
+                                tint = if (updateCandidate != null) BurntAmber else MutedSage,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "GITHUB UPDATE",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    ),
+                                    color = if (updateCandidate != null) BurntAmber else MutedSage
+                                )
+                                val subtitle = if (updateCandidate != null) {
+                                    val sizeLabel = if (updateCandidate.match.asset.sizeBytes > 0L) {
+                                        " • ${formatFileSize(updateCandidate.match.asset.sizeBytes)}"
+                                    } else {
+                                        ""
+                                    }
+                                    "${updateCandidate.installedVersion ?: "current"} → ${updateCandidate.match.version}$sizeLabel"
+                                } else {
+                                    "${appUpdateSpec.repo}${appUpdateSpec.version?.let { " • v$it" }.orEmpty()}"
+                                }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (updateCandidate != null) BurntAmber else CraftTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        CraftUtilityButton(
+                            onClick = onCheckAppUpdate,
+                            enabled = !isBusy && !isCheckingUpdates && !isUpdateBusy,
+                            cornerRadius = 9.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(34.dp)
+                                .testTag("app_check_update_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isCheckingUpdates) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MutedSage
+                                    )
+                                }
+                                Text(
+                                    text = "Check",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MutedSage
+                                )
+                            }
+                        }
+                    }
+
+                    if (updateCandidate != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (updateCandidate.match.htmlUrl.isNotBlank()) {
+                                CraftUtilityButton(
+                                    onClick = { MiniAppUpdater.openReleaseNotes(appContext, updateCandidate.match.htmlUrl) },
+                                    enabled = !isUpdateBusy,
+                                    cornerRadius = 9.dp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .height(36.dp)
+                                        .testTag("app_update_notes_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = "Release notes",
+                                        tint = StealthBlue,
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp)
+                                            .size(15.dp)
+                                    )
+                                }
+                            }
+                            CraftUtilityButton(
+                                onClick = { onShareUpdateDiff(updateCandidate) },
+                                enabled = !isUpdateBusy,
+                                cornerRadius = 9.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .height(36.dp)
+                                    .testTag("app_update_share_diff_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = null,
+                                        tint = CraftTextPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Share Diff",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = CraftTextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            CraftSatinButton(
+                                onClick = { onApplyUpdate(updateCandidate) },
+                                enabled = !isUpdateBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .height(36.dp)
+                                    .testTag("app_update_apply_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (isUpdateBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(13.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MutedSage
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null,
+                                            tint = MutedSage,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = when {
+                                            isUpdateBusy -> "Working…"
+                                            updateCandidate.isStaged -> "Apply Update"
+                                            else -> "Update"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MutedSage,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Collapsible Per-MiniApp Bridge & WebView Permissions (collapsed by default)
             val allowedPermCount = remember(bridgePermissions, trustLocalByDefault) {
                 BridgePermissionGroup.entries.count { group ->
@@ -2152,6 +2354,7 @@ fun AppDataManageSheet(
                                 BridgePermissionGroup.TERMUX -> Icons.Default.Terminal
                                 BridgePermissionGroup.SHIZUKU -> Icons.Default.Security
                                 BridgePermissionGroup.PLUGINS -> Icons.Default.Extension
+                                BridgePermissionGroup.APPS -> Icons.Default.Apps
                             }
                             Row(
                                 modifier = Modifier

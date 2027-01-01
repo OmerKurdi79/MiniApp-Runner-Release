@@ -34,11 +34,11 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WebAssetOff
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -112,6 +112,8 @@ fun SettingsModalSheet(
     isShizukuPermissionGranted: Boolean,
     pluginCount: Int = 0,
     pluginAttentionCount: Int = 0,
+    updatableAppCount: Int = 0,
+    availableUpdatesCount: Int = 0,
     commonPermissionsGrantedCount: Int,
     totalCommonPermissions: Int,
     isBatteryUnrestricted: Boolean,
@@ -129,6 +131,7 @@ fun SettingsModalSheet(
     onGrantTermux: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenPlugins: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
     onRefreshWidgets: () -> Unit,
     onOpenStorageTab: () -> Unit,
     onRequestCommonPermissions: () -> Unit,
@@ -749,28 +752,45 @@ fun SettingsModalSheet(
                 }
             )
 
-            // Canvas Widgets Row
-            SettingsIntegrationRow(
-                icon = Icons.Default.Widgets,
-                iconTint = MutedSage,
-                title = "Full-Bleed Canvas Widgets",
-                subtitle = "Edge-to-Edge canvas.png • Dedicated App Widgets",
-                subtitleColor = CraftTextSecondary,
-                trailing = {
-                    CraftUtilityButton(
-                        onClick = onRefreshWidgets,
-                        cornerRadius = 9.dp,
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text(
-                            text = "Sync",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = CraftTextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
+            // Optional MiniApp Updates Row (hidden unless at least one app has a valid GitHub repo)
+            if (updatableAppCount > 0) {
+                val updatesAccent = if (availableUpdatesCount > 0) BurntAmber else MutedSage
+                SettingsIntegrationRow(
+                    icon = Icons.Default.SystemUpdateAlt,
+                    iconTint = updatesAccent,
+                    title = "MiniApp Updates",
+                    subtitle = if (availableUpdatesCount > 0) {
+                        "$availableUpdatesCount update${if (availableUpdatesCount == 1) "" else "s"} available • $updatableAppCount tracked"
+                    } else {
+                        "$updatableAppCount tracked from GitHub Releases"
+                    },
+                    subtitleColor = if (availableUpdatesCount > 0) BurntAmber else CraftTextSecondary,
+                    onClick = {
+                        onDismiss()
+                        onOpenUpdates()
+                    },
+                    trailing = {
+                        CraftUtilityButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenUpdates()
+                            },
+                            cornerRadius = 9.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(34.dp)
+                                .testTag("open_updates_sheet_button")
+                        ) {
+                            Text(
+                                text = if (availableUpdatesCount > 0) "Review ($availableUpdatesCount)" else "Open",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = updatesAccent,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
                     }
-                }
-            )
+                )
+            }
 
             // Data & Storage Row
             SettingsIntegrationRow(

@@ -3,9 +3,12 @@ package com.example.bridge
 import android.content.Context
 import android.os.Looper
 import android.util.Log
+import com.example.keepalive.MiniAppKeepAliveService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,7 +72,22 @@ object TermuxDaemonBridge {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
+    private var appContextRef: Context? = null
+    @Volatile
     private var sessionToken: String? = null
+    @Volatile
+    private var lastActivityMs: Long = 0L
+    @Volatile
+    private var lastActiveJobMs: Long = 0L
+    @Volatile
+    private var lastPingTs: Long = 0L
+    @Volatile
+    private var activeJobsCount: Int = 0
+    @Volatile
+    private var lastSeqValue: Long = 0L
+    @Volatile
+    private var keepAliveActiveFlag: Boolean = false
+    private var idleReleaseJob: Job? = null
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
     private var clientSocket: Socket? = null
@@ -90,12 +108,18 @@ object TermuxDaemonBridge {
             put("host", "127.0.0.1")
             put("port", _port.value)
             put("lastError", sanitizeForLog(_lastError.value))
+            put("activeJobs", activeJobsCount)
+            put("connectionCount", connectionSeq.get())
+            put("lastSeq", lastSeqValue)
+            put("lastActivityMs", lastActivityMs)
+            put("keepAliveActive", keepAliveActiveFlag)
         }
     }
 
     fun statusJson(): String = statusJsonObject().toString()
 
-    fun start(@Suppress("UNUSED_PARAMETER") context: Context): JSONObject {
+    fun start(context: Context): JSONObject {
+        appContextRef = context.applicationContext
         synchronized(lock) {
             if (_isRunning.value && serverSocket != null && _port.value > 0) {
                 return statusJsonObject(ok = true)
@@ -118,6 +142,12 @@ object TermuxDaemonBridge {
             _port.value = boundPort
             _isRunning.value = true
             _isConnected.value = false
+            activeJobsCount = 0
+            lastActivityMs = 0L
+            lastActiveJobMs = 0L
+            lastPingTs = 0L
+            lastSeqValue = 0L
+            keepAliveActiveFlag = false
             _lastError.value = ""
             _lastLog.value = "Listening on 127.0.0.1:$boundPort"
             Log.i(TAG, "Listening on 127.0.0.1:$boundPort")
@@ -205,10 +235,20 @@ object TermuxDaemonBridge {
         val serverToClose: ServerSocket?
         val clientToClose: Socket?
         val threadToInterrupt: Thread?
+        val ctxToRelease: Context?
         synchronized(lock) {
             generation.incrementAndGet()
             activeConnId.set(0)
             sessionToken = null
+            idleReleaseJob?.cancel()
+            idleReleaseJob = null
+            activeJobsCount = 0
+            lastActivityMs = 0L
+            lastActiveJobMs = 0L
+            lastPingTs = 0L
+            lastSeqValue = 0L
+            keepAliveActiveFlag = false
+            ctxToRelease = appContextRef
             serverToClose = serverSocket
             clientToClose = clientSocket
             threadToInterrupt = acceptThread
@@ -222,6 +262,9 @@ object TermuxDaemonBridge {
             _lastLog.value = "Stopped"
         }
 
+        if (ctxToRelease != null) {
+            MiniAppKeepAliveService.setDaemonActive(ctxToRelease, active = false, activeJobs = 0)
+        }
         closeQuietly(clientToClose)
         closeQuietly(serverToClose)
         threadToInterrupt?.interrupt()
@@ -270,6 +313,7 @@ object TermuxDaemonBridge {
                 val out = target.getOutputStream()
                 out.write(payloadBytes)
                 out.flush()
+                recordOutboundActivity()
                 true to null
             } catch (e: IOException) {
                 recordError("Write failed", e)
@@ -320,6 +364,13 @@ object TermuxDaemonBridge {
                     acceptThread = null
                     sessionToken = null
                     activeConnId.set(0)
+                    idleReleaseJob?.cancel()
+                    idleReleaseJob = null
+                    activeJobsCount = 0
+                    lastActivityMs = 0L
+                    lastActiveJobMs = 0L
+                    lastPingTs = 0L
+                    keepAliveActiveFlag = false
                     _isRunning.value = false
                     _isConnected.value = false
                     _port.value = 0
@@ -327,6 +378,7 @@ object TermuxDaemonBridge {
                     oldClient = null
                 }
             }
+            appContextRef?.let { MiniAppKeepAliveService.setDaemonActive(it, active = false, activeJobs = 0) }
             closeQuietly(oldClient)
         }
     }
@@ -362,9 +414,11 @@ object TermuxDaemonBridge {
                 clientSocket = socket
                 activeConnId.set(connId)
                 _isConnected.value = true
+                lastActivityMs = System.currentTimeMillis()
                 _lastError.value = ""
                 _lastLog.value = "Connected • 127.0.0.1:${_port.value}"
             }
+            syncKeepAlive()
             closeQuietly(previousClient)
             pendingHandshakes.decrementAndGet()
             handshakeReleased = true
@@ -398,6 +452,7 @@ object TermuxDaemonBridge {
                         }
                     }
                 }
+                syncKeepAlive()
             }
         }
     }
@@ -426,7 +481,99 @@ object TermuxDaemonBridge {
         while (generation.get() == runId && activeConnId.get() == connId) {
             val line = readBoundedLine(input, MAX_LINE_BYTES) ?: break
             if (line.isBlank()) continue
+            val isInternalPing = processIncomingMetadata(line)
+            if (isInternalPing) continue
             dispatchEvent(line)
+        }
+    }
+
+    private fun processIncomingMetadata(rawLine: String): Boolean {
+        val nowMs = System.currentTimeMillis()
+        var isPing = false
+        var parsedJobs: Int? = null
+        var parsedSeq: Long? = null
+        var parsedTs: Long? = null
+        try {
+            val obj = JSONObject(rawLine)
+            isPing = obj.optString("type") == "ping"
+            if (obj.has("activeJobs") && !obj.isNull("activeJobs")) {
+                parsedJobs = obj.optInt("activeJobs", -1).takeIf { it >= 0 }
+            }
+            if (obj.has("seq") && !obj.isNull("seq")) {
+                parsedSeq = obj.optLong("seq", -1L).takeIf { it >= 0L }
+            }
+            if (obj.has("ts") && !obj.isNull("ts")) {
+                parsedTs = obj.optLong("ts", 0L).takeIf { it > 0L }
+            }
+        } catch (_: Exception) {
+            // Non-JSON or unexpected payload still refreshes activity and forwards normally
+        }
+
+        synchronized(lock) {
+            lastActivityMs = nowMs
+            if (parsedTs != null) {
+                lastPingTs = parsedTs
+            } else if (isPing) {
+                lastPingTs = nowMs
+            }
+            if (parsedSeq != null) {
+                lastSeqValue = parsedSeq
+            }
+            if (parsedJobs != null) {
+                activeJobsCount = parsedJobs
+                if (parsedJobs > 0) {
+                    lastActiveJobMs = nowMs
+                }
+            }
+        }
+        syncKeepAlive()
+        return isPing
+    }
+
+    private fun recordOutboundActivity() {
+        synchronized(lock) {
+            if (_isRunning.value) {
+                lastActivityMs = System.currentTimeMillis()
+            }
+        }
+        syncKeepAlive()
+    }
+
+    private fun syncKeepAlive() {
+        val nowMs = System.currentTimeMillis()
+        val ctx: Context?
+        val hold: Boolean
+        val jobs: Int
+        val nextDelayMs: Long
+        val runId: Int
+        synchronized(lock) {
+            ctx = appContextRef
+            runId = generation.get()
+            val state = DaemonKeepAliveState(
+                isRunning = _isRunning.value,
+                isConnected = _isConnected.value,
+                activeJobs = activeJobsCount,
+                lastActivityMs = lastActivityMs,
+                lastActiveJobMs = lastActiveJobMs
+            )
+            hold = DaemonControlPolicy.shouldHoldKeepAlive(state, nowMs)
+            jobs = if (hold) activeJobsCount else 0
+            keepAliveActiveFlag = hold
+            nextDelayMs = if (hold) DaemonControlPolicy.nextCheckDelayMs(state, nowMs) else 0L
+            idleReleaseJob?.cancel()
+            idleReleaseJob = if (hold && nextDelayMs > 0L) {
+                ioScope.launch {
+                    delay(nextDelayMs)
+                    if (generation.get() == runId) {
+                        syncKeepAlive()
+                    }
+                }
+            } else {
+                null
+            }
+        }
+        if (ctx != null) {
+            MiniAppKeepAliveService.setDaemonActive(ctx, active = hold, activeJobs = jobs)
         }
     }
 
@@ -538,4 +685,53 @@ object TermuxDaemonBridge {
     }
 
     private const val HEX_CHARS = "0123456789abcdef"
+}
+
+internal data class DaemonKeepAliveState(
+    val isRunning: Boolean,
+    val isConnected: Boolean,
+    val activeJobs: Int,
+    val lastActivityMs: Long,
+    val lastActiveJobMs: Long
+)
+
+internal object DaemonControlPolicy {
+    const val IDLE_RELEASE_TIMEOUT_MS = 45_000L
+    const val DISCONNECT_GRACE_MS = 20_000L
+    const val JOB_DONE_GRACE_MS = 10_000L
+
+    fun shouldHoldKeepAlive(state: DaemonKeepAliveState, nowMs: Long): Boolean {
+        if (!state.isRunning) return false
+        if (state.lastActivityMs <= 0L) return false
+        val sinceActivity = (nowMs - state.lastActivityMs).coerceAtLeast(0L)
+        if (state.activeJobs > 0) {
+            val window = if (state.isConnected) IDLE_RELEASE_TIMEOUT_MS else DISCONNECT_GRACE_MS
+            return sinceActivity < window
+        }
+        // When activeJobs == 0, hold briefly after a job ends or while waiting for the first ping,
+        // then release automatically so idle daemons never pin foreground priority.
+        if (state.lastActiveJobMs > 0L) {
+            val sinceJob = (nowMs - state.lastActiveJobMs).coerceAtLeast(0L)
+            if (sinceJob < JOB_DONE_GRACE_MS) return true
+            return sinceActivity < JOB_DONE_GRACE_MS
+        }
+        val window = if (state.isConnected) IDLE_RELEASE_TIMEOUT_MS else DISCONNECT_GRACE_MS
+        return sinceActivity < window
+    }
+
+    fun nextCheckDelayMs(state: DaemonKeepAliveState, nowMs: Long): Long {
+        if (!shouldHoldKeepAlive(state, nowMs)) return 0L
+        val sinceActivity = (nowMs - state.lastActivityMs).coerceAtLeast(0L)
+        val remaining = if (state.activeJobs > 0) {
+            val window = if (state.isConnected) IDLE_RELEASE_TIMEOUT_MS else DISCONNECT_GRACE_MS
+            window - sinceActivity
+        } else if (state.lastActiveJobMs > 0L) {
+            val sinceJob = (nowMs - state.lastActiveJobMs).coerceAtLeast(0L)
+            maxOf(JOB_DONE_GRACE_MS - sinceJob, JOB_DONE_GRACE_MS - sinceActivity)
+        } else {
+            val window = if (state.isConnected) IDLE_RELEASE_TIMEOUT_MS else DISCONNECT_GRACE_MS
+            window - sinceActivity
+        }
+        return remaining.coerceIn(500L, IDLE_RELEASE_TIMEOUT_MS)
+    }
 }

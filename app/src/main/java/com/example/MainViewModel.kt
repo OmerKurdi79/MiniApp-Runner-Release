@@ -23,7 +23,13 @@ import com.example.storage.MiniAppStorageManager
 import com.example.storage.MiniAppZipImporter
 import com.example.storage.StorageKeyEntry
 import com.example.storage.StorageOverview
+import com.example.storage.ZipCollisionInfo
 import com.example.storage.ZipImportResult
+import com.example.update.MiniAppUpdateScheduler
+import com.example.update.MiniAppUpdater
+import com.example.update.StagedSafetyReport
+import com.example.update.UpdateCandidate
+import com.example.update.UpdateCheckSchedule
 import com.example.util.LaunchDisplayConfig
 import com.example.util.ShortcutHelper
 import com.example.widget.MiniAppWidgetProvider
@@ -128,6 +134,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _plugins = MutableStateFlow<List<PluginUiItem>>(emptyList())
     val plugins: StateFlow<List<PluginUiItem>> = _plugins.asStateFlow()
 
+    // Optional Serverless GitHub Releases Update State (zero overhead when no app has a valid `repo`)
+    private val _updatableAppCount = MutableStateFlow(0)
+    val updatableAppCount: StateFlow<Int> = _updatableAppCount.asStateFlow()
+
+    private val _availableUpdates = MutableStateFlow<List<UpdateCandidate>>(emptyList())
+    val availableUpdates: StateFlow<List<UpdateCandidate>> = _availableUpdates.asStateFlow()
+
+    private val _isCheckingUpdates = MutableStateFlow(false)
+    val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+
+    private val _busyUpdateAppStorageId = MutableStateFlow<String?>(null)
+    val busyUpdateAppStorageId: StateFlow<String?> = _busyUpdateAppStorageId.asStateFlow()
+
+    private val _isUpdatingAll = MutableStateFlow(false)
+    val isUpdatingAll: StateFlow<Boolean> = _isUpdatingAll.asStateFlow()
+
+    private val _updateCheckSchedule = MutableStateFlow(MiniAppUpdateScheduler.getSchedule(application))
+    val updateCheckSchedule: StateFlow<UpdateCheckSchedule> = _updateCheckSchedule.asStateFlow()
+
+    private val _lastUpdateCheckAtMs = MutableStateFlow(MiniAppUpdateScheduler.getLastCheckAtMs(application))
+    val lastUpdateCheckAtMs: StateFlow<Long> = _lastUpdateCheckAtMs.asStateFlow()
+
+    private val _pendingUpdateWarning = MutableStateFlow<Pair<UpdateCandidate, StagedSafetyReport>?>(null)
+    val pendingUpdateWarning: StateFlow<Pair<UpdateCandidate, StagedSafetyReport>?> = _pendingUpdateWarning.asStateFlow()
+
     private var scanJob: Job? = null
     private var storageOverviewJob: Job? = null
     @Volatile private var lastScanCompletedAtMs: Long = 0L
@@ -160,10 +191,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 WidgetCanvasEngine.cleanupLegacyDockFiles(app)
                 MiniAppWidgetProvider.ensureDefaultConfigFileExists()
+                MiniAppUpdater.cleanupStaleArtifacts(app, _selectedFolderPath.value)
             }
             refreshIntegrationStatus()
             scanCurrentDirectory(force = true)
             AutoBackupScheduler.runIfDueAsync(app, _selectedFolderPath.value)
+            MiniAppUpdateScheduler.runIfDueAsync(app, _selectedFolderPath.value)
         }
     }
 
@@ -620,6 +653,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ordered
                 }
                 _localApps.value = found
+                _updatableAppCount.value = withContext(Dispatchers.IO) {
+                    MiniAppUpdater.countUpdatableApps(found)
+                }
                 lastScanCompletedAtMs = android.os.SystemClock.uptimeMillis()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1038,8 +1074,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return DirectoryScanner.DEFAULT_DIR.exists()
     }
 
+    fun checkZipImportCollision(
+        uri: Uri,
+        onResult: (ZipCollisionInfo?) -> Unit
+    ) {
+        val app = getApplication<Application>()
+        val rootPath = _selectedFolderPath.value
+        viewModelScope.launch {
+            val collision = withContext(Dispatchers.IO) {
+                MiniAppZipImporter.findCollisionForUri(app, uri, rootPath)
+            }
+            onResult(collision)
+        }
+    }
+
     fun importMiniAppZip(
         uri: Uri,
+        replaceExistingDir: File? = null,
         onComplete: ((ZipImportResult) -> Unit)? = null
     ) {
         val app = getApplication<Application>()
@@ -1048,7 +1099,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isStorageBusy.value = true
             try {
                 val result = withContext(Dispatchers.IO) {
-                    MiniAppZipImporter.importFromUri(app, uri, rootPath)
+                    MiniAppZipImporter.importFromUri(
+                        context = app,
+                        uri = uri,
+                        configuredRootDirPath = rootPath,
+                        replaceExistingDir = replaceExistingDir
+                    )
                 }
                 if (result.success) {
                     invalidateMiniAppIconCache()
@@ -1060,6 +1116,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ordered
                     }
                     _localApps.value = found
+                    _updatableAppCount.value = withContext(Dispatchers.IO) {
+                        MiniAppUpdater.countUpdatableApps(found)
+                    }
                     lastScanCompletedAtMs = android.os.SystemClock.uptimeMillis()
                     refreshStorageOverview()
                 }
@@ -1071,6 +1130,217 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onComplete?.invoke(fallback)
             } finally {
                 _isStorageBusy.value = false
+            }
+        }
+    }
+
+    // =========================================================================
+    // OPTIONAL SERVERLESS GITHUB RELEASES UPDATES
+    // =========================================================================
+
+    fun setUpdateCheckSchedule(schedule: UpdateCheckSchedule) {
+        MiniAppUpdateScheduler.setSchedule(getApplication(), schedule)
+        _updateCheckSchedule.value = schedule
+    }
+
+    fun dismissPendingUpdateWarning() {
+        _pendingUpdateWarning.value = null
+    }
+
+    fun checkAllMiniAppUpdates(forceFresh: Boolean = true) {
+        if (_isCheckingUpdates.value) return
+        val app = getApplication<Application>()
+        val currentApps = _localApps.value
+        viewModelScope.launch {
+            _isCheckingUpdates.value = true
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    MiniAppUpdater.checkUpdatesForApps(app, currentApps, forceFresh = forceFresh)
+                }
+                _updatableAppCount.value = summary.updatableAppCount
+                _availableUpdates.value = summary.updates
+                if (summary.updatableAppCount > 0) {
+                    val now = System.currentTimeMillis()
+                    MiniAppUpdateScheduler.recordCheckTimestamp(app, now)
+                    _lastUpdateCheckAtMs.value = now
+                }
+                when {
+                    summary.updates.isNotEmpty() -> {
+                        val n = summary.updates.size
+                        _statusMessage.value = "$n update${if (n == 1) "" else "s"} available"
+                    }
+                    summary.errors.isNotEmpty() -> {
+                        _statusMessage.value = summary.errors.first()
+                    }
+                    else -> {
+                        _statusMessage.value = "All tracked MiniApps are up to date"
+                    }
+                }
+            } finally {
+                _isCheckingUpdates.value = false
+            }
+        }
+    }
+
+    fun checkSingleMiniAppUpdate(targetApp: MiniAppItem) {
+        if (_isCheckingUpdates.value) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _isCheckingUpdates.value = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    MiniAppUpdater.checkSingleAppUpdate(app, targetApp, forceFresh = true)
+                }
+                result.onSuccess { candidate ->
+                    val existingOthers = _availableUpdates.value.filterNot {
+                        it.app.storageId == targetApp.storageId
+                    }
+                    _availableUpdates.value = if (candidate != null) {
+                        (existingOthers + candidate).sortedBy { it.app.title.lowercase() }
+                    } else {
+                        existingOthers
+                    }
+                    _statusMessage.value = if (candidate != null) {
+                        "Update ${candidate.match.version} available"
+                    } else {
+                        "${targetApp.title} is up to date"
+                    }
+                }.onFailure { err ->
+                    _statusMessage.value = err.message ?: "Could not check for updates"
+                }
+            } finally {
+                _isCheckingUpdates.value = false
+            }
+        }
+    }
+
+    fun shareMiniAppUpdateDiff(
+        candidate: UpdateCandidate,
+        onShareReady: (Intent) -> Unit
+    ) {
+        if (_busyUpdateAppStorageId.value != null || _isUpdatingAll.value) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _busyUpdateAppStorageId.value = candidate.app.storageId
+            try {
+                val diffResult = withContext(Dispatchers.IO) {
+                    MiniAppUpdater.buildAndShareDiff(app, candidate)
+                }
+                if (diffResult.success && diffResult.shareIntent != null) {
+                    // Mark staged so "Apply Update" reuses downloaded files without re-downloading
+                    _availableUpdates.value = _availableUpdates.value.map {
+                        if (it.app.storageId == candidate.app.storageId) {
+                            it.copy(isStaged = true, stagedVersion = candidate.match.version)
+                        } else {
+                            it
+                        }
+                    }
+                    onShareReady(diffResult.shareIntent)
+                } else {
+                    _statusMessage.value = diffResult.message
+                }
+            } finally {
+                _busyUpdateAppStorageId.value = null
+            }
+        }
+    }
+
+    fun applyMiniAppUpdate(
+        candidate: UpdateCandidate,
+        allowRepoWarning: Boolean = false,
+        allowOriginWarning: Boolean = false
+    ) {
+        if (_busyUpdateAppStorageId.value != null || _isUpdatingAll.value) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _busyUpdateAppStorageId.value = candidate.app.storageId
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    MiniAppUpdater.applyUpdate(
+                        context = app,
+                        candidate = candidate,
+                        allowRepoWarning = allowRepoWarning,
+                        allowOriginWarning = allowOriginWarning
+                    )
+                }
+                if (result.needsConfirmation && result.safetyReport.hasWarnings) {
+                    // Keep staged mark updated so retrying Apply won't re-download
+                    _availableUpdates.value = _availableUpdates.value.map {
+                        if (it.app.storageId == candidate.app.storageId) {
+                            it.copy(isStaged = true, stagedVersion = candidate.match.version)
+                        } else {
+                            it
+                        }
+                    }
+                    _pendingUpdateWarning.value = candidate to result.safetyReport
+                    return@launch
+                }
+                if (result.success) {
+                    _availableUpdates.value = _availableUpdates.value.filterNot {
+                        it.app.storageId == candidate.app.storageId
+                    }
+                    invalidateMiniAppIconCache()
+                    scanCurrentDirectory(force = true)
+                    refreshStorageOverview()
+                }
+                _statusMessage.value = result.message
+            } finally {
+                _busyUpdateAppStorageId.value = null
+            }
+        }
+    }
+
+    fun updateAllMiniAppUpdates() {
+        val snapshot = _availableUpdates.value
+        if (snapshot.isEmpty() || _isUpdatingAll.value || _busyUpdateAppStorageId.value != null) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _isUpdatingAll.value = true
+            var updatedCount = 0
+            var warningPair: Pair<UpdateCandidate, StagedSafetyReport>? = null
+            val remaining = mutableListOf<UpdateCandidate>()
+            try {
+                for (candidate in snapshot) {
+                    val result = withContext(Dispatchers.IO) {
+                        MiniAppUpdater.applyUpdate(app, candidate)
+                    }
+                    when {
+                        result.success -> updatedCount++
+                        result.needsConfirmation && result.safetyReport.hasWarnings -> {
+                            val stagedCandidate = candidate.copy(
+                                isStaged = true,
+                                stagedVersion = candidate.match.version
+                            )
+                            remaining.add(stagedCandidate)
+                            if (warningPair == null) {
+                                warningPair = stagedCandidate to result.safetyReport
+                            }
+                        }
+                        else -> {
+                            remaining.add(candidate)
+                        }
+                    }
+                }
+                _availableUpdates.value = remaining
+                if (updatedCount > 0) {
+                    invalidateMiniAppIconCache()
+                    scanCurrentDirectory(force = true)
+                    refreshStorageOverview()
+                }
+                if (warningPair != null) {
+                    _pendingUpdateWarning.value = warningPair
+                    _statusMessage.value = if (updatedCount > 0) {
+                        "Updated $updatedCount • 1 needs review"
+                    } else {
+                        "Review update warnings before applying"
+                    }
+                } else if (updatedCount > 0) {
+                    _statusMessage.value = "Updated $updatedCount MiniApp${if (updatedCount == 1) "" else "s"}"
+                } else {
+                    _statusMessage.value = "No updates were applied"
+                }
+            } finally {
+                _isUpdatingAll.value = false
             }
         }
     }

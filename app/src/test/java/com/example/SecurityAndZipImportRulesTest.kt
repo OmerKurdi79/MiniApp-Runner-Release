@@ -158,8 +158,15 @@ class SecurityAndZipImportRulesTest {
         )
         assertEquals("Plugins", BridgePermissionGroup.PLUGINS.displayName)
         assertFalse(BridgePermissionGroup.PLUGINS.defaultAllowWhenUnset)
+        assertEquals(BridgePermissionGroup.APPS, BridgePermissionGroup.fromPrefSuffix("apps"))
+        assertEquals(
+            "bridge_perm_app_123_apps",
+            BridgeSecurityPolicy.decisionPrefKey("app_123", BridgePermissionGroup.APPS)
+        )
+        assertEquals("Installed Apps", BridgePermissionGroup.APPS.displayName)
+        assertFalse(BridgePermissionGroup.APPS.defaultAllowWhenUnset)
         assertTrue(BridgePermissionGroup.TERMUX.shortDescription.contains("daemon", ignoreCase = true))
-        assertEquals(10, BridgePermissionGroup.entries.size)
+        assertEquals(11, BridgePermissionGroup.entries.size)
 
         // WebView resource mapping
         assertEquals(

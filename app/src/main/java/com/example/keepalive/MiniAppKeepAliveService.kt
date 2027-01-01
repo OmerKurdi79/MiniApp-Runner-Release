@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.WebAppActivity
+import com.example.bridge.TermuxDaemonBridge
 import com.example.overlay.FloatingOverlayManager
 import java.io.File
 import java.util.Locale
@@ -41,6 +42,10 @@ class MiniAppKeepAliveService : Service() {
         private val activeApps = ConcurrentHashMap<String, String>()
         private val activeOverlayApps = ConcurrentHashMap<String, String>()
         private val listeners = CopyOnWriteArraySet<(String, Boolean) -> Unit>()
+        @Volatile
+        private var daemonKeepAliveActive = false
+        @Volatile
+        private var daemonActiveJobs = 0
         @Volatile
         private var hasPendingForegroundStart = false
 
@@ -117,6 +122,20 @@ class MiniAppKeepAliveService : Service() {
             syncServiceState(context.applicationContext)
         }
 
+        fun setDaemonActive(context: Context, active: Boolean, activeJobs: Int = 0) {
+            val safeJobs = activeJobs.coerceAtLeast(0)
+            if (!active && !daemonKeepAliveActive) {
+                daemonActiveJobs = 0
+                return
+            }
+            val changed = (daemonKeepAliveActive != active) || (active && daemonActiveJobs != safeJobs)
+            daemonKeepAliveActive = active
+            daemonActiveJobs = if (active) safeJobs else 0
+            if (changed) {
+                syncServiceState(context.applicationContext)
+            }
+        }
+
         fun unregisterActive(context: Context, appPath: String?) {
             val key = canonicalKey(appPath)
             if (key.isEmpty()) return
@@ -150,7 +169,7 @@ class MiniAppKeepAliveService : Service() {
 
         private fun syncServiceState(appCtx: Context) {
             try {
-                if (activeApps.isNotEmpty() || activeOverlayApps.isNotEmpty()) {
+                if (activeApps.isNotEmpty() || activeOverlayApps.isNotEmpty() || daemonKeepAliveActive) {
                     val intent = Intent(appCtx, MiniAppKeepAliveService::class.java).apply {
                         action = ACTION_SYNC
                     }
@@ -181,7 +200,11 @@ class MiniAppKeepAliveService : Service() {
         }
 
         if (intent?.action == ACTION_STOP_ALL) {
-            // Detach any active floating overlay window first so nothing leaks on screen.
+            // Clear daemon hold first so TermuxDaemonBridge.stop() won't re-enter syncServiceState,
+            // then cleanly stop the daemon alongside active overlays and keep-alive apps.
+            daemonKeepAliveActive = false
+            daemonActiveJobs = 0
+            TermuxDaemonBridge.stop()
             FloatingOverlayManager.hideFromKeepAliveStopAll()
             activeOverlayApps.clear()
             val keys = activeApps.keys.toList()
@@ -196,7 +219,7 @@ class MiniAppKeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
-        if (activeApps.isEmpty() && activeOverlayApps.isEmpty()) {
+        if (activeApps.isEmpty() && activeOverlayApps.isEmpty() && !daemonKeepAliveActive) {
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
@@ -273,13 +296,21 @@ class MiniAppKeepAliveService : Service() {
         val overlayTitle = FloatingOverlayManager.getActiveAppTitle().takeIf { FloatingOverlayManager.isActive() }
         val titleText = when {
             overlayTitle != null && titles.size <= 1 -> "Floating: $overlayTitle"
+            titles.isEmpty() && daemonKeepAliveActive -> "Termux daemon active"
             titles.isEmpty() -> "MiniApp Keep Alive"
             titles.size == 1 -> "Keep Alive: ${titles.first()}"
             else -> "Active: ${titles.size} MiniApps"
         }
         val bodyText = when {
             overlayTitle != null -> "Tap to return to fullscreen"
+            titles.isEmpty() && daemonKeepAliveActive -> when {
+                daemonActiveJobs > 1 -> "$daemonActiveJobs active background jobs"
+                daemonActiveJobs == 1 -> "1 active background job"
+                else -> "Maintaining background session"
+            }
+            titles.size > 1 && daemonKeepAliveActive -> "${titles.joinToString(", ")} • Daemon active"
             titles.size > 1 -> titles.joinToString(", ")
+            daemonKeepAliveActive -> "Keeping background task active"
             else -> "Staying active in background for timers & alerts"
         }
 

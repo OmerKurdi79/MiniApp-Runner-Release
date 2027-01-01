@@ -22,9 +22,11 @@ import kotlin.math.tanh
 /**
  * Universal, zero-offload-bypass Media3 PCM [AudioProcessor] for [InlineExoPlayerController].
  *
- * Runs RBJ biquad EQ filters (Low-Shelf, Peaking, High-Shelf), an optional smooth RMS dynamic
- * compressor (for Night/Voice clarity), makeup gain, and a soft-knee brickwall limiter directly on
- * decoded PCM samples inside ExoPlayer's [androidx.media3.exoplayer.audio.DefaultAudioSink].
+ * Runs RBJ biquad EQ filters (Low-Shelf, Peaking, High-Shelf, High-Pass), an optional peak dynamic
+ * compressor (for Night/Voice clarity), an optional bidirectional RMS Auto-Leveler (AGC) with a
+ * silence gate and ~16 ms look-ahead peak limiter ("Stable Volume"), makeup gain, and a soft-knee
+ * brickwall limiter directly on decoded PCM samples inside ExoPlayer's
+ * [androidx.media3.exoplayer.audio.DefaultAudioSink].
  *
  * Because processing occurs inside Media3's software audio pipeline before Android's AudioTrack,
  * custom tones sound crisp and 100% consistent across every device, OEM audio HAL (Dolby,
@@ -33,7 +35,7 @@ import kotlin.math.tanh
 @OptIn(UnstableApi::class)
 class InlineAudioDspProcessor : BaseAudioProcessor() {
 
-    enum class FilterType { LOW_SHELF, PEAKING, HIGH_SHELF }
+    enum class FilterType { LOW_SHELF, PEAKING, HIGH_SHELF, HIGH_PASS }
 
     data class BandSpec(
         val freqHz: Double,
@@ -48,10 +50,15 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val gainDb: Double = 0.0,
         val compressorEnabled: Boolean = false,
         val compThresholdDb: Double = -22.0,
-        val compRatio: Double = 3.2
+        val compRatio: Double = 3.2,
+        val autoLevelerEnabled: Boolean = false,
+        val targetRmsDb: Double = DEFAULT_TARGET_RMS_DB,
+        val maxBoostDb: Double = DEFAULT_MAX_BOOST_DB,
+        val maxCutDb: Double = DEFAULT_MAX_CUT_DB,
+        val gateThresholdDb: Double = DEFAULT_GATE_THRESHOLD_DB
     )
 
-    private class BiquadCoeffs(
+    internal class BiquadCoeffs(
         val b0: Double,
         val b1: Double,
         val b2: Double,
@@ -59,7 +66,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val a2: Double
     )
 
-    private class CompiledChain(
+    internal class CompiledChain(
         val config: DspConfig,
         val sampleRate: Int,
         val channelCount: Int,
@@ -72,14 +79,43 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val compNegSlope: Double,
         val compRatio: Double,
         val attackCoeff: Double,
-        val releaseCoeff: Double
+        val releaseCoeff: Double,
+        val autoLevelerEnabled: Boolean,
+        val targetRmsDb: Double,
+        val maxBoostDb: Double,
+        val maxCutDb: Double,
+        val gateThresholdDb: Double,
+        val agcEnergyAttackCoeff: Double,
+        val agcEnergyReleaseCoeff: Double,
+        val agcRiseCoeff: Double,
+        val agcFallCoeff: Double,
+        val agcGateRelaxCoeff: Double,
+        val lookAheadFrames: Int,
+        val limiterAttackCoeff: Double,
+        val limiterReleaseCoeff: Double
     ) {
         // Direct Form II Transposed state arrays: [bandIndex][channelIndex]
         val z1 = Array(bands.size) { DoubleArray(channelCount) }
         val z2 = Array(bands.size) { DoubleArray(channelCount) }
-        // Reused per-frame scratch buffer to eliminate per-queueInput heap allocations on the audio thread
+        // Reused per-frame scratch buffers to eliminate per-queueInput heap allocations on the audio thread
         val frameSamples = DoubleArray(channelCount)
+        val outSamples = DoubleArray(channelCount)
         var envLevel: Double = 0.0
+
+        // True RMS AGC state
+        var agcMeanSquare: Double = 0.0
+        var agcGainDb: Double = 0.0
+
+        // Fixed look-ahead delay line (allocated once only when autoLeveler is enabled)
+        val delayLines: Array<DoubleArray>? =
+            if (autoLevelerEnabled && lookAheadFrames > 0) {
+                Array(channelCount) { DoubleArray(lookAheadFrames) }
+            } else {
+                null
+            }
+        var delayIndex: Int = 0
+        var limiterGain: Double = 1.0
+        var limiterHoldRemaining: Int = 0
     }
 
     @Volatile
@@ -88,56 +124,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
     private var compiledChain: CompiledChain? = null
 
     fun setPreset(presetName: String?) {
-        val clean = presetName?.trim()?.lowercase(Locale.US)?.ifBlank { "off" } ?: "off"
-        val next = when (clean) {
-            "voice", "dialogue" -> DspConfig(
-                enabled = true,
-                bands = listOf(
-                    BandSpec(150.0, -4.5, 0.707, FilterType.LOW_SHELF),
-                    BandSpec(2200.0, 5.0, 0.9, FilterType.PEAKING),
-                    BandSpec(4500.0, 2.0, 1.2, FilterType.PEAKING)
-                ),
-                gainDb = 2.5,
-                compressorEnabled = true,
-                compThresholdDb = -20.0,
-                compRatio = 2.6
-            )
-            "cinema", "movie" -> DspConfig(
-                enabled = true,
-                bands = listOf(
-                    BandSpec(95.0, 4.0, 0.707, FilterType.LOW_SHELF),
-                    BandSpec(340.0, -1.5, 1.1, FilterType.PEAKING),
-                    BandSpec(2800.0, 1.8, 1.0, FilterType.PEAKING),
-                    BandSpec(8000.0, 3.0, 0.707, FilterType.HIGH_SHELF)
-                ),
-                gainDb = 1.5,
-                compressorEnabled = false
-            )
-            "night" -> DspConfig(
-                enabled = true,
-                bands = listOf(
-                    BandSpec(125.0, -5.0, 0.707, FilterType.LOW_SHELF),
-                    BandSpec(1900.0, 4.0, 0.85, FilterType.PEAKING),
-                    BandSpec(7500.0, -2.5, 0.707, FilterType.HIGH_SHELF)
-                ),
-                gainDb = 5.0,
-                compressorEnabled = true,
-                compThresholdDb = -25.0,
-                compRatio = 3.8
-            )
-            "bass" -> DspConfig(
-                enabled = true,
-                bands = listOf(
-                    BandSpec(90.0, 6.0, 0.707, FilterType.LOW_SHELF),
-                    BandSpec(165.0, 2.0, 1.1, FilterType.PEAKING),
-                    BandSpec(330.0, -1.8, 1.2, FilterType.PEAKING)
-                ),
-                gainDb = 1.0,
-                compressorEnabled = false
-            )
-            else -> DspConfig(enabled = false)
-        }
-        activeConfig = next
+        activeConfig = configForPreset(presetName)
     }
 
     fun setCustomDspJson(rawJson: String?): Boolean {
@@ -172,10 +159,18 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
                     val type = when (b.optString("type", "").trim().lowercase(Locale.US)) {
                         "lowshelf", "low_shelf", "bass" -> FilterType.LOW_SHELF
                         "highshelf", "high_shelf", "treble" -> FilterType.HIGH_SHELF
+                        "highpass", "high_pass", "hpf" -> FilterType.HIGH_PASS
                         else -> FilterType.PEAKING
                     }
-                    if (abs(gainDb) >= 0.05) {
-                        parsedBands.add(BandSpec(freqHz, gainDb, q, type))
+                    if (type == FilterType.HIGH_PASS || abs(gainDb) >= 0.05) {
+                        parsedBands.add(
+                            BandSpec(
+                                freqHz = freqHz,
+                                gainDb = if (type == FilterType.HIGH_PASS) 0.0 else gainDb,
+                                q = q,
+                                type = type
+                            )
+                        )
                     }
                 }
             } else if (bandGainsMb != null) {
@@ -207,13 +202,28 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
             val compThresholdDb = obj.optDouble("compressorThresholdDb", -22.0).takeIf { it.isFinite() }?.coerceIn(-40.0, -4.0) ?: -22.0
             val compRatio = obj.optDouble("compressorRatio", 3.2).takeIf { it.isFinite() }?.coerceIn(1.2, 8.0) ?: 3.2
 
+            val autoLevelerEnabled = obj.optBoolean("autoLeveler", false)
+            val targetRmsDb = obj.optDouble("targetRmsDb", DEFAULT_TARGET_RMS_DB)
+                .takeIf { it.isFinite() }?.coerceIn(-36.0, -6.0) ?: DEFAULT_TARGET_RMS_DB
+            val maxBoostDb = obj.optDouble("maxBoostDb", DEFAULT_MAX_BOOST_DB)
+                .takeIf { it.isFinite() }?.coerceIn(0.0, 18.0) ?: DEFAULT_MAX_BOOST_DB
+            val maxCutDb = obj.optDouble("maxCutDb", DEFAULT_MAX_CUT_DB)
+                .takeIf { it.isFinite() }?.coerceIn(0.0, 24.0) ?: DEFAULT_MAX_CUT_DB
+            val gateThresholdDb = obj.optDouble("gateThresholdDb", DEFAULT_GATE_THRESHOLD_DB)
+                .takeIf { it.isFinite() }?.coerceIn(-70.0, -24.0) ?: DEFAULT_GATE_THRESHOLD_DB
+
             activeConfig = DspConfig(
-                enabled = parsedBands.isNotEmpty() || abs(gainDb) >= 0.05 || compressorEnabled,
+                enabled = parsedBands.isNotEmpty() || abs(gainDb) >= 0.05 || compressorEnabled || autoLevelerEnabled,
                 bands = parsedBands,
                 gainDb = gainDb,
                 compressorEnabled = compressorEnabled,
                 compThresholdDb = compThresholdDb,
-                compRatio = compRatio
+                compRatio = compRatio,
+                autoLevelerEnabled = autoLevelerEnabled,
+                targetRmsDb = targetRmsDb,
+                maxBoostDb = maxBoostDb,
+                maxCutDb = maxCutDb,
+                gateThresholdDb = gateThresholdDb
             )
             true
         } catch (_: Exception) {
@@ -287,35 +297,7 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
             return existing
         }
 
-        val sr = sampleRate.coerceAtLeast(8000).toDouble()
-        val nyquist = sr * 0.48
-        val biquads = cfg.bands.mapNotNull { spec ->
-            val clampedFreq = spec.freqHz.coerceIn(25.0, nyquist)
-            computeBiquad(spec.type, clampedFreq, spec.gainDb, spec.q, sr)
-        }.toTypedArray()
-
-        val linearGain = 10.0.pow(cfg.gainDb / 20.0)
-        val compThresholdLinear = 10.0.pow(cfg.compThresholdDb / 20.0)
-        val compNegSlope = -(1.0 - 1.0 / cfg.compRatio)
-        // Smooth 8ms attack, 140ms release for natural dialogue compression
-        val attackCoeff = exp(-1.0 / (0.008 * sr))
-        val releaseCoeff = exp(-1.0 / (0.140 * sr))
-
-        val created = CompiledChain(
-            config = cfg,
-            sampleRate = sampleRate,
-            channelCount = channelCount,
-            enabled = cfg.enabled,
-            bands = biquads,
-            linearGain = linearGain,
-            compressorEnabled = cfg.compressorEnabled,
-            compThresholdDb = cfg.compThresholdDb,
-            compThresholdLinear = compThresholdLinear,
-            compNegSlope = compNegSlope,
-            compRatio = cfg.compRatio,
-            attackCoeff = attackCoeff,
-            releaseCoeff = releaseCoeff
-        )
+        val created = compileChain(cfg, sampleRate, channelCount)
         compiledChain = created
         return created
     }
@@ -324,38 +306,16 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val chCount = chain.channelCount
         val frameBytes = chCount * 2
         val totalFrames = input.remaining() / frameBytes
-        val bands = chain.bands
-        val bandCount = bands.size
-        val z1 = chain.z1
-        val z2 = chain.z2
-        val gain = chain.linearGain
-        val useComp = chain.compressorEnabled
         val frameSamples = chain.frameSamples
+        val outSamples = chain.outSamples
 
         for (f in 0 until totalFrames) {
-            var peakOrEnergy = 0.0
             for (ch in 0 until chCount) {
-                var x = input.short.toDouble() / 32768.0
-                for (b in 0 until bandCount) {
-                    val c = bands[b]
-                    val z1b = z1[b]
-                    val z2b = z2[b]
-                    val y = c.b0 * x + z1b[ch]
-                    z1b[ch] = c.b1 * x - c.a1 * y + z2b[ch]
-                    z2b[ch] = c.b2 * x - c.a2 * y
-                    x = y
-                }
-                frameSamples[ch] = x
-                val a = abs(x)
-                if (a > peakOrEnergy) peakOrEnergy = a
+                frameSamples[ch] = input.short.toDouble() / 32768.0
             }
-
-            val compGain = if (useComp) computeCompressorGain(chain, peakOrEnergy) else 1.0
-            val totalGain = gain * compGain
-
+            processFrame(chain, frameSamples, outSamples)
             for (ch in 0 until chCount) {
-                val limited = softLimit(frameSamples[ch] * totalGain)
-                val pcm = (limited * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+                val pcm = (outSamples[ch] * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
                 output.putShort(pcm)
             }
         }
@@ -369,38 +329,16 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         val chCount = chain.channelCount
         val frameBytes = chCount * 4
         val totalFrames = input.remaining() / frameBytes
-        val bands = chain.bands
-        val bandCount = bands.size
-        val z1 = chain.z1
-        val z2 = chain.z2
-        val gain = chain.linearGain
-        val useComp = chain.compressorEnabled
         val frameSamples = chain.frameSamples
+        val outSamples = chain.outSamples
 
         for (f in 0 until totalFrames) {
-            var peakOrEnergy = 0.0
             for (ch in 0 until chCount) {
-                var x = input.float.toDouble()
-                for (b in 0 until bandCount) {
-                    val c = bands[b]
-                    val z1b = z1[b]
-                    val z2b = z2[b]
-                    val y = c.b0 * x + z1b[ch]
-                    z1b[ch] = c.b1 * x - c.a1 * y + z2b[ch]
-                    z2b[ch] = c.b2 * x - c.a2 * y
-                    x = y
-                }
-                frameSamples[ch] = x
-                val a = abs(x)
-                if (a > peakOrEnergy) peakOrEnergy = a
+                frameSamples[ch] = input.float.toDouble()
             }
-
-            val compGain = if (useComp) computeCompressorGain(chain, peakOrEnergy) else 1.0
-            val totalGain = gain * compGain
-
+            processFrame(chain, frameSamples, outSamples)
             for (ch in 0 until chCount) {
-                val limited = softLimit(frameSamples[ch] * totalGain)
-                output.putFloat(limited.toFloat())
+                output.putFloat(outSamples[ch].toFloat())
             }
         }
         while (input.hasRemaining()) {
@@ -408,86 +346,360 @@ class InlineAudioDspProcessor : BaseAudioProcessor() {
         }
     }
 
-    private fun computeCompressorGain(chain: CompiledChain, peak: Double): Double {
-        val coeff = if (peak > chain.envLevel) chain.attackCoeff else chain.releaseCoeff
-        val env = coeff * chain.envLevel + (1.0 - coeff) * peak
-        chain.envLevel = env
-        if (env <= chain.compThresholdLinear) return 1.0
-        return (env / chain.compThresholdLinear).pow(chain.compNegSlope)
-    }
-
-    private fun softLimit(sample: Double): Double {
-        val absS = abs(sample)
-        if (absS <= 0.85) return sample
-        val sign = if (sample >= 0.0) 1.0 else -1.0
-        // Smooth saturation knee from 0.85 -> 0.992 (no harsh clipping!)
-        val excess = (absS - 0.85) / 0.142
-        return sign * (0.85 + 0.142 * tanh(excess))
-    }
-
-    private fun computeBiquad(
-        type: FilterType,
-        freqHz: Double,
-        gainDb: Double,
-        q: Double,
-        sampleRate: Double
-    ): BiquadCoeffs? {
-        if (abs(gainDb) < 0.01) return null
-        val a = 10.0.pow(gainDb / 40.0)
-        val w0 = 2.0 * PI * freqHz / sampleRate
-        val cosW0 = cos(w0)
-        val sinW0 = sin(w0)
-        val safeQ = q.coerceAtLeast(0.25)
-        val alpha = sinW0 / (2.0 * safeQ)
-
-        val b0: Double
-        val b1: Double
-        val b2: Double
-        val a0: Double
-        val a1: Double
-        val a2: Double
-
-        when (type) {
-            FilterType.PEAKING -> {
-                b0 = 1.0 + alpha * a
-                b1 = -2.0 * cosW0
-                b2 = 1.0 - alpha * a
-                a0 = 1.0 + alpha / a
-                a1 = -2.0 * cosW0
-                a2 = 1.0 - alpha / a
-            }
-            FilterType.LOW_SHELF -> {
-                val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
-                b0 = a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)
-                b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)
-                b2 = a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)
-                a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
-                a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW0)
-                a2 = (a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha
-            }
-            FilterType.HIGH_SHELF -> {
-                val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
-                b0 = a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)
-                b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)
-                b2 = a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)
-                a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
-                a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW0)
-                a2 = (a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha
-            }
-        }
-
-        if (abs(a0) < 1e-12) return null
-        return BiquadCoeffs(
-            b0 = b0 / a0,
-            b1 = b1 / a0,
-            b2 = b2 / a0,
-            a1 = a1 / a0,
-            a2 = a2 / a0
-        )
-    }
-
     companion object {
         private const val FormatUnsupported = C.LENGTH_UNSET
         private val LN_10 = ln(10.0)
+        private val DB_PER_LN = 20.0 / LN_10
+        private val LN_PER_DB = LN_10 / 20.0
+        private const val LIMITER_CEILING = 0.85
+        private const val MIN_MEAN_SQUARE = 1e-12
+
+        const val DEFAULT_TARGET_RMS_DB = -18.0
+        const val DEFAULT_MAX_BOOST_DB = 12.0
+        const val DEFAULT_MAX_CUT_DB = 15.0
+        const val DEFAULT_GATE_THRESHOLD_DB = -46.0
+
+        internal fun configForPreset(presetName: String?): DspConfig {
+            val clean = presetName?.trim()?.lowercase(Locale.US)?.ifBlank { "off" } ?: "off"
+            return when (clean) {
+                "voice", "dialogue" -> DspConfig(
+                    enabled = true,
+                    bands = listOf(
+                        BandSpec(150.0, -4.5, 0.707, FilterType.LOW_SHELF),
+                        BandSpec(2200.0, 5.0, 0.9, FilterType.PEAKING),
+                        BandSpec(4500.0, 2.0, 1.2, FilterType.PEAKING)
+                    ),
+                    gainDb = 2.5,
+                    compressorEnabled = true,
+                    compThresholdDb = -20.0,
+                    compRatio = 2.6
+                )
+                "cinema", "movie" -> DspConfig(
+                    enabled = true,
+                    bands = listOf(
+                        BandSpec(95.0, 4.0, 0.707, FilterType.LOW_SHELF),
+                        BandSpec(340.0, -1.5, 1.1, FilterType.PEAKING),
+                        BandSpec(2800.0, 1.8, 1.0, FilterType.PEAKING),
+                        BandSpec(8000.0, 3.0, 0.707, FilterType.HIGH_SHELF)
+                    ),
+                    gainDb = 1.5,
+                    compressorEnabled = false
+                )
+                "night" -> DspConfig(
+                    enabled = true,
+                    bands = listOf(
+                        BandSpec(125.0, -5.0, 0.707, FilterType.LOW_SHELF),
+                        BandSpec(1900.0, 4.0, 0.85, FilterType.PEAKING),
+                        BandSpec(7500.0, -2.5, 0.707, FilterType.HIGH_SHELF)
+                    ),
+                    gainDb = 5.0,
+                    compressorEnabled = true,
+                    compThresholdDb = -25.0,
+                    compRatio = 3.8
+                )
+                "bass" -> DspConfig(
+                    enabled = true,
+                    bands = listOf(
+                        BandSpec(90.0, 6.0, 0.707, FilterType.LOW_SHELF),
+                        BandSpec(165.0, 2.0, 1.1, FilterType.PEAKING),
+                        BandSpec(330.0, -1.8, 1.2, FilterType.PEAKING)
+                    ),
+                    gainDb = 1.0,
+                    compressorEnabled = false
+                )
+                "stable", "stable_volume", "leveler", "agc" -> DspConfig(
+                    enabled = true,
+                    bands = listOf(
+                        BandSpec(80.0, 0.0, 0.707, FilterType.HIGH_PASS),
+                        BandSpec(2400.0, 1.0, 0.9, FilterType.PEAKING)
+                    ),
+                    gainDb = 0.0,
+                    compressorEnabled = false,
+                    autoLevelerEnabled = true,
+                    targetRmsDb = DEFAULT_TARGET_RMS_DB,
+                    maxBoostDb = DEFAULT_MAX_BOOST_DB,
+                    maxCutDb = DEFAULT_MAX_CUT_DB,
+                    gateThresholdDb = DEFAULT_GATE_THRESHOLD_DB
+                )
+                else -> DspConfig(enabled = false)
+            }
+        }
+
+        internal fun compileChain(
+            cfg: DspConfig,
+            sampleRate: Int,
+            channelCount: Int
+        ): CompiledChain {
+            val sr = sampleRate.coerceAtLeast(8000).toDouble()
+            val nyquist = sr * 0.48
+            val biquads = cfg.bands.mapNotNull { spec ->
+                val clampedFreq = spec.freqHz.coerceIn(25.0, nyquist)
+                computeBiquad(spec.type, clampedFreq, spec.gainDb, spec.q, sr)
+            }.toTypedArray()
+
+            val linearGain = 10.0.pow(cfg.gainDb / 20.0)
+            val compThresholdLinear = 10.0.pow(cfg.compThresholdDb / 20.0)
+            val compNegSlope = -(1.0 - 1.0 / cfg.compRatio)
+            // Smooth 8ms attack, 140ms release for natural dialogue compression
+            val attackCoeff = exp(-1.0 / (0.008 * sr))
+            val releaseCoeff = exp(-1.0 / (0.140 * sr))
+
+            // True RMS AGC ballistics: responsive energy attack, smooth decay;
+            // slow upward gain rise (no breathing) and faster smooth cut on loud scenes.
+            val agcEnergyAttackCoeff = exp(-1.0 / (0.040 * sr))
+            val agcEnergyReleaseCoeff = exp(-1.0 / (0.250 * sr))
+            val agcRiseCoeff = exp(-1.0 / (0.650 * sr))
+            val agcFallCoeff = exp(-1.0 / (0.110 * sr))
+            val agcGateRelaxCoeff = exp(-1.0 / (1.200 * sr))
+
+            // ~16 ms look-ahead buffer for transient peak protection ahead of softLimit()
+            val lookAheadFrames = if (cfg.autoLevelerEnabled) {
+                (sr * 0.016).toInt().coerceIn(64, 1024)
+            } else {
+                0
+            }
+            val limiterAttackCoeff = exp(-1.0 / (0.004 * sr))
+            val limiterReleaseCoeff = exp(-1.0 / (0.140 * sr))
+
+            return CompiledChain(
+                config = cfg,
+                sampleRate = sampleRate,
+                channelCount = channelCount,
+                enabled = cfg.enabled,
+                bands = biquads,
+                linearGain = linearGain,
+                compressorEnabled = cfg.compressorEnabled,
+                compThresholdDb = cfg.compThresholdDb,
+                compThresholdLinear = compThresholdLinear,
+                compNegSlope = compNegSlope,
+                compRatio = cfg.compRatio,
+                attackCoeff = attackCoeff,
+                releaseCoeff = releaseCoeff,
+                autoLevelerEnabled = cfg.autoLevelerEnabled,
+                targetRmsDb = cfg.targetRmsDb,
+                maxBoostDb = cfg.maxBoostDb,
+                maxCutDb = cfg.maxCutDb,
+                gateThresholdDb = cfg.gateThresholdDb,
+                agcEnergyAttackCoeff = agcEnergyAttackCoeff,
+                agcEnergyReleaseCoeff = agcEnergyReleaseCoeff,
+                agcRiseCoeff = agcRiseCoeff,
+                agcFallCoeff = agcFallCoeff,
+                agcGateRelaxCoeff = agcGateRelaxCoeff,
+                lookAheadFrames = lookAheadFrames,
+                limiterAttackCoeff = limiterAttackCoeff,
+                limiterReleaseCoeff = limiterReleaseCoeff
+            )
+        }
+
+        internal fun processFrame(
+            chain: CompiledChain,
+            inputFrame: DoubleArray,
+            outputFrame: DoubleArray
+        ) {
+            val chCount = chain.channelCount
+            val bands = chain.bands
+            val bandCount = bands.size
+            val z1 = chain.z1
+            val z2 = chain.z2
+            val work = chain.frameSamples
+            val staticGain = chain.linearGain
+
+            var peak = 0.0
+            var energySum = 0.0
+            for (ch in 0 until chCount) {
+                val raw = inputFrame[ch]
+                var x = if (raw.isFinite()) raw else 0.0
+                for (b in 0 until bandCount) {
+                    val c = bands[b]
+                    val z1b = z1[b]
+                    val z2b = z2[b]
+                    val y = c.b0 * x + z1b[ch]
+                    z1b[ch] = c.b1 * x - c.a1 * y + z2b[ch]
+                    z2b[ch] = c.b2 * x - c.a2 * y
+                    x = if (y.isFinite()) y else 0.0
+                }
+                work[ch] = x
+                val a = abs(x)
+                if (a > peak) peak = a
+                energySum += x * x
+            }
+
+            val compGain = if (chain.compressorEnabled) computeCompressorGain(chain, peak) else 1.0
+            val delayLines = chain.delayLines
+
+            if (chain.autoLevelerEnabled && delayLines != null) {
+                val frameEnergy = energySum / chCount
+                val agcGainLinear = computeAutoLevelerGain(chain, frameEnergy)
+                val preLimitGain = staticGain * compGain * agcGainLinear
+                val projectedPeak = peak * preLimitGain
+                val limiterGain = computeLookAheadLimiterGain(chain, projectedPeak)
+                val totalGain = preLimitGain * limiterGain
+
+                val idx = chain.delayIndex
+                for (ch in 0 until chCount) {
+                    val line = delayLines[ch]
+                    val delayed = line[idx]
+                    line[idx] = work[ch]
+                    outputFrame[ch] = sanitizeOutput(softLimit(delayed * totalGain))
+                }
+                val nextIdx = idx + 1
+                chain.delayIndex = if (nextIdx >= chain.lookAheadFrames) 0 else nextIdx
+            } else {
+                val totalGain = staticGain * compGain
+                for (ch in 0 until chCount) {
+                    outputFrame[ch] = sanitizeOutput(softLimit(work[ch] * totalGain))
+                }
+            }
+        }
+
+        private fun computeCompressorGain(chain: CompiledChain, peak: Double): Double {
+            val coeff = if (peak > chain.envLevel) chain.attackCoeff else chain.releaseCoeff
+            val env = coeff * chain.envLevel + (1.0 - coeff) * peak
+            chain.envLevel = env
+            if (env <= chain.compThresholdLinear) return 1.0
+            return (env / chain.compThresholdLinear).pow(chain.compNegSlope)
+        }
+
+        private fun computeAutoLevelerGain(chain: CompiledChain, frameEnergy: Double): Double {
+            val safeEnergy = if (frameEnergy.isFinite() && frameEnergy > 0.0) frameEnergy else 0.0
+            val eCoeff = if (safeEnergy > chain.agcMeanSquare) {
+                chain.agcEnergyAttackCoeff
+            } else {
+                chain.agcEnergyReleaseCoeff
+            }
+            val meanSq = (eCoeff * chain.agcMeanSquare + (1.0 - eCoeff) * safeEnergy)
+                .coerceAtLeast(MIN_MEAN_SQUARE)
+            chain.agcMeanSquare = meanSq
+
+            val rmsDb = 0.5 * ln(meanSq) * DB_PER_LN
+            val currentGainDb = chain.agcGainDb
+
+            val nextGainDb = if (rmsDb < chain.gateThresholdDb) {
+                // Below noise gate: pause upward boosting and slowly relax gain toward 0 dB
+                chain.agcGateRelaxCoeff * currentGainDb
+            } else {
+                val targetGainDb = (chain.targetRmsDb - rmsDb).coerceIn(-chain.maxCutDb, chain.maxBoostDb)
+                val gCoeff = if (targetGainDb > currentGainDb) chain.agcRiseCoeff else chain.agcFallCoeff
+                gCoeff * currentGainDb + (1.0 - gCoeff) * targetGainDb
+            }
+
+            val clampedGainDb = if (nextGainDb.isFinite()) {
+                nextGainDb.coerceIn(-chain.maxCutDb, chain.maxBoostDb)
+            } else {
+                0.0
+            }
+            chain.agcGainDb = clampedGainDb
+            return exp(clampedGainDb * LN_PER_DB)
+        }
+
+        private fun computeLookAheadLimiterGain(chain: CompiledChain, projectedPeak: Double): Double {
+            val targetLimiterGain = if (projectedPeak.isFinite() && projectedPeak > LIMITER_CEILING) {
+                (LIMITER_CEILING / projectedPeak).coerceIn(0.05, 1.0)
+            } else {
+                1.0
+            }
+            var gain = chain.limiterGain
+            when {
+                targetLimiterGain <= gain -> {
+                    gain = chain.limiterAttackCoeff * gain + (1.0 - chain.limiterAttackCoeff) * targetLimiterGain
+                    chain.limiterHoldRemaining = chain.lookAheadFrames
+                }
+                chain.limiterHoldRemaining > 0 -> {
+                    chain.limiterHoldRemaining -= 1
+                }
+                else -> {
+                    gain = chain.limiterReleaseCoeff * gain + (1.0 - chain.limiterReleaseCoeff) * targetLimiterGain
+                }
+            }
+            gain = if (gain.isFinite()) gain.coerceIn(0.05, 1.0) else 1.0
+            chain.limiterGain = gain
+            return gain
+        }
+
+        private fun softLimit(sample: Double): Double {
+            if (!sample.isFinite()) return 0.0
+            val absS = abs(sample)
+            if (absS <= LIMITER_CEILING) return sample
+            val sign = if (sample >= 0.0) 1.0 else -1.0
+            // Smooth saturation knee from 0.85 -> 0.992 (no harsh clipping!)
+            val excess = (absS - LIMITER_CEILING) / 0.142
+            return sign * (LIMITER_CEILING + 0.142 * tanh(excess))
+        }
+
+        private fun sanitizeOutput(sample: Double): Double {
+            return if (sample.isFinite()) sample.coerceIn(-1.0, 1.0) else 0.0
+        }
+
+        internal fun computeBiquad(
+            type: FilterType,
+            freqHz: Double,
+            gainDb: Double,
+            q: Double,
+            sampleRate: Double
+        ): BiquadCoeffs? {
+            if (type != FilterType.HIGH_PASS && abs(gainDb) < 0.01) return null
+            val w0 = 2.0 * PI * freqHz / sampleRate
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val safeQ = q.coerceAtLeast(0.25)
+            val alpha = sinW0 / (2.0 * safeQ)
+
+            val b0: Double
+            val b1: Double
+            val b2: Double
+            val a0: Double
+            val a1: Double
+            val a2: Double
+
+            when (type) {
+                FilterType.HIGH_PASS -> {
+                    val onePlusCos = 1.0 + cosW0
+                    b0 = onePlusCos * 0.5
+                    b1 = -onePlusCos
+                    b2 = onePlusCos * 0.5
+                    a0 = 1.0 + alpha
+                    a1 = -2.0 * cosW0
+                    a2 = 1.0 - alpha
+                }
+                FilterType.PEAKING -> {
+                    val a = 10.0.pow(gainDb / 40.0)
+                    b0 = 1.0 + alpha * a
+                    b1 = -2.0 * cosW0
+                    b2 = 1.0 - alpha * a
+                    a0 = 1.0 + alpha / a
+                    a1 = -2.0 * cosW0
+                    a2 = 1.0 - alpha / a
+                }
+                FilterType.LOW_SHELF -> {
+                    val a = 10.0.pow(gainDb / 40.0)
+                    val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+                    b0 = a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)
+                    b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)
+                    b2 = a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)
+                    a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+                    a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW0)
+                    a2 = (a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha
+                }
+                FilterType.HIGH_SHELF -> {
+                    val a = 10.0.pow(gainDb / 40.0)
+                    val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+                    b0 = a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)
+                    b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)
+                    b2 = a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)
+                    a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
+                    a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW0)
+                    a2 = (a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha
+                }
+            }
+
+            if (abs(a0) < 1e-12) return null
+            return BiquadCoeffs(
+                b0 = b0 / a0,
+                b1 = b1 / a0,
+                b2 = b2 / a0,
+                a1 = a1 / a0,
+                a2 = a2 / a0
+            )
+        }
     }
 }

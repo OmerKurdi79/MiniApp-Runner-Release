@@ -28,6 +28,7 @@ An offline-first Android host engine and runner for standalone HTML/JS/CSS MiniA
 | `.util.ScheduledNotificationReceiver` | BroadcastReceiver | Fires AlarmManager-scheduled and recurring notifications |
 | `.util.BootRestoreReceiver` | BroadcastReceiver | Restores scheduled notifications after reboot/package replace/time change |
 | `.storage.AutoBackupReceiver` | BroadcastReceiver | Triggers scheduled MiniApp data auto-backups |
+| `.update.MiniAppUpdateReceiver` | BroadcastReceiver | Runs optional check-only GitHub Releases update checks for tracked MiniApps |
 | `.widget.MiniAppWidgetProvider` | AppWidgetProvider | Full-bleed resizable 4x2 script/canvas Home Screen widget |
 | `.widget.MiniAppStripWidgetProvider` | AppWidgetProvider | Single-row resizable 4x1 strip script/canvas Home Screen widget |
 | `.widget.MiniAppCompactWidgetProvider` | AppWidgetProvider | Compact 1x1 / 2x2 script/canvas Home Screen widget |
@@ -71,7 +72,7 @@ app/src/main/java/com/example/
 ├── player/                          # Isolated Native Video Player Plugin (Media3 ExoPlayer)
 │   ├── ExoPlayerActivity.kt         # Fullscreen Compose + Media3 ExoPlayer (HLS/DASH/MKV/MP4, headers, subtitles, PiP)
 │   ├── InlineExoPlayerController.kt # Inline/underlay Media3 ExoPlayer (TextureView) behind transparent MiniApp WebView
-│   ├── InlineAudioDspProcessor.kt   # Universal Media3 PCM audio DSP (RBJ biquad EQ, RMS compressor, soft-knee limiter)
+│   ├── InlineAudioDspProcessor.kt   # Universal Media3 PCM audio DSP (RBJ biquad EQ, Stable Volume AGC, peak compressor, soft-knee limiter)
 │   ├── VideoOfflineCacheManager.kt  # Persistent Media3 SimpleCache (NoOpCacheEvictor) + targeted minute/MB pre-buffer engine
 │   └── VideoPlayerRequest.kt        # Playback request model, JSON/Intent parser, MIME & URI normalizer
 │
@@ -109,6 +110,11 @@ app/src/main/java/com/example/
 │
 ├── manifest/
 │   └── MiniAppManifest.kt           # Optional miniapp.json parser & per-app manifest config model
+│
+├── update/                          # Optional Serverless GitHub Releases Updater
+│   ├── MiniAppUpdateRules.kt        # Pure owner/repo validation, version compare, release matcher & bounded diff generator
+│   ├── MiniAppUpdater.kt            # Deduplicated ETag/304 GitHub Releases checker, staging, safety checks & Share Diff
+│   └── MiniAppUpdateScheduler.kt    # Opt-in check-only AlarmManager scheduler (Off default, 6h/Daily/Weekly) & receiver
 │
 ├── widget/
 │   ├── MiniAppWidgetProvider.kt     # Full (4x2), strip (4x1) & compact (2x2) AppWidgetProviders, hotspots, live overlays & pinning
@@ -170,7 +176,11 @@ Place an optional `miniapp.json` next to `index.html` to configure native launch
   "disableToolbar": false,
   "requireAuth": false,
   "keepScreenOn": false,
-  "torrServer": true
+  "torrServer": true,
+  "version": "1.0.0",
+  "repo": "owner/repo",
+  "tagPrefix": "my-app-v",
+  "asset": "my-app.miniapp"
 }
 ```
 - `"disableToolbar"`: Set to `true` to keep the Runner toolbar popup completely hidden and exit directly on Back at the root screen (including on fullscreen exit, resume, and TV Menu key).
@@ -178,6 +188,7 @@ Place an optional `miniapp.json` next to `index.html` to configure native launch
 - `"keepScreenOn"`: Set to `true` to apply `FLAG_KEEP_SCREEN_ON` for the active `WebAppActivity`.
 - `"torrServer"`: Set to `true` (or an options object `{ "enabled": true, "cacheSizeMb": 512, "useDisk": true, "removeCacheOnDrop": false }`) to **pre-warm the installed TorrServer Headless Plugin APK in parallel on `Dispatchers.IO`** as soon as the MiniApp launches, cutting startup latency dramatically.
 - `"virtualOrigin"`: Serves local MiniApp assets via `https://miniapp.local/` instead of `file:///` (with `Referrer-Policy: strict-origin-when-cross-origin`).
+- `"version"`, `"repo"`, `"tagPrefix"`, `"asset"` *(optional, serverless GitHub Releases updates)*: When a valid `"repo": "owner/repo"` is present, **Manage Data & Folder** exposes **Check for Update**, **Share Diff** (exports a bounded `.diff.txt` with active permissions for optional AI/manual review before applying), and in-place **Update** preserving `storageId`, `localStorage`, `IndexedDB`, and permissions. Supports both single-app and multi-app repos via one unified rule (`tagPrefix` + `asset` optional). Local MiniApps without `repo` trigger zero UI or network overhead. Optional check-only auto-check in **Settings → MiniApp Updates** defaults to **Off** (`6h` / `Daily` / `Weekly`).
 
 ---
 
@@ -219,7 +230,7 @@ Renders a `TextureView`-backed Media3 `PlayerView` (`useController = false`) dir
 - **Auto-UI Isolation (`uiElement` & `keepElements`)**: Pass `uiElement: '#my-player-ui'` (selector or DOM Element) to `inlinePlayerStartEx()` or `inlinePlayerSetFullscreen(true, ...)` and the runner automatically hides all sibling page UI, clears ancestor transforms/backgrounds, pins your custom player overlay `fixed` (`100vw × 100vh`) with transparent background + GPU compositing layer (`isolation: isolate; transform: translateZ(0)`), enters true edge-to-edge Android immersive fullscreen extending underneath any selfie camera / display cutout (`ALWAYS` on API 30+, `SHORT_EDGES` on API 28–29) with zero status-bar spacer or side cutout pillar bars (preserving pre-existing Runner fullscreen via `isFullscreen()`), and locks orientation (`landscape` / `portrait` / `auto`)—eliminating leaked page text, landscape cutout pillar bars, and black-screen-with-sound bugs (native `requestFullscreen()` and Android Back button are synced cleanly with fullscreen isolation). Keep player modals inside `uiElement`, OR pass `keepElements: ['#my-toast', '#my-modal']` (or add `data-miniapp-exo-keep="1"` to any overlay element) to preserve external toasts/sheets while in fullscreen. Restores `LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT` and normal system-bar framing upon exiting fullscreen.
 - **Smooth Embedded Bounds (`slotElement`)**: Pass `slotElement: '#video-box'` in embedded mode and the runner makes only the slot ancestry transparent, tracks the slot via `ResizeObserver` + scroll/resize listeners, and positions `PlayerView` using zero-relayout `translationX/Y` with stage-edge `clipBounds` so scrolling never causes flicker or layout thrashing. Avoid `position: sticky` on `slotElement` over scrolling lists (place the video header outside the scrolling container or use a fixed-top layout).
 - **Auto-Restore Screen Brightness**: If a MiniApp adjusts window brightness via `setScreenBrightness(0.0..1.0)` while the inline player is active, stopping the inline player (`inlinePlayerStop()` / `inlinePlayerStopEx()`) or closing the MiniApp automatically restores brightness to system auto (`-1`).
-- **Universal Media3 PCM Audio DSP**: `inlinePlayerSetAudioPreset` and `inlinePlayerSetAudioDsp` run directly inside ExoPlayer's `DefaultAudioSink` (`InlineAudioDspProcessor` with hardware audio offload disabled) using RBJ biquad EQ filters, smooth RMS dynamic range compression, and a soft-knee limiter—delivering consistent, crisp audio across all Android devices.
+- **Universal Media3 PCM Audio DSP**: `inlinePlayerSetAudioPreset` and `inlinePlayerSetAudioDsp` run directly inside ExoPlayer's `DefaultAudioSink` (`InlineAudioDspProcessor` with hardware audio offload disabled) using RBJ biquad EQ filters (including `highpass`), an optional adaptive **Stable Volume** bidirectional RMS Auto-Leveler (AGC with silence gate and ~16 ms look-ahead peak limiter), peak dynamic range compression, and a soft-knee limiter—delivering consistent, crisp audio across all Android devices.
 - **Resilient Progressive & Torrent Streaming**: Both inline and fullscreen ExoPlayers use **Ready-Then-Seek** (preparing progressive MKV/HTTP streams from `0` and seeking to `startPositionMs` once `STATE_READY` fires), `75s` read / `20s` connect timeouts, deep `DefaultLoadControl` buffers (`30s–90s`), 8 loadable retries (`1.5s–4s` backoff), and up to **3 automatic native error recoveries** (with automatic fallback to non-cached HTTP if a cache span fails) before surfacing an error.
 - **Persistent Offline Cache + Targeted Minute/MB Pre-Buffering**: Uses Media3 `SimpleCache` (`NoOpCacheEvictor` + `FLAG_IGNORE_CACHE_ON_ERROR`) tagged per MiniApp (`ownerStorageId`/`ownerTitle`) so buffered bytes are **never auto-deleted** until manually cleared (or when the owning MiniApp is deleted from the Runner). Call `inlinePlayerBufferRangeAsync({ startMinute: 30, durationMinutes: 20 })` to buffer an exact window (+ container header/tail index, skipping EOF tail fetches on localhost/TorrServer so live playback is never starved) and stop cleanly. When Wi-Fi is OFF (or TorrServer isn't running), `inlinePlayerStartEx()` automatically switches to pure disk-cache playback (`offlineMode: true`)—or pass `offlineOnly: true` / start directly by `cacheKey` with an empty URL.
 
@@ -245,8 +256,8 @@ Renders a `TextureView`-backed Media3 `PlayerView` (`useController = false`) dir
 | `inlinePlayerGetState()` / `inlinePlayerGetStateObj()` | — | `string` (JSON) / `object` | Instant state snapshot (`sessionId`, `active`, `isPlaying`, `state`, `positionMs`, `durationMs`, `bufferedPositionMs`, `speed`, `volume`, `muted`, `videoWidth`, `videoHeight`, `resizeMode`, `cacheKey`, `offlineMode`, `cachedBytes`). |
 | `inlinePlayerBufferRange(optionsJson, callbackName?)` / `inlinePlayerBufferRangeAsync(options)` | `{ startMs?, startSec?, startMinute?, durationMinutes?, minutes?, durationSec?, durationMs?, sizeMb?, url?, cacheKey?, title?, totalDurationMs?, totalBytes?, headers? }` | `Promise<object>` | Pre-buffers an exact minute/MB window starting from `startMs` (defaults to current playback position) + 2 MB header/tail index into persistent disk cache, then stops cleanly. Emits live `prebuffer` events. |
 | `inlinePlayerCancelBuffer()` | — | `boolean` | Cancels an active `inlinePlayerBufferRange` job while keeping already-buffered bytes on disk. |
-| `inlinePlayerSetAudioPreset(preset)` | `'off'\|'voice'\|'cinema'\|'night'\|'bass'` | `boolean` | Applies universal Media3 PCM DSP preset (biquad EQ + optional RMS dynamic compressor + soft-knee limiter) directly in ExoPlayer's audio pipeline. |
-| `inlinePlayerSetAudioDsp(configJson)` | `{ enabled?, loudnessMb?, loudnessDb?, compressor?, bandGainsMb?, bands?: [{freqHz, gainMb\|gainDb, q?, type?: 'peaking'\|'lowshelf'\|'highshelf'}] }` | `boolean` | Applies custom MiniApp-defined parametric biquad EQ bands, loudness gain, and dynamic range compression directly in ExoPlayer's PCM pipeline. |
+| `inlinePlayerSetAudioPreset(preset)` | `'off'\|'voice'\|'cinema'\|'night'\|'bass'\|'stable'` | `boolean` | Applies universal Media3 PCM DSP preset (biquad EQ + optional compressor or bidirectional RMS Auto-Leveler `"stable"` / `"stable_volume"` / `"leveler"` / `"agc"` + soft-knee limiter) directly in ExoPlayer's audio pipeline. |
+| `inlinePlayerSetAudioDsp(configJson)` | `{ enabled?, loudnessMb?, loudnessDb?, compressor?, autoLeveler?, targetRmsDb?, maxBoostDb?, maxCutDb?, gateThresholdDb?, bandGainsMb?, bands?: [{freqHz, gainMb\|gainDb, q?, type?: 'peaking'\|'lowshelf'\|'highshelf'\|'highpass'}] }` | `boolean` | Applies custom MiniApp-defined parametric biquad EQ bands (including `highpass`), loudness gain, peak compressor, and optional bidirectional RMS Auto-Leveler (AGC) directly in ExoPlayer's PCM pipeline. |
 | `inlinePlayerStop()` | — | `boolean` | Stops and releases ExoPlayer, restores brightness if adjusted during playback, hides underlay, and restores opaque black WebView background (also auto-cleans UI isolation). |
 | `videoCacheResolveKey(url)` | `url: string` | `string` | Computes deterministic cache key for any HTTP/TorrServer stream URL. |
 | `videoCacheList(callbackName?)` / `videoCacheListAsync()` | — | `Promise<object>` | Lists all persistent offline cached videos (`{ ok, count, totalCachedBytes, totalCachedMb, items: [...] }`). |
@@ -410,10 +421,10 @@ if (res.ok) console.log(JSON.parse(res.text));
 | `runTermux(command, argsJsonOrString, callbackName)` | `command`, `args?`, `callbackName?` | `string` | Runs command with args (JSON array or string) and dispatches result JSON to `callbackName`. |
 | `runTermuxAdvanced(executable, argsJson, workDir, background, callbackName)` | 5 args | `string` | Runs explicit executable with working directory and callback. |
 | `runTermuxAsync(cmd, args)` *(JS helper)* | `cmd: string`, `args?: string\|string[]` | `Promise<object>` | Always resolves to a parsed object `{ success, commandId, exitCode, errCode, stdout, stderr, error? }` (`dispatchToJs` parses JSON automatically). |
-| `termuxDaemonStatus()` | — | `string` (JSON) | Returns `{ running, connected, host: "127.0.0.1", port, lastError }` (never exposes session token). Requires `TERMUX` permission + local origin. |
-| `termuxDaemonStart()` | — | `string` (JSON) | Binds ephemeral IPv4 `127.0.0.1:0` with a fresh CSPRNG 256-bit hex session token (constant-time fail-closed auth), silently launches `~/.miniapp_runner_daemon.py` via `TermuxBridge.executeSilent` (args redacted in logs), and returns status JSON. |
-| `termuxDaemonStop()` | — | `string` (JSON) | Closes active daemon connection and loopback listener, returning status JSON. |
-| `termuxDaemonSend(jsonString)` | `jsonString: string` | `string` (JSON) | Sends a single-line JSON command (max 256 KB) to the authenticated Termux daemon; incoming daemon lines dispatch to JS as `CustomEvent('termux_daemon_event', { detail })`. |
+| `termuxDaemonStatus()` | — | `string` (JSON) | Returns `{ running, connected, host: "127.0.0.1", port, lastError, activeJobs, connectionCount, lastSeq, lastActivityMs, keepAliveActive }` (never exposes session token). Requires `TERMUX` permission + local origin. |
+| `termuxDaemonStart()` | — | `string` (JSON) | Binds ephemeral IPv4 `127.0.0.1:0` with a fresh CSPRNG 256-bit hex session token (constant-time fail-closed auth; reuses the active listener across temporary disconnects so a live daemon can reconnect), silently launches `~/.miniapp_runner_daemon.py` via `TermuxBridge.executeSilent` (args redacted in logs), and returns status JSON. |
+| `termuxDaemonStop()` | — | `string` (JSON) | Closes active daemon connection and loopback listener, releases foreground keep-alive priority, and returns status JSON. |
+| `termuxDaemonSend(jsonString)` | `jsonString: string` | `string` (JSON) | Sends a single-line JSON command (max 256 KB) to the authenticated Termux daemon; incoming daemon lines dispatch to JS as `CustomEvent('termux_daemon_event', { detail })`. Internal `{"type":"ping","ts":...,"activeJobs":...}` keep-alive heartbeats refresh `MiniAppKeepAliveService` (auto-released after ~45 s idle or via `"Stop All"`) without spamming WebView listeners. |
 | `isShizukuAvailable()` | — | `boolean` | Checks if Shizuku binder is active. |
 | `isShizukuPermissionGranted()` | — | `boolean` | Checks Shizuku permission state. |
 | `requestShizukuPermission(callbackName)` | `callbackName?: string` | `void` | Prompts user for Shizuku permission; returns `{ granted, requestCode }`. |
@@ -500,6 +511,9 @@ const log = await MiniApp.runShizukuFilteredAsync("dumpsys batterystats --histor
 | `getThumbnailBase64(pathOrUri, size?)` | `pathOrUri`, `size?` | `string` | Synchronous base64 thumbnail. |
 | `getThumbnailNative(pathOrUri, size, mediaType, callbackName)` / `getThumbnailAsync(pathOrUri, size?, mediaType?)` | `pathOrUri`, `size?`, `mediaType?` | `Promise<object>` | Async thumbnail generator. |
 | `clearThumbnailCache()` | — | `boolean` | Clears cached thumbnails on disk. |
+| `getInstalledApps(optionsJson?, callbackName)` / `getInstalledAppsAsync(options?)` | `{ includeSystem?: boolean, includeDisabled?: boolean, iconSize?: number }` | `void` / `Promise<Array>` | *(Requires `Installed Apps` permission; `QUERY_ALL_PACKAGES`)* Off-main-thread `PackageManager` listing returning `{ packageName, label, isSystem, enabled, versionName, apkSizeBytes, lastUpdateTime, iconUrl }`. `apkSizeBytes` reads `sourceDir` + `splitSourceDirs` only. |
+| `getAppIconUrl(packageName, sizePx?)` | `string`, `32..256` (default `128`) | `string` | *(Requires `Installed Apps` permission)* Zero-copy cached PNG icon URL (`https://miniapp.local/__appicon__?pkg=...&size=...&m=...`) backed by in-memory LRU + bounded disk cache. Returns HTTP `404` if missing. |
+| `openApp(packageName)` / `openAppSettings(packageName)` | `packageName: string` | `boolean` | *(Requires `Installed Apps` permission)* Launches an installed app or its Android App Info settings screen using standard Intents (adds `FLAG_ACTIVITY_NEW_TASK` on non-Activity contexts). |
 
 ---
 

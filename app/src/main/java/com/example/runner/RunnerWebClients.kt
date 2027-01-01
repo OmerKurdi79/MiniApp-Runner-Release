@@ -29,6 +29,7 @@ import com.example.bridge.BridgePermissionDecision
 import com.example.bridge.BridgeSecurityPolicy
 import com.example.bridge.LiveMiniAppHostRegistry
 import com.example.bridge.MiniAppWebScripts
+import com.example.bridge.NativeAppsBridge
 import com.example.bridge.NativeMediaStoreBridge
 import com.example.overlay.FloatingOverlayManager
 import com.example.util.ExternalIntentHelper
@@ -322,6 +323,20 @@ object RunnerWebClients {
                         )
                     }
                     return NativeMediaStoreBridge.handleThumbnailRequest(host.activity, uri)
+                }
+
+                if (uri.path == NativeAppsBridge.ICON_PATH) {
+                    if (!host.isBridgePermissionAllowedNoPrompt(BridgePermissionGroup.APPS)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            403,
+                            "Forbidden",
+                            mapOf("Cache-Control" to "no-store"),
+                            ByteArrayInputStream("Installed Apps permission required".toByteArray(Charsets.UTF_8))
+                        )
+                    }
+                    return NativeAppsBridge.handleIconRequest(host.activity, uri)
                 }
 
                 if (uri.path == "/__media__") {

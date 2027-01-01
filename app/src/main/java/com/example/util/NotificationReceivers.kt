@@ -272,6 +272,9 @@ class BootRestoreReceiver : BroadcastReceiver() {
                 try {
                     com.example.storage.AutoBackupScheduler.schedule(context)
                 } catch (_: Exception) {}
+                try {
+                    com.example.update.MiniAppUpdateScheduler.schedule(context)
+                } catch (_: Exception) {}
             }
         }
     }

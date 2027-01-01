@@ -63,6 +63,11 @@ enum class BridgePermissionGroup(
         prefSuffix = "plugins",
         displayName = "Plugins",
         shortDescription = "Use installed headless plugins (e.g., TorrServer)"
+    ),
+    APPS(
+        prefSuffix = "apps",
+        displayName = "Installed Apps",
+        shortDescription = "Read installed app names, icons, metadata, and open apps"
     );
 
     companion object {

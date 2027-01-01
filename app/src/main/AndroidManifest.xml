@@ -60,6 +60,10 @@
     <!-- Shizuku Elevated Shell API Permission -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
+    <!-- Full package visibility on Android 11+ for opt-in Installed Apps bridge (non-launcher/background/disabled packages) -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
     <!-- Optional hardware features so app works on all devices including Android TV -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -269,6 +273,10 @@
         <!-- Hardware / Bluetooth Media Button Receiver -->
         <receiver
             android:name=".storage.AutoBackupReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".update.MiniAppUpdateReceiver"
             android:exported="false" />
 
         <receiver

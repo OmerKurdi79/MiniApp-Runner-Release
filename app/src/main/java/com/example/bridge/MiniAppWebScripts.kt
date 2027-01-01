@@ -301,6 +301,13 @@ object MiniAppWebScripts {
                     });
                 };
 
+                window.Android.getInstalledAppsAsync = function(options) {
+                    var payload = (options && typeof options === 'object') ? options : {};
+                    return __miniAppInvokeNativeAsync('__apps_cb_', function(cbName) {
+                        window.Android.getInstalledApps(JSON.stringify(payload), cbName);
+                    });
+                };
+
                 // Native File Manager async Promise helpers (offloaded to Dispatchers.IO)
                 window.Android.listDirectoryAsync = function(dirPath, options) {
                     return __miniAppInvokeNativeAsync('__file_list_cb_', function(cbName) {
